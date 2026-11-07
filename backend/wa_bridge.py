@@ -24,7 +24,10 @@ SESSION_PATH = os.environ["WA_SESSION_DB"]
 CALL_REPLY_COOLDOWN = timedelta(minutes=10)
 BACKUP_INTERVAL = 60  # seconds between session backups while connected
 WATCHDOG_TICK = 10
-LEASE_TTL = timedelta(seconds=35)
+LEASE_TTL = timedelta(seconds=60)
+LEASE_RENEW = 5  # seconds; renewal runs in its own loop so slow work never delays it
+LEASE_SAFETY = 20  # an owner that could not renew for TTL - SAFETY seconds drops its socket first
+SOCKET_STALE = timedelta(seconds=90)  # a socket not refreshed for this long is considered gone
 OUTBOX_MAX_AGE = timedelta(minutes=10)
 POD_ID = uuid.uuid4().hex  # one per backend process/replica
 
@@ -112,6 +115,8 @@ class WhatsAppBridge:
         self._watchdog: asyncio.Task | None = None
         self._outbox_task: asyncio.Task | None = None
         self.is_owner = False
+        self._lease_at: float | None = None
+        self._lease_task: asyncio.Task | None = None
 
     # ---------- session backup (Emergent Object Storage) ----------
     async def _backup_object(self) -> str:
@@ -162,8 +167,38 @@ class WhatsAppBridge:
 
     def start_watchdog(self) -> None:
         if not self._watchdog or self._watchdog.done():
+            self._lease_task = asyncio.create_task(self._lease_loop())
             self._watchdog = asyncio.create_task(self._watchdog_loop())
             self._outbox_task = asyncio.create_task(self._outbox_loop())
+
+    def _holds_lease(self) -> bool:
+        return self._lease_at is not None and \
+            asyncio.get_running_loop().time() - self._lease_at < LEASE_TTL.total_seconds() - LEASE_SAFETY
+
+    async def _lease_loop(self) -> None:
+        """Renews the lease and fences the socket: only the lease holder may keep a live connection."""
+        while True:
+            try:
+                if await self._try_lease():
+                    self._lease_at = asyncio.get_running_loop().time()
+                if self.client:
+                    if not self._holds_lease():
+                        log.info("lost WhatsApp ownership, stopping local client")
+                        self.is_owner = False
+                        await self.stop(release=False)
+                    else:
+                        await set_state(socket_pod=POD_ID, socket_seen_at=now_iso())
+            except Exception:
+                log.exception("WhatsApp lease error")
+            await asyncio.sleep(LEASE_RENEW)
+
+    async def _socket_free(self) -> bool:
+        """True when no other replica may still hold a live WhatsApp socket for this device."""
+        state = await db.wa_connection.find_one({"_id": "singleton"}, {"socket_pod": 1, "socket_seen_at": 1}) or {}
+        pod, seen = state.get("socket_pod"), state.get("socket_seen_at")
+        if not pod or pod == POD_ID or not seen:
+            return True
+        return datetime.fromisoformat(seen) < datetime.now(timezone.utc) - SOCKET_STALE
 
     async def _try_lease(self) -> bool:
         """Mongo lease: exactly one backend replica owns the WhatsApp client."""
@@ -186,7 +221,7 @@ class WhatsAppBridge:
         last_backup = 0.0
         while True:
             try:
-                owner = await self._try_lease()
+                owner = self._holds_lease()
                 if not owner:
                     if self.is_owner or self.client:
                         log.info("lost WhatsApp ownership, stopping local client")
@@ -196,13 +231,15 @@ class WhatsAppBridge:
                     if not self.is_owner:
                         self.is_owner = True
                         log.info("this replica now owns the WhatsApp connection")
-                        if os.path.exists(SESSION_PATH):
+                        if os.path.exists(SESSION_PATH) and not self.client:
                             os.remove(SESSION_PATH)  # always start from the latest shared backup
                     await self._run_commands()
                     await self._expire_outbox()
                     state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
                     if state.get("paired") and not self.client:
-                        if await self.restore_session():
+                        if not await self._socket_free():
+                            log.info("waiting for the previous replica to release the WhatsApp socket")
+                        elif await self.restore_session():
                             await self.start()
                     elif self.connected:
                         await set_state(heartbeat_at=now_iso())
@@ -223,6 +260,9 @@ class WhatsAppBridge:
             if cmd["cmd"] == "start":
                 if self.client and not self.connected:
                     await self.stop(release=False)
+                if not await self._socket_free() and (await db.wa_connection.find_one({"_id": "singleton"}) or {}).get("paired"):
+                    log.info("start postponed: previous replica still holds the WhatsApp socket")
+                    continue
                 await self.start()
             elif cmd["cmd"] == "logout":
                 await self.stop(logout=True, release=False)
@@ -287,8 +327,15 @@ class WhatsAppBridge:
         c.event(MessageEv)(self._on_message)
         c.event(CallOfferEv)(self._on_call)
         self.client = c
-        await set_state(status="connecting", qr_code=None)
+        await set_state(status="connecting", qr_code=None, socket_pod=POD_ID, socket_seen_at=now_iso())
         await c.connect()
+
+    async def shutdown(self) -> None:
+        """Process exit: stop renewing first so the lease is not re-taken after release."""
+        for t in (self._lease_task, self._watchdog, self._outbox_task):
+            if t:
+                t.cancel()
+        await self.stop()
 
     async def stop(self, logout: bool = False, release: bool = True) -> None:
         if self.connected and not logout:
@@ -311,6 +358,8 @@ class WhatsAppBridge:
                     await asyncio.wait_for(task, 5)
                 except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                     pass
+            # socket is down: let the next owner connect without waiting for SOCKET_STALE
+            await db.wa_connection.update_one({"_id": "singleton", "socket_pod": POD_ID}, {"$set": {"socket_pod": None}})
         if logout and os.path.exists(SESSION_PATH):
             os.remove(SESSION_PATH)
         if logout:  # storage has no delete: overwrite the remote copy so no stale session remains

@@ -343,6 +343,8 @@ async def whatsapp_status(user=Depends(approved_user)):
     doc.pop("battery", None)
     doc.pop("backup_path", None)
     doc.pop("install_id", None)
+    doc.pop("socket_pod", None)
+    doc.pop("socket_seen_at", None)
     if doc.get("paired"):
         # a paired number never goes back to the QR screen; it is connected or reconnecting.
         # Status comes only from shared DB state (several backend replicas may answer this call).
@@ -969,7 +971,7 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
-    await bridge.stop()
+    await bridge.shutdown()
     client.close()
 
 
