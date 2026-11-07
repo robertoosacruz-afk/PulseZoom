@@ -112,3 +112,6 @@
 - Botão "Documento" (só PDF/Office/etc.) e botão "Contato" (agenda do sistema ou agenda do celular via Contact Picker, Chrome Android). No celular ficam no menu do clipe.
 - POST /api/conversations/{id}/contact-card {name, phone} → cartão vCard via neonize send_contact (outbox `contact`). Cartões recebidos viram bolha de contato.
 - Login produção: e-mails convidados sem conta Clerk precisam usar "Cadastre-se" primeiro; Google não está habilitado na instância live.
+
+## 2026-06 — Login Google + e-mail/senha
+- Clerk re-provisionado com sign_in ["email","google"] (preview ativo; produção após publicar).
