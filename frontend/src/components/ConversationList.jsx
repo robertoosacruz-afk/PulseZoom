@@ -44,6 +44,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
   const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem("pz-sound", v ? "on" : "off"); if (v) playNewMessageSound(); };
   const debounce = useRef(null);
   useLiveEvents((ev) => {
+    if (ev.kind === "presence") return;
     if (ev.kind === "message" && ev.author === "customer" && sound) playNewMessageSound();
     clearTimeout(debounce.current);
     debounce.current = setTimeout(load, 150);

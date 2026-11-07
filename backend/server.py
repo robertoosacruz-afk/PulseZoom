@@ -494,6 +494,36 @@ async def get_messages(conv_id: str, user=Depends(approved_user)):
     return [msg_out(d) for d in reversed(docs)]
 
 
+PRESENCE_TTL = {"viewing": 35, "typing": 7, "recording": 25}
+
+
+class PresenceBody(BaseModel):
+    state: Literal["viewing", "typing", "recording", "left"]
+
+
+@api.post("/conversations/{conv_id}/presence")
+async def set_presence(conv_id: str, body: PresenceBody, user=Depends(approved_user)):
+    key = f"{conv_id}:{user['_id']}"
+    prev = await db.presence.find_one({"_id": key})
+    if body.state == "left":
+        await db.presence.delete_one({"_id": key})
+    else:
+        exp = datetime.now(timezone.utc) + timedelta(seconds=PRESENCE_TTL[body.state])
+        await db.presence.update_one({"_id": key}, {"$set": {
+            "conv_id": conv_id, "user_id": str(user["_id"]), "name": user.get("name") or user.get("email"),
+            "state": body.state, "expire_at": exp}}, upsert=True)
+    if not prev or prev.get("state") != body.state:
+        await notify(conv_id, "presence")
+    return {"ok": True}
+
+
+@api.get("/conversations/{conv_id}/presence")
+async def get_presence(conv_id: str, user=Depends(approved_user)):
+    docs = await db.presence.find({"conv_id": conv_id, "user_id": {"$ne": str(user["_id"])},
+                                   "expire_at": {"$gt": datetime.now(timezone.utc)}}).to_list(50)
+    return [{"user_id": d["user_id"], "name": d["name"], "state": d["state"]} for d in docs]
+
+
 async def record_outbound(conv: dict, user: dict, text: str, author: str, attachment: dict | None = None,
                           delivery: str = "local") -> dict:
     created = now_iso()
@@ -964,6 +994,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "sessions": [IndexModel([("token", ASCENDING)], unique=True, name="token_unique")],
     "events": [IndexModel([("expire_at", ASCENDING)], name="events_ttl", expireAfterSeconds=0),
                IndexModel([("ts", ASCENDING)], name="events_ts")],
+    "presence": [IndexModel([("expire_at", ASCENDING)], name="presence_ttl", expireAfterSeconds=0),
+                 IndexModel([("conv_id", ASCENDING)], name="presence_conv")],
     "users": [IndexModel([("email", ASCENDING)], name="email_idx"),
               IndexModel([("clerk_id", ASCENDING)], name="clerk_id_unique", unique=True,
                          partialFilterExpression={"clerk_id": {"$type": "string"}})],

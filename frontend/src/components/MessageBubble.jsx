@@ -10,14 +10,35 @@ const Failed = () => (
   </span>
 );
 
-const Body = ({ m }) => (
+const fold = (c) => c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// Wraps accent/case-insensitive matches of `q` inside `text` with <mark>.
+const Highlight = ({ text, q }) => {
+  const needle = fold(q || "");
+  if (needle.length < 2) return text;
+  let flat = "";
+  const map = [];
+  [...text].reduce((pos, ch) => { const f = fold(ch); for (const x of f) { flat += x; map.push(pos); } return pos + ch.length; }, 0);
+  const out = [];
+  let from = 0, cursor = 0, i;
+  while ((i = flat.indexOf(needle, from)) !== -1) {
+    const s = map[i], e = (map[i + needle.length] ?? text.length);
+    if (s > cursor) out.push(text.slice(cursor, s));
+    out.push(<mark key={s} className="bg-amber-300 text-slate-900 rounded px-0.5">{text.slice(s, e)}</mark>);
+    cursor = e; from = i + needle.length;
+  }
+  out.push(text.slice(cursor));
+  return out;
+};
+
+const Body = ({ m, hl }) => (
   <>
     {m.attachment && <div className="mb-1"><MessageAttachment a={m.attachment} /></div>}
-    {m.text && <p className="text-sm whitespace-pre-wrap leading-relaxed break-words">{m.text}</p>}
+    {m.text && <p className="text-sm whitespace-pre-wrap leading-relaxed break-words"><Highlight text={m.text} q={hl} /></p>}
   </>
 );
 
-export const MessageBubble = ({ m, group }) => {
+export const MessageBubble = ({ m, group, hl }) => {
   if (m.author === "system")
     return (
       <div className="flex justify-center">
@@ -32,7 +53,7 @@ export const MessageBubble = ({ m, group }) => {
         <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-amber-400 mb-1">
           <StickyNote className="h-3 w-3" /> Nota interna · {m.author_name}
         </div>
-        <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
+        <p className="leading-relaxed whitespace-pre-wrap"><Highlight text={m.text} q={hl} /></p>
         <Time at={m.created_at} className="text-amber-500/70 text-right" />
       </div>
     );
@@ -41,7 +62,7 @@ export const MessageBubble = ({ m, group }) => {
       <div className="flex justify-start">
         <div className="bg-[#1A2130] text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm">
           {group && <p data-testid="group-sender-name" className="text-[11px] font-semibold text-sky-300 mb-0.5">{m.author_name}</p>}
-          <Body m={m} />
+          <Body m={m} hl={hl} />
           <Time at={m.created_at} className="text-slate-500" />
         </div>
       </div>
@@ -53,7 +74,7 @@ export const MessageBubble = ({ m, group }) => {
         <p className="text-[10px] opacity-75 mb-0.5 inline-flex items-center gap-1">
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>
-        <Body m={m} />
+        <Body m={m} hl={hl} />
         {m.delivery === "failed" && <Failed />}
         {m.delivery === "queued" && (
           <span data-testid="delivery-queued" className="inline-flex items-center gap-1 text-[10px] text-white/80 mt-1">

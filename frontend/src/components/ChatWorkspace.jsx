@@ -16,6 +16,10 @@ import { MessageBubble } from "@/components/MessageBubble";
 import { ContactFormDialog } from "@/components/ContactFormDialog";
 import { BookUser, ArrowLeft, ClipboardList, Users } from "lucide-react";
 import { PendingNoteDialog } from "@/components/PendingNoteDialog";
+import { ChatSearch } from "@/components/ChatSearch";
+import { PresenceBar } from "@/components/PresenceBar";
+import { usePresence } from "@/lib/usePresence";
+import { Search } from "lucide-react";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -40,6 +44,13 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const { user: me } = useAuth();
   const [voiceActive, setVoiceActive] = useState(false);
   const fileRef = useRef(null);
+  const { others, signal } = usePresence(conversationId);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [hit, setHit] = useState({ id: null, q: "" });
+  useEffect(() => { setSearchOpen(false); setHit({ id: null, q: "" }); }, [conversationId]);
+  useEffect(() => {
+    if (hit.id) document.getElementById(`msg-${hit.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [hit.id]);
 
   const load = async () => {
     if (!conversationId) return;
@@ -56,7 +67,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   }, [conv?.id, conv?.customer_phone]);
   const liveTimer = useRef(null);
   useLiveEvents((ev) => {
-    if (ev.kind !== "reconnected" && ev.conv_id !== conversationId) return;
+    if (ev.kind === "presence" || (ev.kind !== "reconnected" && ev.conv_id !== conversationId)) return;
     clearTimeout(liveTimer.current);
     liveTimer.current = setTimeout(load, 100);
   });
@@ -101,6 +112,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
     if (!t) return;
     const r = await api.post(`/conversations/${conversationId}/messages`, { text: t, kind });
     setText("");
+    signal("viewing");
     if (r.data.delivery === "failed") toast.error("Mensagem salva, mas não foi entregue no WhatsApp");
     else toast.success(kind === "note" ? "Nota interna salva" : "Mensagem enviada");
     await load();
@@ -205,6 +217,10 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
+          <Button data-testid="chat-search-btn" variant="ghost" size="icon" onClick={() => setSearchOpen((v) => !v)} title="Buscar na conversa"
+            className={`h-9 w-9 ${searchOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-300"}`}>
+            <Search className="h-4 w-4" />
+          </Button>
           {!conv.is_group && (
           <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}
             className={`h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
@@ -255,6 +271,9 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           </DropdownMenu>
         </div>
       </header>
+      <PresenceBar others={others} />
+      {searchOpen && <ChatSearch messages={messages} onClose={() => { setSearchOpen(false); setHit({ id: null, q: "" }); }}
+        onActive={(id, q) => setHit({ id, q })} />}
 
       {conv.status === "pending" && conv.pending_note && (
         <div data-testid="pending-banner" className="px-4 py-2 border-b border-orange-500/20 bg-orange-500/10 text-xs text-orange-200 flex items-start gap-2">
@@ -284,8 +303,10 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
       <div ref={scrollRef} onLoadCapture={onMediaLoad} data-testid="messages-scroll" className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
         <AnimatePresence initial={false}>
           {messages.map((m) => (
-            <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
-              <MessageBubble m={m} group={conv.is_group} />
+            <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
+              data-testid={hit.id === m.id ? "chat-search-active" : undefined}
+              className={`rounded-2xl transition-shadow duration-300 ${hit.id === m.id ? "ring-2 ring-amber-400/70 ring-offset-4 ring-offset-transparent" : ""}`}>
+              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} />
             </motion.div>
           ))}
         </AnimatePresence>
@@ -370,13 +391,13 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           </Button>
           {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
           {!voiceActive && (<>
-          <Textarea data-testid="composer-input" value={text} onChange={(e) => setText(e.target.value)}
+          <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             rows={2}
             placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : `Mensagem · assinada como ${me?.signature_name || ""}`}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
           </>)}
-          <VoiceRecorder key={conversationId} disabled={uploadPct !== null || kind === "note"} onActiveChange={setVoiceActive} onSend={sendVoice} />
+          <VoiceRecorder key={conversationId} disabled={uploadPct !== null || kind === "note"} onActiveChange={(a) => { setVoiceActive(a); signal(a ? "recording" : "viewing"); }} onSend={sendVoice} />
           {!voiceActive && (
           <Button data-testid="send-btn" onClick={send}
             className={`h-11 px-3 sm:px-4 font-semibold shrink-0 ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>
