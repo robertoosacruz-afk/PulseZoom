@@ -98,3 +98,8 @@
 - Links úteis (/links, nav below Servidores): shared team list; backend links.py CRUD (/api/links, approved users); url normalized to https if no scheme; server-side check of X-Frame-Options / CSP frame-ancestors (+ http/mixed-content, private hosts) stores `embeddable`. Page: list + in-app iframe viewer (sandboxed) with reload/"Abrir em nova guia"; blocked sites show fallback with "Tentar abrir aqui mesmo assim".
 - WhatsApp groups: bridge ingests group messages (group name cached 10 min, sender = Pushname/+number); conversations is_group=true, shown only in "Grupos" tab (assigned=groups); no auto-reply, no auto-distribution, no auto-assign on reply; excluded from metrics. Messages show sender name. Past group messages (before this change) were never stored.
 - Voice fix (silent audio): replaced opus-recorder with native MediaRecorder (ogg/webm/mp4); backend voice.py (PyAV av==18.1.0, bundled ffmpeg) converts to Ogg/Opus mono 48k, computes duration, rejects silent (peak<0.003) or unreadable with 422. Test asset /app/memory/tone.webm.
+
+## 2026-06 — Histórico compartilhado
+- Todos os atendentes veem e respondem qualquer conversa (individual e grupos), inclusive finalizadas.
+- Filtro "Todos status" agora inclui conversas finalizadas; lista até 1000 conversas.
+- Histórico de mensagens retorna as 3000 mais recentes (antes cortava nas 500 mais antigas).

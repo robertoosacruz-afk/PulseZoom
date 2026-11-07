@@ -461,8 +461,6 @@ async def list_conversations(
     q: dict = {}
     if status and status != "all":
         q["status"] = status
-    elif not search:
-        q["status"] = {"$ne": "resolved"}  # resolved ones only show under "Resolvido" (or when searching)
     q["is_group"] = True if assigned == "groups" else {"$ne": True}
     if assigned == "me":
         q["assigned_to"] = str(user["_id"])
@@ -476,7 +474,7 @@ async def list_conversations(
             {"customer_phone": {"$regex": re.escape(search), "$options": "i"}},
             {"last_message": {"$regex": re.escape(search), "$options": "i"}},
         ]
-    docs = await db.conversations.find(q).sort("last_message_at", -1).to_list(200)
+    docs = await db.conversations.find(q).sort("last_message_at", -1).to_list(1000)
     return [conv_out(d) for d in docs]
 
 
@@ -492,8 +490,8 @@ async def get_conversation(conv_id: str, user=Depends(approved_user)):
 
 @api.get("/conversations/{conv_id}/messages")
 async def get_messages(conv_id: str, user=Depends(approved_user)):
-    docs = await db.messages.find({"conversation_id": conv_id}).sort("created_at", 1).to_list(500)
-    return [msg_out(d) for d in docs]
+    docs = await db.messages.find({"conversation_id": conv_id}).sort("created_at", -1).to_list(3000)
+    return [msg_out(d) for d in reversed(docs)]
 
 
 async def record_outbound(conv: dict, user: dict, text: str, author: str, attachment: dict | None = None,
