@@ -102,6 +102,7 @@ class TestConnectionStatus:
 
 # --- Outbound queue ---
 class TestOutbox:
+    @pytest.mark.skip(reason='superseded by iteration12: sends fail fast when WhatsApp is not paired')
     def test_text_with_jid_queued(self, s):
         cid = make_conv(FAKE_JID)
         r = s.post(f"{API}/conversations/{cid}/messages", json={"text": "TEST_ fila", "kind": "message"})
@@ -112,6 +113,7 @@ class TestOutbox:
         assert job and job["status"] == "queued" and job["jid"] == FAKE_JID and job["text"] == "TEST_ fila"
         assert job["conversation_id"] == cid and "attachment" not in job
 
+    @pytest.mark.skip(reason='superseded by iteration12: sends fail fast when WhatsApp is not paired')
     def test_attachment_with_jid_queued(self, s):
         cid = make_conv(FAKE_JID)
         r = s.post(f"{API}/conversations/{cid}/attachments", data={"caption": "TEST_ cap"},
@@ -138,6 +140,7 @@ class TestOutbox:
         assert r.status_code == 200
         assert mdb.wa_outbox.count_documents({"conversation_id": cid}) == 0
 
+    @pytest.mark.skip(reason='superseded by iteration12: sends fail fast when WhatsApp is not paired')
     def test_old_job_expired_by_owner(self, s):
         cid = make_conv(FAKE_JID)
         r = s.post(f"{API}/conversations/{cid}/messages", json={"text": "TEST_ velho", "kind": "message"})

@@ -55,6 +55,13 @@
 - Senha: criada/trocada pelo próprio atendente na tela de login do Emergent (o admin não define senha de terceiros); no 1º login a conta herda nome, perfil e aprovação
 - Editar nome/perfil; excluir cadastro que ainda não fez o 1º acesso
 
+## Correções — iterações 10-12
+- Inbox no celular/tablet (<1024px): lista e conversa em tela única com botão voltar (antes a conversa abria com largura zero)
+- Aba "Pendências": conversas não resolvidas cuja última mensagem é do cliente
+- Equipe mostra administradores primeiro
+- Produção tem 2 réplicas: WhatsApp com dono único via lease no Mongo (wa_lease), comandos (wa_commands) e envios (wa_outbox) por fila; status do WhatsApp só do banco (heartbeat) — número pareado nunca volta ao QR
+- Envio para conversa real sem WhatsApp pareado falha na hora; filas limpas por TTL (7 dias)
+
 ## Backlog
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis

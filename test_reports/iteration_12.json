@@ -1,0 +1,29 @@
+{
+  "summary": "Checked the iteration_11 follow-up fixes. Backend: 8/8 new pytest tests pass (tests/test_iteration12_outbox_expiry_paired.py). They cover: old (15 min) 'sending' and 'queued' outbox jobs are marked failed on the owner tick within about 10s and their messages get delivery=failed (also shown by the API); a 2-min-old 'sending' job is left alone; finished jobs and commands get a BSON datetime finished_at; both TTL indexes exist (finished_ttl, 604800s); when unpaired, text and attachment sends to a conversation with a JID return 'failed' and create no outbox job; when paired, they return 'queued' and create 2 jobs (text + file); conversations without a JID return 'local'. Frontend: /conexao in connected and reconnecting states shows the subtitle 'O número da empresa está conectado…', no 'Escaneie o QR Code' text, and the help text says 'a cada minuto'. Chat at 390px: send-btn has no text and is 40px wide; the textarea is 202px wide; the placeholder 'Mensagem para o cliente' needs 165px and has 176px of space, so it is not clipped. At 640 and 1920px the button shows 'Enviar'. Sending worked at 390, 640 and 1920px. Regression: the backend log shows 'now owns the WhatsApp connection' after each reload; the lease is held by the current pod; the inbox opens conversations at 390 and 1920px; the Pendências tab lists only conversations waiting for the team (3 items; the conversation just answered dropped out).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tests/test_iteration11_lease_outbox.py::TestOutbox", "issue": "3 old regression tests (test_text_with_jid_queued, test_attachment_with_jid_queued, test_old_job_expired_by_owner) now fail because they expect 'queued' while unpaired. This is the intended new behaviour; the tests should set paired=true briefly, as test_iteration12 does, or be removed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat 390px", "issues": ["The 'Mensagem enviada' toast covers the composer and send button for a few seconds after sending on mobile (cosmetic; could use a top position on small screens)."]},
+      {"screen": "/conexao connected", "issues": ["With backup_at=null, 'Salvando cópia da conexão na nuvem…' stays on screen (expected while no backup exists, seen only with the simulated paired state)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration12_outbox_expiry_paired.py", "/app/test_reports/pytest/iteration12.xml"],
+  "action_items": ["Update or remove the 3 old TestOutbox tests in test_iteration11_lease_outbox.py to match the new paired gate"],
+  "critical_code_review_comments": [
+    "_expire_outbox compares created_at as ISO strings. This is correct only while every writer uses now_iso() with the same +00:00 format. Storing created_at as a BSON date would be more robust.",
+    "If paired=true but the bridge is reconnecting for a long time, messages show 'queued' for up to 10 min before failing. This is acceptable but the UI could explain it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration12_outbox_expiry_paired.py"],
+  "success_rate": {"backend": "100% (8/8 new tests); the old iteration_11 suite is 11/14, and its 3 failures are outdated tests, not bugs", "frontend": "100%"},
+  "seed_data_creation": "TEST_ conversations, messages, outbox jobs and commands were created and deleted by id. Final state: paired=false, phone=None, outbox=0, queued commands=0, lease owned by the current pod. A pre-existing 'TEST_Sec' conversation (id 190a6811-…, from iteration 8) was left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0. Use /tmp/it11/wa_toggle.py connected|reconnecting|restore to simulate the /conexao states (delete /tmp/it11/wa_orig.pkl first so a fresh backup is taken). Keep paired=true windows very short, because the owner watchdog (10s tick) tries restore_session/start when it sees paired without a client."
+}
