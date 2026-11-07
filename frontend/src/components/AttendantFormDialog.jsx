@@ -58,7 +58,7 @@ export function AttendantFormDialog({ open, onOpenChange, user, onSaved }) {
           </div>
           <div data-testid="attendant-password-info" className="flex gap-2 rounded-lg bg-[#0A0D14]/70 border border-white/[0.06] p-3 text-xs text-slate-400 leading-relaxed">
             <KeyRound className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-            <span><b className="text-slate-200">Senha:</b> por segurança, o próprio atendente cria a senha no primeiro acesso, usando “Criar conta” com este e-mail na tela de login (ou entra com Google). Ele mesmo pode trocá-la depois na tela de login.</span>
+            <span><b className="text-slate-200">Senha:</b> por segurança, o próprio atendente cria a senha no primeiro acesso, clicando em “Criar conta” na tela de login com este mesmo e-mail. Se esquecer, ele usa “Esqueci a senha” na tela de login.</span>
           </div>
         </div>
         <DialogFooter>

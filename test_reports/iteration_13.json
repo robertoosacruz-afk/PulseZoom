@@ -1,0 +1,31 @@
+{
+  "summary": "Tested Pendências (status with required note) and Servidores CRUD end to end. Backend: 9/9 pytest pass. Frontend: every requested flow works. The top tabs are now only Todos/Meus/Não atribuídos. status-pending comes right after status-in_progress and its filter works. The more menu and the status-select 'Pendência' option both open the note dialog without changing the status. Confirm stays disabled until the note has 3+ characters. Confirming shows the banner, the internal note 'Pendência: ...' and conv-pending-note in the list. 'Retomar atendimento' sets in_progress and clears the note. nav-servidores sits below nav-configuracoes. Servers create/validate/edit/copy/search/delete all work, and copy put the right text on the clipboard. Found one mobile layout bug (Servers card overflowed at 390px when a value was long) and fixed it with a one-line CSS change.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Servers page ServerCard (mobile)", "issue": "FIXED by testing agent: grid items had min-width:auto, so a long value (e.g. a long panel URL) stretched the card to 554px on a 390px screen, which pushed the copy/edit/delete buttons off-screen. Added min-w-0 to the card. Now card.right=374 and the value truncates.", "selector": "[data-testid^=server-card-]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Inbox status filter row", "issues": ["With 5 chips in the lg:w-96 list column, 'Resolvido' wraps to a second line on desktop (and on mobile 'Pendências'/'Resolvido' wrap). There is no overflow, but it looks a bit uneven. Optional: smaller padding or a horizontal scroll row."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration13_pending_servers.py", "/app/test_reports/pytest/iteration13.xml"],
+  "action_items": [
+    "Optional: add data-testid to the MoreVertical dropdown trigger in ChatWorkspace (e.g. chat-more-btn). The tests currently find it through the svg class.",
+    "Optional: wrap setStatus (ChatWorkspace) and Servers remove() in try/catch with an error toast. Right now an API failure becomes an unhandled promise rejection with no user feedback."
+  ],
+  "critical_code_review_comments": [
+    "ChatWorkspace setStatus and Servers.remove have no error handling (no toast on failure).",
+    "MoreVertical trigger button lacks data-testid.",
+    "Marking an already-pending conversation as pending again overwrites the note and adds another internal note. That is acceptable, just noting it.",
+    "server.py is 1020 lines (>700). Consider splitting the conversations routes into their own module, like servers.py."
+  ],
+  "updated_files": ["/app/frontend/src/pages/Servers.jsx", "/app/backend/tests/test_iteration13_pending_servers.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% (after 1 minor CSS fix)"},
+  "seed_data_creation": "Created TEST_ conversations (via simulate) and TEST_ servers; all deleted by id afterwards.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "QA token in /app/memory/test_credentials.md was valid. A conversation's note messages are stored with author='note' (not kind). GET /api/conversations/{id} returns the conversation doc. The pytest.ini uses xdist; run pytest normally (do not pass -p no:xdist).",
+  "test_credentials": "QA session cookie from /app/memory/test_credentials.md (qa@zapflow.test admin)"
+}

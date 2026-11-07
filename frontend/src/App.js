@@ -4,7 +4,6 @@ import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import AppShell from "@/components/AppShell";
 import Login from "@/pages/Login";
-import AuthCallback from "@/pages/AuthCallback";
 import Inbox from "@/pages/Inbox";
 import QRConnection from "@/pages/QRConnection";
 import QuickReplies from "@/pages/QuickReplies";
@@ -15,22 +14,26 @@ import Contacts from "@/pages/Contacts";
 import Servers from "@/pages/Servers";
 import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
+import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
+import { SessionError } from "@/pages/SessionError";
 
 function Protected({ children }) {
-  const { user } = useAuth();
+  const { user, error } = useAuth();
+  if (error) return <SessionError />;
   if (user === undefined)
     return (
       <div className="min-h-screen grid place-items-center bg-[#0A0D14] text-slate-200">
         <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
       </div>
     );
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/sign-in" replace />;
   if (user.status === "pending" || user.status === "blocked") return <PendingApproval />;
   return <AppShell>{children}</AppShell>;
 }
 
 function PublicOnly({ children }) {
-  const { user } = useAuth();
+  const { user, error } = useAuth();
+  if (error) return <SessionError />;
   if (user === undefined) return null;
   if (user) return <Navigate to="/" replace />;
   return children;
@@ -38,12 +41,14 @@ function PublicOnly({ children }) {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <BrowserRouter>
+      <ClerkAuthProvider>
+      <AuthProvider>
         <Toaster theme="dark" position="bottom-right" richColors />
         <Routes>
-          <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
-          <Route path="/auth/callback" element={<AuthCallback />} />
+          <Route path="/sign-in/*" element={<PublicOnly><Login mode="sign-in" /></PublicOnly>} />
+          <Route path="/sign-up/*" element={<PublicOnly><Login mode="sign-up" /></PublicOnly>} />
+          <Route path="/login" element={<Navigate to="/sign-in" replace />} />
           <Route path="/" element={<Protected><Inbox /></Protected>} />
           <Route path="/conexao" element={<Protected><QRConnection /></Protected>} />
           <Route path="/respostas" element={<Protected><QuickReplies /></Protected>} />
@@ -54,7 +59,8 @@ export default function App() {
           <Route path="/servidores" element={<Protected><Servers /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+      </AuthProvider>
+      </ClerkAuthProvider>
+    </BrowserRouter>
   );
 }

@@ -9,13 +9,14 @@ import uuid
 import logging
 import random
 import asyncio
-import httpx
+import requests
+from starlette.concurrency import run_in_threadpool
 import segno
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Literal
 
-from fastapi import FastAPI, APIRouter, Cookie, Response, HTTPException, Depends, UploadFile, File, Form
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -26,15 +27,12 @@ from zoneinfo import ZoneInfo
 from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
 from servers import router as servers_router
+from clerk_auth import clerk_router, require_user
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_state as set_wa_state
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
-SESSION_DATA_URL = os.environ.get(
-    "EMERGENT_SESSION_DATA_URL",
-    "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
-)
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 
 app = FastAPI(title="ZapFlow API")
@@ -56,10 +54,6 @@ class UserOut(BaseModel):
     role: str = "member"
     status: str = "approved"
     invited: bool = False
-
-
-class SessionIn(BaseModel):
-    session_id: str
 
 
 class Conversation(BaseModel):
@@ -99,29 +93,63 @@ class QuickReply(BaseModel):
     created_at: str = Field(default_factory=now_iso)
 
 
-# --------------------------- Auth ---------------------------------------------
-SESSION_TTL = timedelta(days=7)
+# --------------------------- Auth (Emergent-managed, email + password) ----------
+CLERK_API = "https://api.clerk.com/v1"
+# which Clerk instance signed the person in: the first publish copied preview users into Live
+ENV = "live" if os.environ.get("CLERK_PUBLISHABLE_KEY", "").startswith("pk_live_") else "preview"
+IN_ENV = {"env": {"$in": [ENV, None]}}
 
 
-async def current_user(session_token: Optional[str] = Cookie(default=None)) -> dict:
-    if not session_token:
-        raise HTTPException(status_code=401, detail="Não autenticado")
-    session = await db.sessions.find_one({"token": session_token})
-    if not session:
-        raise HTTPException(status_code=401, detail="Sessão inválida")
-    expires = session.get("expires_at")
-    try:
-        exp_dt = datetime.fromisoformat(expires) if isinstance(expires, str) else None
-        if exp_dt and exp_dt.tzinfo is None:
-            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-    except ValueError:
-        exp_dt = None
-    if not exp_dt or exp_dt < datetime.now(timezone.utc):
-        await db.sessions.delete_one({"_id": session["_id"]})
-        raise HTTPException(status_code=401, detail="Sessão expirada")
-    user = await db.users.find_one({"_id": session["user_id"]})
+def _clerk_profile(uid: str) -> dict:
+    r = requests.get(f"{CLERK_API}/users/{uid}", timeout=10,
+                     headers={"Authorization": f"Bearer {os.environ['CLERK_SECRET_KEY']}", "User-Agent": "zapflow"})
+    r.raise_for_status()
+    return r.json()
+
+
+async def _link_account(uid: str) -> dict:
+    """First request of a signed-in person: attach them to their existing record (same e-mail) or create one."""
+    p = await run_in_threadpool(_clerk_profile, uid)
+    emails = p.get("email_addresses") or []
+    verified = [e for e in emails if (e.get("verification") or {}).get("status") == "verified"]
+    if not verified:
+        raise HTTPException(status_code=401, detail="E-mail não verificado")
+    primary = next((e for e in verified if e["id"] == p.get("primary_email_address_id")), verified[0])
+    email = primary["email_address"].lower()
+    name = " ".join(x for x in [p.get("first_name"), p.get("last_name")] if x) or None
+    is_admin = email in admin_emails()
+    patch = {"clerk_id": uid, "env": ENV, "invited": False, "presence": "online", "updated_at": now_iso()}
+    if p.get("has_image") and p.get("image_url"):
+        patch["picture"] = p["image_url"]
+    existing = await db.users.find_one({"email": email, "clerk_id": None}, sort=[("invited", ASCENDING)])
+    if existing:
+        if not existing.get("name") and name:
+            patch["name"] = name
+        if not existing.get("role") or (is_admin and existing.get("invited")):
+            patch["role"] = "admin" if is_admin else existing.get("role") or "member"
+        if is_admin and patch.get("role") == "admin":
+            patch["status"] = "approved"
+        await db.users.update_one({"_id": existing["_id"], "clerk_id": None}, {"$set": patch})
+    else:
+        try:
+            await db.users.insert_one({
+                "_id": uid, "email": email, "name": name or email.split("@")[0], "available": True,
+                "role": "admin" if is_admin else "member", "status": "approved" if is_admin else "pending",
+                "created_at": now_iso(), **patch})
+        except DuplicateKeyError:
+            pass  # a concurrent first request already created it
+    user = await db.users.find_one({"clerk_id": uid})
     if not user:
         raise HTTPException(status_code=401, detail="Usuário não encontrado")
+    return user
+
+
+async def current_user(auth: dict = Depends(require_user)) -> dict:
+    user = await db.users.find_one({"clerk_id": auth["user_id"]})
+    if not user:
+        return await _link_account(auth["user_id"])
+    if user.get("env") != ENV:
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"env": ENV}})
     return user
 
 
@@ -172,93 +200,14 @@ async def admin_user(user: dict = Depends(approved_user)) -> dict:
     return user
 
 
-@api.post("/auth/session", response_model=UserOut)
-async def create_session(body: SessionIn, response: Response):
-    try:
-        async with httpx.AsyncClient(timeout=10) as hc:
-            r = await hc.get(SESSION_DATA_URL, headers={"X-Session-ID": body.session_id})
-        if r.status_code != 200:
-            raise HTTPException(status_code=401, detail="Falha ao validar sessão")
-        identity = r.json()
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="Serviço de autenticação indisponível")
-
-    token = identity.get("session_token")
-    email = (identity.get("email") or "").lower()
-    external_id = str(identity.get("id") or identity.get("user_id") or email)
-    if not token or not email:
-        raise HTTPException(status_code=401, detail="Identidade incompleta")
-
-    invite = await db.users.find_one({"email": email, "invited": True, "_id": {"$ne": external_id}})
-    if invite and not await db.users.find_one({"_id": external_id}):
-        # pre-registered by an admin: the real account inherits name, profile and approval
-        role = "admin" if email in admin_emails() else invite.get("role", "member")
-        try:
-            await db.users.insert_one({
-                "_id": external_id, "email": email, "name": invite.get("name"), "role": role,
-                "status": "approved" if role == "admin" else invite.get("status", "approved"), "available": True,
-                "created_at": invite.get("created_at", now_iso()), "invited_by": invite.get("invited_by"),
-            })
-        except DuplicateKeyError:
-            pass  # a concurrent first login already merged it
-        await db.users.delete_one({"_id": invite["_id"]})
-    await db.users.update_one(
-        {"_id": external_id},
-        {
-            "$set": {
-                "email": email,
-                "picture": identity.get("picture"),
-                "presence": "online",
-                "updated_at": now_iso(),
-            },
-            "$setOnInsert": {"created_at": now_iso(), "status": "pending", "name": identity.get("name")},
-        },
-        upsert=True,
-    )
-    existing = await db.users.find_one({"_id": external_id})
-    if not existing.get("name") and identity.get("name"):
-        await db.users.update_one({"_id": external_id}, {"$set": {"name": identity.get("name")}})
-    if not existing.get("role"):  # first sign-in (or user from before roles existed)
-        is_admin = email in admin_emails()
-        patch = {"role": "admin" if is_admin else "member"}
-        if is_admin:
-            patch["status"] = "approved"
-        await db.users.update_one({"_id": external_id}, {"$set": patch})
-    await db.sessions.replace_one(
-        {"token": token},
-        {"token": token, "user_id": external_id, "created_at": now_iso(),
-         "expires_at": (datetime.now(timezone.utc) + SESSION_TTL).isoformat()},
-        upsert=True,
-    )
-    user = await db.users.find_one({"_id": external_id})
-    response.set_cookie(
-        "session_token",
-        token,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        path="/",
-        max_age=60 * 60 * 24 * 7,
-    )
-    return user_public(user)
-
-
 @api.get("/auth/me", response_model=UserOut)
 async def me(user=Depends(current_user)):
     return user_public(user)
 
 
-@api.post("/auth/logout")
-async def logout(response: Response, session_token: Optional[str] = Cookie(default=None)):
-    if session_token:
-        await db.sessions.delete_one({"token": session_token})
-    response.delete_cookie("session_token", path="/")
-    return {"ok": True}
-
-
 @api.get("/team", response_model=List[UserOut])
 async def team(user=Depends(approved_user)):
-    users = await db.users.find({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}}).to_list(500)
+    users = await db.users.find({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}, **IN_ENV}).to_list(500)
     return [user_public(u) for u in users]
 
 
@@ -273,7 +222,7 @@ class RoleChange(BaseModel):
 
 async def _admin_count() -> int:
     return await db.users.count_documents(
-        {"role": "admin", "status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}})
+        {"role": "admin", "status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}, **IN_ENV})
 
 
 class InviteIn(BaseModel):
@@ -326,7 +275,7 @@ async def admin_delete_invite(user_id: str, admin=Depends(admin_user)):
 
 @api.get("/admin/users", response_model=List[UserOut])
 async def admin_list_users(admin=Depends(admin_user)):
-    users = await db.users.find({}).sort("created_at", -1).to_list(1000)
+    users = await db.users.find(IN_ENV).sort("created_at", -1).to_list(1000)
     return [user_public(u) for u in users]
 
 
@@ -334,7 +283,7 @@ async def admin_list_users(admin=Depends(admin_user)):
 async def admin_set_status(user_id: str, body: StatusChange, admin=Depends(admin_user)):
     if user_id == admin["_id"]:
         raise HTTPException(400, "Você não pode alterar o seu próprio acesso")
-    target = await db.users.find_one({"_id": user_id})
+    target = await db.users.find_one({"_id": user_id, **IN_ENV})
     if not target:
         raise HTTPException(404, "Usuário não encontrado")
     if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved" and not target.get("invited")
@@ -342,7 +291,6 @@ async def admin_set_status(user_id: str, body: StatusChange, admin=Depends(admin
         raise HTTPException(409, "É preciso manter pelo menos um administrador")
     await db.users.update_one({"_id": user_id}, {"$set": {"status": body.status, "status_by": admin["_id"], "status_at": now_iso()}})
     if body.status != "approved":
-        await db.sessions.delete_many({"user_id": user_id})
         await db.conversations.update_many(
             {"assigned_to": user_id, "status": {"$ne": "resolved"}},
             {"$set": {"assigned_to": None, "assigned_to_name": None}})
@@ -351,7 +299,7 @@ async def admin_set_status(user_id: str, body: StatusChange, admin=Depends(admin
 
 @api.post("/admin/users/{user_id}/role", response_model=UserOut)
 async def admin_set_role(user_id: str, body: RoleChange, admin=Depends(admin_user)):
-    target = await db.users.find_one({"_id": user_id})
+    target = await db.users.find_one({"_id": user_id, **IN_ENV})
     if not target:
         raise HTTPException(404, "Usuário não encontrado")
     if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved" and not target.get("invited")
@@ -933,7 +881,9 @@ async def seed_demo():
 
 INDEXES: dict[str, list[IndexModel]] = {
     "sessions": [IndexModel([("token", ASCENDING)], unique=True, name="token_unique")],
-    "users": [IndexModel([("email", ASCENDING)], name="email_idx")],
+    "users": [IndexModel([("email", ASCENDING)], name="email_idx"),
+              IndexModel([("clerk_id", ASCENDING)], name="clerk_id_unique", unique=True,
+                         partialFilterExpression={"clerk_id": {"$type": "string"}})],
     "conversations": [
         IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc"),
         IndexModel([("customer_jid", ASCENDING)], name="customer_jid"),
@@ -1007,6 +957,7 @@ async def root():
 
 
 app.include_router(api)
+app.include_router(clerk_router)
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
 

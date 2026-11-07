@@ -13,7 +13,7 @@ const copy = async (label, value) => {
 
 function ServerCard({ s, onEdit, onDelete }) {
   return (
-    <div data-testid={`server-card-${s.id}`} className="bg-[#111622]/90 border border-white/[0.08] rounded-xl p-5 hover:border-emerald-500/30 transition-colors">
+    <div data-testid={`server-card-${s.id}`} className="min-w-0 bg-[#111622]/90 border border-white/[0.08] rounded-xl p-5 hover:border-emerald-500/30 transition-colors">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="h-8 w-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 grid place-items-center shrink-0"><Server className="h-4 w-4 text-emerald-400" /></div>

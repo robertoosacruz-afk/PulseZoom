@@ -20,7 +20,7 @@ const nav = [
 export default function AppShell({ children }) {
   const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
-  const onLogout = async () => { await logout(); navigate("/login"); };
+  const onLogout = async () => { await logout(); navigate("/sign-in"); };
   const toggleAvailable = async (available) => {
     try {
       const r = await api.post("/me/availability", { available });
