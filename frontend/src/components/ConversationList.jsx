@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
+import { useLiveEvents, playNewMessageSound } from "@/lib/realtime";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Search, Plus, MessageCircle } from "lucide-react";
+import { Search, Plus, MessageCircle, Bell, BellOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
@@ -38,9 +39,17 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
     const r = await api.get("/conversations", { params: { status, assigned: tab, search: search || undefined } });
     setConvs(r.data);
   };
+  const [sound, setSound] = useState(() => localStorage.getItem("pz-sound") !== "off");
+  const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem("pz-sound", v ? "on" : "off"); if (v) playNewMessageSound(); };
+  const debounce = useRef(null);
+  useLiveEvents((ev) => {
+    if (ev.kind === "message" && ev.author === "customer" && sound) playNewMessageSound();
+    clearTimeout(debounce.current);
+    debounce.current = setTimeout(load, 150);
+  });
   useEffect(() => {
     load();
-    const i = setInterval(load, 5000);
+    const i = setInterval(load, 30000);
     return () => clearInterval(i);
     /* eslint-disable-next-line */
   }, [tab, status, refreshKey]);
@@ -51,10 +60,17 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
       <div className="p-4 border-b border-white/[0.06] space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-bold tracking-tight">Caixa de entrada compartilhada</h2>
+          <div className="flex items-center gap-1">
+          <Button data-testid="sound-toggle-btn" size="icon" variant="ghost" onClick={toggleSound}
+            title={sound ? "Som de nova mensagem: ligado" : "Som de nova mensagem: desligado"}
+            className={`h-8 w-8 ${sound ? "text-emerald-300" : "text-slate-500"}`}>
+            {sound ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
+          </Button>
           <Button data-testid="simulate-incoming-btn" size="sm" variant="outline" onClick={onSimulate}
             className="h-8 bg-transparent border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200 text-xs">
             <Plus className="h-3 w-3 mr-1" /> Simular msg
           </Button>
+          </div>
         </div>
         <div className="relative">
           <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />

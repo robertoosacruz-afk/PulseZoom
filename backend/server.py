@@ -9,6 +9,7 @@ import uuid
 import logging
 import random
 import asyncio
+import json
 import requests
 from starlette.concurrency import run_in_threadpool
 import segno
@@ -16,7 +17,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Literal
 
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -28,6 +29,7 @@ from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
 from servers import router as servers_router
 from clerk_auth import clerk_router, require_user
+from realtime import notify, fanout_loop, subscribers
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_state as set_wa_state
@@ -479,6 +481,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
             update["assigned_to"] = str(user["_id"])
             update["assigned_to_name"] = user.get("name") or user.get("email")
     await db.conversations.update_one({"_id": conv["_id"]}, {"$set": update})
+    await notify(conv["_id"], "message", author)
     return msg_out(doc)
 
 
@@ -569,6 +572,7 @@ async def assign(conv_id: str, body: AssignBody, user=Depends(approved_user)):
         {"_id": conv_id},
         {"$set": {"assigned_to": target, "assigned_to_name": name}},
     )
+    await notify(conv_id)
     return {"ok": True}
 
 
@@ -587,6 +591,7 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)
         await record_outbound(conv, user, f"Pendência: {note}", "note")
         return {"ok": True}
     await db.conversations.update_one({"_id": conv_id}, {"$set": patch, "$unset": {"pending_note": "", "pending_at": "", "pending_by_name": ""}})
+    await notify(conv_id)
     return {"ok": True}
 
 
@@ -594,6 +599,7 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)
 async def add_tag(conv_id: str, body: TagBody, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
     await db.conversations.update_one({"_id": conv_id}, {"$addToSet": {"tags": body.tag}})
+    await notify(conv_id)
     return {"ok": True}
 
 
@@ -601,6 +607,7 @@ async def add_tag(conv_id: str, body: TagBody, user=Depends(approved_user)):
 async def remove_tag(conv_id: str, tag: str, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
     await db.conversations.update_one({"_id": conv_id}, {"$pull": {"tags": tag}})
+    await notify(conv_id)
     return {"ok": True}
 
 
@@ -905,6 +912,8 @@ async def seed_demo():
 
 INDEXES: dict[str, list[IndexModel]] = {
     "sessions": [IndexModel([("token", ASCENDING)], unique=True, name="token_unique")],
+    "events": [IndexModel([("expire_at", ASCENDING)], name="events_ttl", expireAfterSeconds=0),
+               IndexModel([("ts", ASCENDING)], name="events_ts")],
     "users": [IndexModel([("email", ASCENDING)], name="email_idx"),
               IndexModel([("clerk_id", ASCENDING)], name="clerk_id_unique", unique=True,
                          partialFilterExpression={"clerk_id": {"$type": "string"}})],
@@ -967,6 +976,28 @@ async def startup():
     await seed_demo()
     asyncio.create_task(backfill_phone_keys())
     asyncio.create_task(autostart_whatsapp())
+    asyncio.create_task(fanout_loop())
+
+
+@api.get("/events")
+async def live_events(request: Request, user=Depends(approved_user)):
+    q: asyncio.Queue = asyncio.Queue(maxsize=500)
+    subscribers.add(q)
+
+    async def stream():
+        try:
+            yield "retry: 2000\n\n"
+            while not await request.is_disconnected():
+                try:
+                    ev = await asyncio.wait_for(q.get(), 15)
+                    yield f"data: {json.dumps(ev)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            subscribers.discard(q)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.on_event("shutdown")

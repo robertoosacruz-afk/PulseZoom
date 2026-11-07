@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { useLiveEvents } from "@/lib/realtime";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -49,9 +50,15 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
     setContact(null);
     if (conv?.customer_phone) api.get("/contacts/by-phone", { params: { phone: conv.customer_phone } }).then((r) => setContact(r.data)).catch(() => {});
   }, [conv?.id, conv?.customer_phone]);
+  const liveTimer = useRef(null);
+  useLiveEvents((ev) => {
+    if (ev.kind !== "reconnected" && ev.conv_id !== conversationId) return;
+    clearTimeout(liveTimer.current);
+    liveTimer.current = setTimeout(load, 100);
+  });
   useEffect(() => {
     load(); setSuggestions([]);
-    const i = setInterval(load, 5000);
+    const i = setInterval(load, 30000);
     return () => clearInterval(i);
     /* eslint-disable-next-line */
   }, [conversationId]);

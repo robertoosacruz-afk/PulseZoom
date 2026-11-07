@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from core import db, new_id, now_iso, phone_key
+from realtime import notify
 
 AUTO_REPLY_COOLDOWN = timedelta(hours=12)
 
@@ -138,6 +139,7 @@ async def ingest_customer_message(
         if not last or datetime.fromisoformat(last) < datetime.now(timezone.utc) - AUTO_REPLY_COOLDOWN:
             auto_reply = bh["message"]
             await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"last_auto_reply_at": now_iso()}})
+    await notify(conv["_id"], "message", "customer")
     return conv["_id"], auto_reply
 
 
@@ -150,3 +152,4 @@ async def store_system_message(conv_id: str, text: str, author: str = "bot", del
     })
     if author == "bot":
         await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_message": text, "last_message_at": created}})
+    await notify(conv_id, "message", author)

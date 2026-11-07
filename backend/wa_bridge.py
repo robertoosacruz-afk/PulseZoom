@@ -17,6 +17,7 @@ from neonize.proto.Neonize_pb2 import JID
 
 from automation import get_settings, ingest_customer_message, store_system_message
 from core import db, now_iso
+from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
 
 log = logging.getLogger("zapflow.wa")
@@ -269,9 +270,10 @@ class WhatsAppBridge:
 
     async def _expire_outbox(self) -> None:
         cutoff = (datetime.now(timezone.utc) - OUTBOX_MAX_AGE).isoformat()
-        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1}):
+        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1, "conversation_id": 1}):
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": "failed", "finished_at": datetime.now(timezone.utc)}})
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": "failed"}})
+            await notify(job.get("conversation_id"), "delivery")
 
     async def _outbox_loop(self) -> None:
         while True:
@@ -299,6 +301,7 @@ class WhatsAppBridge:
                 log.exception("outbox send failed")
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso(), "finished_at": datetime.now(timezone.utc)}})
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": delivery}})
+            await notify(job.get("conversation_id"), "delivery")
 
     async def _send_stored_file(self, job: dict) -> str:
         a = job["attachment"]
