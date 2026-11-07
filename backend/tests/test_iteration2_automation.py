@@ -1,4 +1,5 @@
 # Iteration 2: WhatsApp QR, settings, availability, auto-distribution, business hours, attachments, regression
+import re
 import os
 import time
 import uuid
@@ -26,7 +27,7 @@ CREATED_CONVS, CREATED_USERS, CREATED_FILES = [], [], []
 @pytest.fixture(scope="module")
 def s():
     sess = requests.Session()
-    sess.cookies.set("session_token", "test-token")
+    sess.cookies.set("session_token", re.search(r"<!--QA_TOKEN-->(.*?)<!--/QA_TOKEN-->", Path("/app/memory/test_credentials.md").read_text(), re.S).group(1).strip())
     return sess
 
 

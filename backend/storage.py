@@ -53,9 +53,14 @@ def open_stream(path: str) -> requests.Response:
     return resp
 
 
+PREVIEWABLE_IMAGES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
 def media_kind(content_type: str) -> str:
-    ct = (content_type or "").lower()
-    for k in ("image", "video", "audio"):
+    ct = (content_type or "").split(";")[0].strip().lower()
+    if ct in PREVIEWABLE_IMAGES:
+        return "image"
+    for k in ("video", "audio"):
         if ct.startswith(k + "/"):
             return k
     return "document"

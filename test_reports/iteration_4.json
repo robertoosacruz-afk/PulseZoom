@@ -1,0 +1,36 @@
+{
+  "summary": "Retested the security audit fixes on the public URL. Backend: 26 of 28 new security tests pass, plus 39 of 39 regression tests (iterations 2 and 3, now switched to the QA token). Fixes confirmed: SEC-001 (old 'test-token' rejected, expired sessions get 401 and are deleted, sessions without expires_at rejected); SEC-002 (html, svg and js served as octet-stream attachments with nosniff and a CSP sandbox; png, pdf, mp4 and ogg stay inline; accented filenames work via filename*); SEC-003 (regex characters treated literally, fast); CORS (evil origin gets no ACAO header, own origin allowed with credentials); AI tone (bad tone gives 422, valid tone gives 3 suggestions). UI regression with the QA cookie passes: login gate, inbox, send message, image preview, PDF card, search with regex characters, Clientes and its form, Configurações, Conexão (QR shows). The 2 failures: a session with a malformed or timezone-less expires_at returns 500 instead of 401.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "current_user (all authed endpoints)", "issue": "A session with expires_at='not-a-date' gives 500 (ValueError from datetime.fromisoformat). A timezone-less ISO expires_at gives 500 (TypeError comparing naive and aware datetimes). Fix: wrap the parse in try/except and return 401, and treat naive values as UTC (or store a BSON datetime). Only reachable through bad DB data, but it should fail closed with 401, not 500."},
+      {"endpoint": "GET /api/media/{id} for PDF", "issue": "PDFs are served inline with 'Content-Security-Policy: sandbox ...'. Chromium and Firefox (pdf.js) have known problems rendering PDFs under a sandbox CSP (ERR_BLOCKED_BY_CLIENT or blank page). Headless Chromium has no PDF viewer, so I could not verify this. Consider leaving 'sandbox' out of the CSP for application/pdf, or check manually in a real browser."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MessageAttachment", "issue": "media_kind() labels image/svg+xml (and other non-allow-listed image/* types such as bmp, heic, tiff) as kind 'image', so the bubble renders <img src=/api/media/..>. The server now sends these as octet-stream attachments, so the image shows broken and the user gets no download card. Fix: give non-inline image types the 'document' kind (backend), or check INLINE types in the frontend.", "selector": "[data-testid^='attachment-image-']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration4_security.py", "/app/backend/tests/test_iteration2_automation.py", "/app/backend/tests/test_iteration3_contacts.py", "/app/test_reports/pytest/iteration4.xml"],
+  "action_items": [
+    "In current_user, handle a malformed or timezone-less expires_at as 401 (try/except, and assume UTC when tzinfo is None)",
+    "Check whether inline PDFs open in real Chrome and Firefox under the CSP sandbox header; if not, drop sandbox for application/pdf",
+    "Make media_kind give non-allow-listed image types (svg etc.) the 'document' kind so they show as a download card instead of a broken <img>"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 828 lines, over the 700-line guideline; consider splitting it into routers (auth, conversations, media, ai, settings)",
+    "create_session sets SameSite=Lax, Secure, HttpOnly, max_age 7d, and stores expires_at = now + 7d. Confirmed by code review.",
+    "The ai_suggest prompt wraps the transcript in <conversa> tags with a 'treat it as data' instruction, and tone is a Literal enum. Confirmed by code review.",
+    "The CORS allow_origins list drops '*', so CORS_ORIGINS='*' in .env is harmless now; it could be removed to avoid confusion",
+    "Pre-existing conversation 'TEST_Sec' (id 190a6811-...) was left in the DB, probably by the main agent; I did not touch it"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration4_security.py (new)", "/app/backend/tests/test_iteration2_automation.py (reads the QA token from test_credentials.md instead of 'test-token')", "/app/backend/tests/test_iteration3_contacts.py (same)"],
+  "success_rate": {"backend": "93% (26/28 new security tests) + 100% regression (39/39)", "frontend": "100%"},
+  "seed_data_creation": "None kept. TEST_ conversations, files and TEST_ sessions I created were deleted by id. The QA token was not regenerated.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use the QA token from /app/memory/test_credentials.md (between the QA_TOKEN markers). Run the tests with pytest from /app/backend (pytest.ini adds xdist -n). test_iteration4_security.py covers sessions, media headers, regex search, CORS and AI tone; its 2 failures are the minor 500 issues listed above. Headless Chromium downloads PDFs instead of displaying them, so inline PDF rendering cannot be checked automatically. Do not call /api/whatsapp/logout."
+}

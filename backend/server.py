@@ -107,7 +107,13 @@ async def current_user(session_token: Optional[str] = Cookie(default=None)) -> d
     if not session:
         raise HTTPException(status_code=401, detail="Sessão inválida")
     expires = session.get("expires_at")
-    if not expires or datetime.fromisoformat(expires) < datetime.now(timezone.utc):
+    try:
+        exp_dt = datetime.fromisoformat(expires) if isinstance(expires, str) else None
+        if exp_dt and exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        exp_dt = None
+    if not exp_dt or exp_dt < datetime.now(timezone.utc):
         await db.sessions.delete_one({"_id": session["_id"]})
         raise HTTPException(status_code=401, detail="Sessão expirada")
     user = await db.users.find_one({"_id": session["user_id"]})
@@ -399,15 +405,17 @@ async def get_media(file_id: str, user=Depends(current_user)):
     inline_ok = ctype in INLINE_MEDIA_TYPES or (ctype.startswith(("video/", "audio/")) and "/" in ctype)
     disposition = "inline" if inline_ok else "attachment"
     ascii_name = re.sub(r'[^A-Za-z0-9._ -]', "_", record["filename"]) or "arquivo"
+    headers = {
+        "Content-Disposition": f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(record['filename'])}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=86400",
+    }
+    if ctype != "application/pdf":  # browsers' PDF viewers break under a sandbox CSP
+        headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
     return StreamingResponse(
         resp.iter_content(chunk_size=1024 * 256),
         media_type=ctype if inline_ok else "application/octet-stream",
-        headers={
-            "Content-Disposition": f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(record['filename'])}",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
-            "Cache-Control": "private, max-age=86400",
-        },
+        headers=headers,
     )
 
 

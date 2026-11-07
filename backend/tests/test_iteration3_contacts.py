@@ -1,4 +1,5 @@
 # Iteration 3: Contacts (Clientes) - CRUD, file import (.vcf/.csv), WhatsApp import guard, conversation rename
+import re
 import os
 import uuid
 import pytest
@@ -21,7 +22,7 @@ CREATED_CONTACT_KEYS, CREATED_CONVS = set(), []
 @pytest.fixture(scope="module")
 def s():
     sess = requests.Session()
-    sess.cookies.set("session_token", "test-token")
+    sess.cookies.set("session_token", re.search(r"<!--QA_TOKEN-->(.*?)<!--/QA_TOKEN-->", Path("/app/memory/test_credentials.md").read_text(), re.S).group(1).strip())
     return sess
 
 

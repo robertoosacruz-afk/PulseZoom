@@ -135,7 +135,6 @@ class WhatsAppBridge:
                     with open(tmp.name, "rb") as fh:
                         if os.fstat(fh.fileno()).st_size:
                             attachment = await save_file(fh, filename, mime)
-                            attachment["kind"] = kind
             if not text and not attachment:
                 return
             chat = src.Chat
