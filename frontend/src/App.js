@@ -1,0 +1,52 @@
+import "@/App.css";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { Toaster } from "sonner";
+import { AuthProvider, useAuth } from "@/context/AuthContext";
+import AppShell from "@/components/AppShell";
+import Login from "@/pages/Login";
+import AuthCallback from "@/pages/AuthCallback";
+import Inbox from "@/pages/Inbox";
+import QRConnection from "@/pages/QRConnection";
+import QuickReplies from "@/pages/QuickReplies";
+import Metrics from "@/pages/Metrics";
+import Team from "@/pages/Team";
+import { Loader2 } from "lucide-react";
+
+function Protected({ children }) {
+  const { user } = useAuth();
+  if (user === undefined)
+    return (
+      <div className="min-h-screen grid place-items-center bg-[#0A0D14] text-slate-200">
+        <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+      </div>
+    );
+  if (!user) return <Navigate to="/login" replace />;
+  return <AppShell>{children}</AppShell>;
+}
+
+function PublicOnly({ children }) {
+  const { user } = useAuth();
+  if (user === undefined) return null;
+  if (user) return <Navigate to="/" replace />;
+  return children;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Toaster theme="dark" position="top-right" richColors />
+        <Routes>
+          <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
+          <Route path="/auth/callback" element={<AuthCallback />} />
+          <Route path="/" element={<Protected><Inbox /></Protected>} />
+          <Route path="/conexao" element={<Protected><QRConnection /></Protected>} />
+          <Route path="/respostas" element={<Protected><QuickReplies /></Protected>} />
+          <Route path="/metricas" element={<Protected><Metrics /></Protected>} />
+          <Route path="/equipe" element={<Protected><Team /></Protected>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}

@@ -1,0 +1,239 @@
+{
+  "project_name": "ZapFlow Multi-Atendimento",
+  "tagline": "Centralize seu WhatsApp empresarial com inteligência e controle de equipe",
+  "app_type": "saas_app",
+  "language": "pt-BR",
+  "theme": "Dark Performance & High-Contrast Precision (Tactical Obsidian & Electric Emerald)",
+  "design_archetype": "THE PERFORMANCE PRO / TACTICAL MINIMALISM (Linear / Front / Intercom hybrid aesthetic)",
+  "responsive": {
+    "breakpoint": "mobile-first",
+    "layout": "On mobile screens (< 768px), collapse 3-column inbox layout into a fluid tabbed/stacked view: Navigation Bar -> Conversation List -> Chat Workspace / Details Modal. Prevent horizontal overflow with overflow-hidden wrappers. Grid templates shift from grid-cols-12 on desktop to grid-cols-1 on mobile.",
+    "typography": "Mobile-first scale using rem units. Headings shrink to max 2rem (text-2xl) on mobile, body text stays at 0.9375rem (text-sm/base) with minimum 16px input fonts to prevent auto-zoom on iOS Safari.",
+    "overflow_guard": "All scrollable containers must use flex-1 min-h-0 overflow-y-auto and touch-scrolling smooth (-webkit-overflow-scrolling: touch). Mobile navigation sidebar converts to a slide-over drawer or compact bottom navigation bar.",
+    "tap_targets": "Minimum interactive target size of 44x44px for touch targets, with 8px padding around action buttons (assign, tags, quick reply triggers)."
+  },
+  "typography": {
+    "font_family_heading": "Plus Jakarta Sans, sans-serif",
+    "font_family_body": "Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, sans-serif",
+    "font_family_mono": "JetBrains Mono, monospace",
+    "heading_styles": {
+      "h1": "text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-50",
+      "h2": "text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-100",
+      "h3": "text-lg sm:text-xl font-semibold tracking-snug text-slate-200",
+      "h4": "text-base sm:text-lg font-semibold text-slate-200"
+    },
+    "body_styles": {
+      "lead": "text-base sm:text-lg text-slate-400 font-normal leading-relaxed",
+      "default": "text-sm sm:text-base text-slate-300 font-normal leading-relaxed",
+      "subtle": "text-xs sm:text-sm text-slate-400 font-normal",
+      "mono_code": "font-mono text-xs sm:text-sm text-emerald-400 bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-800/50"
+    }
+  },
+  "colors": {
+    "background_primary": "#0A0D14",
+    "background_secondary": "#111622",
+    "background_tertiary": "#1A2130",
+    "background_elevated": "#222B3E",
+    "surface_border": "rgba(255, 255, 255, 0.08)",
+    "surface_border_hover": "rgba(255, 255, 255, 0.16)",
+    "primary_brand": "#10B981",
+    "primary_brand_hover": "#059669",
+    "primary_brand_light": "rgba(16, 185, 129, 0.15)",
+    "whatsapp_green": "#25D366",
+    "whatsapp_green_subtle": "rgba(37, 211, 102, 0.12)",
+    "accent_cyan": "#06B6D4",
+    "accent_amber": "#F59E0B",
+    "accent_rose": "#F43F5E",
+    "text_primary": "#F8FAFC",
+    "text_secondary": "#94A3B8",
+    "text_muted": "#64748B",
+    "status": {
+      "open": {
+        "bg": "rgba(59, 130, 246, 0.15)",
+        "text": "#60A5FA",
+        "border": "rgba(59, 130, 246, 0.3)",
+        "label_pt": "Aberto"
+      },
+      "in_progress": {
+        "bg": "rgba(245, 158, 11, 0.15)",
+        "text": "#FBBF24",
+        "border": "rgba(245, 158, 11, 0.3)",
+        "label_pt": "Em Atendimento"
+      },
+      "resolved": {
+        "bg": "rgba(16, 185, 129, 0.15)",
+        "text": "#34D399",
+        "border": "rgba(16, 185, 129, 0.3)",
+        "label_pt": "Resolvido"
+      }
+    }
+  },
+  "visual_enhancers": {
+    "card_style": "bg-[#111622]/90 backdrop-blur-md border border-white/[0.08] rounded-xl shadow-xl hover:border-white/[0.15] transition-all duration-200",
+    "active_item_highlight": "bg-emerald-500/10 border-l-2 border-emerald-500 text-white font-medium",
+    "internal_note_bubble": "bg-amber-950/40 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs sm:text-sm shadow-inner relative before:content-[''] before:absolute before:-left-1 before:top-3 before:w-1.5 before:h-1.5 before:bg-amber-500 before:rounded-full",
+    "customer_message_bubble": "bg-[#1A2130] text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[75%] border border-white/[0.05] shadow-sm",
+    "attendant_message_bubble": "bg-emerald-600/90 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] sm:max-w-[75%] shadow-md ml-auto",
+    "ai_suggestion_box": "bg-gradient-to-r from-purple-950/40 via-indigo-950/40 to-emerald-950/40 border border-purple-500/30 rounded-xl p-3.5 shadow-lg",
+    "glow_effects": "shadow-[0_0_20px_rgba(16,185,129,0.15)]",
+    "glassmorphism": "backdrop-blur-xl bg-[#0A0D14]/80 border-b border-white/[0.08]"
+  },
+  "layout_structure": {
+    "auth_screen": "Split screen or centered tactical modal with QR preview & high-contrast tabs for login/register.",
+    "app_shell": "Fixed left navigation drawer (icon-based + collapsible text) -> Dynamic Workspace depending on Active Tab (Atendimentos Inbox, QR Conexão, Respostas Rápidas, Métricas Dashboard, Equipe & Configurações).",
+    "inbox_three_column_desktop": {
+      "col_1_conversations": "w-full md:w-80 lg:w-96 border-r border-white/[0.08] flex flex-col bg-[#0A0D14]",
+      "col_2_chat_active": "flex-1 flex flex-col bg-[#111622] relative min-w-0",
+      "col_3_customer_info_and_notes": "hidden lg:flex lg:w-80 xl:w-96 border-l border-white/[0.08] flex-col bg-[#0A0D14]"
+    }
+  },
+  "key_components": [
+    {
+      "name": "QRCodeConnectionScreen",
+      "description": "Tela de Conexão WhatsApp via QR Code com status em tempo real, instruções passo-a-passo, e indicador de bateria/sinal do aparelho.",
+      "copy_pt": {
+        "title": "Conectar WhatsApp da Empresa",
+        "subtitle": "Escaneie o QR Code no seu aplicativo WhatsApp Business para vincular o número à equipe.",
+        "status_connected": "WhatsApp Conectado e Operacional",
+        "status_waiting": "Aguardando leitura do QR Code...",
+        "status_expired": "QR Code expirado. Clique para gerar novo código.",
+        "phone_label": "Número conectado: +55 (11) 98765-4321",
+        "battery_label": "Bateria do aparelho: 88%"
+      }
+    },
+    {
+      "name": "SharedInboxHeader",
+      "description": "Barra superior com busca rápida, filtros por status (Aberto, Em Atendimento, Resolvido), filtro por atendente e tags.",
+      "copy_pt": {
+        "search_placeholder": "Buscar cliente, telefone ou mensagem...",
+        "all_tab": "Todos os Chats",
+        "mine_tab": "Meus Atendimentos",
+        "unassigned_tab": "Não Atribuídos",
+        "status_filter": "Status",
+        "tag_filter": "Etiquetas",
+        "attendant_filter": "Atendente"
+      }
+    },
+    {
+      "name": "ConversationList",
+      "description": "Lista de conversas com avatar, nome do cliente, última mensagem, horário, indicador de mensagens não lidas, atendente atribuído e etiqueta de status.",
+      "copy_pt": {
+        "no_conversations": "Nenhuma conversa encontrada neste filtro.",
+        "typing_indicator": "digitando..."
+      }
+    },
+    {
+      "name": "ChatWorkspace",
+      "description": "Área de chat principal com header do cliente (ações rapidas, atribuição, transferência), histórico de mensagens com estilo WhatsApp moderno, suporte a anexos, e aba de Alternância entre Mensagem Externa e Nota Interna.",
+      "copy_pt": {
+        "message_input_placeholder": "Digite uma mensagem para o cliente (pressione Enter para enviar)...",
+        "note_input_placeholder": "Escreva uma nota interna visível apenas para sua equipe...",
+        "switch_to_message": "Mensagem Cliente",
+        "switch_to_note": "Nota Interna (Privado)",
+        "assign_button": "Atribuir conversa",
+        "transfer_button": "Transferir",
+        "resolve_button": "Marcar como Resolvido",
+        "reopen_button": "Reabrir Atendimento"
+      }
+    },
+    {
+      "name": "AISuggestionsPanel",
+      "description": "Painel lateral/flutuante de sugestões de IA que analisa a conversa e sugere respostas rápidas contextualizadas com seletor de tom (Profissional, Empático, Direto, Vendas).",
+      "copy_pt": {
+        "title": "Sugestão Inteligente IA",
+        "generate_button": "Gerar Sugestão",
+        "insert_button": "Inserir no Chat",
+        "tone_label": "Tom da Resposta:",
+        "tones": ["Profissional", "Empático", "Direto e Objetivo", "Foco em Vendas"]
+      }
+    },
+    {
+      "name": "QuickRepliesLibrary",
+      "description": "Biblioteca de Respostas Rápidas (Templates) organizadas por categorias com atalho de tecla rápida (ex: /saudacao, /preco, /pix).",
+      "copy_pt": {
+        "title": "Respostas Rápidas (Modelos)",
+        "add_new": "+ Nova Resposta Rápida",
+        "shortcut_prefix": "Atalho:",
+        "search_templates": "Buscar modelo..."
+      }
+    },
+    {
+      "name": "MetricsDashboard",
+      "description": "Painel analítico completo de métricas da equipe com Tempo Médio de Primeira Resposta, Tempo Médio de Resolução, Conversas por Atendente, Taxa de Satisfação e Gráficos por horário de pico.",
+      "copy_pt": {
+        "title": "Métricas e Desempenho do Atendimento",
+        "avg_response_time": "Tempo Médio 1ª Resposta",
+        "avg_resolution_time": "Tempo Médio de Resolução",
+        "total_conversations": "Total de Atendimentos",
+        "resolution_rate": "Taxa de Resolução",
+        "conversations_by_agent": "Atendimentos por Atendente",
+        "peak_hours": "Horários de Pico de Mensagens"
+      }
+    },
+    {
+      "name": "TeamPresenceList",
+      "description": "Lista de presença da equipe com status (Online, Ausente, Ocupado), total de chats ativos e botão para convidar novos colaboradores.",
+      "copy_pt": {
+        "title": "Atendentes & Presença",
+        "online_status": "Online",
+        "offline_status": "Offline",
+        "busy_status": "Em Atendimento",
+        "chats_count": "chats ativos",
+        "invite_member": "+ Convidar Atendente"
+      }
+    }
+  ],
+  "image_urls": {
+    "avatars": [
+      {
+        "name": "Carlos Silva - Atendente Sênior",
+        "url": "https://images.unsplash.com/photo-1712159018726-4564d92f3ec2?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHw0fHxjdXN0b21lciUyMHN1cHBvcnQlMjB0ZWFtJTIwb2ZmaWNlJTIwYXZhdGFyJTIwd29ya3NwYWNlJTIwdGVjaHxlbnwwfHx8fDE3OTQwMTUyMjd8MA&ixlib=rb-4.1.0&q=85",
+        "category": "team_avatar"
+      },
+      {
+        "name": "Mariana Souza - Suporte Técnico",
+        "url": "https://images.unsplash.com/photo-1766066014237-00645c74e9c6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHwxfHxjdXN0b21lciUyMHN1cHBvcnQlMjB0ZWFtJTIwb2ZmaWNlJTIwYXZhdGFyJTIwd29ya3NwYWNlJTIwdGVjaHxlbnwwfHx8fDE3OTQwMTUyMjd8MA&ixlib=rb-4.1.0&q=85",
+        "category": "team_avatar"
+      },
+      {
+        "name": "Beatriz Lima - Suporte ao Cliente",
+        "url": "https://images.unsplash.com/photo-1573496130141-209d200cebd8?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwzfHxkaXZlcnNlJTIwYnVzaW5lc3MlMjB0ZWFtJTIwYXZhdGFyJTIwcG9ydHJhaXQlMjBwcm9mZXNzaW9uYWx8ZW58MHx8fHwxNzk0MDE1MjMzDA&ixlib=rb-4.1.0&q=85",
+        "category": "team_avatar"
+      },
+      {
+        "name": "Equipe de Atendimento ZapFlow",
+        "url": "https://images.unsplash.com/photo-1606857521015-7f9fcf423740?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHwyfHxjdXN0b21lciUyMHN1cHBvcnQlMjB0ZWFtJTIwb2ZmaWNlJTIwYXZhdGFyJTIwd29ya3NwYWNlJTIwdGVjaHxlbnwwfHx8fDE3OTQwMTUyMjd8MA&ixlib=rb-4.1.0&q=85",
+        "category": "hero_office"
+      }
+    ]
+  },
+  "motion": {
+    "framer_motion_patterns": {
+      "fade_in": "initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}",
+      "slide_in_right": "initial={{ x: 30, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 30 }}",
+      "stagger_list": "variants={{ show: { transition: { staggerChildren: 0.05 } } }}",
+      "message_appear": "initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.15 }}"
+    }
+  },
+  "accessibility": {
+    "data_testid_requirement": "EVERY interactive element (buttons, tabs, inputs, dropdowns, conversation list items, quick reply triggers, AI action buttons) MUST have explicit kebab-case data-testid attributes.",
+    "keyboard_navigation": "Full support for Tab navigation, Esc to close modals/drawers, and Enter to send messages.",
+    "contrast": "All text elements use minimum 4.5:1 contrast against dark background (#0A0D14 and #111622)."
+  },
+  "instructions_to_main_agent": [
+    "Build the multi-attendant WhatsApp web application in JavaScript (.js / .jsx files). Do NOT use TypeScript .tsx extension.",
+    "Use Lucide-React icons (lucide-react) for clear tactical visual identifiers (e.g., MessageSquare, Users, QrCode, Sparkles, Tag, CheckCircle2, Clock, Phone, Settings, Filter, Search, Send, FileText, Zap, BarChart2, Plus, LogOut).",
+    "Ensure ALL UI copy is in natural, professional Portuguese (PT-BR).",
+    "Provide seamless tab navigation between: 1) Inbox Compartilhado, 2) Conexão QR Code, 3) Respostas Rápidas, 4) Métricas e Desempenho, 5) Gestão da Equipe, 6) Tela de Login/Registro.",
+    "Inside the Shared Inbox (Inbox Compartilhado), implement real interaction: selecting chats, changing status (Aberto, Em Atendimento, Resolvido), assigning team members, adding tags, posting internal notes (Nota Interna) vs sending customer messages, and inserting AI suggested responses.",
+    "Include simulated live message arrival or easy simulated chat testing button so the reviewer can experience real-time behavior.",
+    "Use Sonner toast notifications (sonner) for actions like 'Mensagem enviada', 'Nota interna salva', 'Conversa atribuída a Carlos', 'Status alterado para Resolvido', 'QR Code atualizado'.",
+    "Adhere strictly to mobile-first responsive design: layout should gracefully collapse from 3-column desktop view into tabbed/stack views on mobile viewports."
+  ],
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": {
+    "testing_attribute": "All interactive and key informational elements MUST include data-testid attribute in kebab-case format.",
+    "avoid_ai_slop": "Use high-contrast tactical dark aesthetics with emerald/whatsapp subtle glows and border strokes. Do not use generic purple SaaS gradients.",
+    "mobile_first": "Mobile responsiveness is paramount. Stack panels smoothly on narrow viewports.",
+    "spacing": "Maintain generous internal padding (p-4 to p-6) inside container borders to prevent text collision."
+  }
+}

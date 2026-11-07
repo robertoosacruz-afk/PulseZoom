@@ -1,0 +1,289 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X } from "lucide-react";
+import { toast } from "sonner";
+import { motion, AnimatePresence } from "framer-motion";
+import dayjs from "dayjs";
+
+const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", resolved: "Resolvido" };
+
+export default function ChatWorkspace({ conversationId, onChange }) {
+  const [conv, setConv] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState("message"); // "message" | "note"
+  const [team, setTeam] = useState([]);
+  const [quick, setQuick] = useState([]);
+  const [suggestions, setSuggestions] = useState([]);
+  const [tone, setTone] = useState("Profissional");
+  const [loadingAi, setLoadingAi] = useState(false);
+  const [tagInput, setTagInput] = useState("");
+  const scrollRef = useRef(null);
+
+  const load = async () => {
+    if (!conversationId) return;
+    const [c, m] = await Promise.all([
+      api.get(`/conversations/${conversationId}`),
+      api.get(`/conversations/${conversationId}/messages`),
+    ]);
+    setConv(c.data);
+    setMessages(m.data);
+  };
+  useEffect(() => { load(); setSuggestions([]); /* eslint-disable-next-line */ }, [conversationId]);
+  useEffect(() => {
+    api.get("/team").then((r) => setTeam(r.data));
+    api.get("/quick-replies").then((r) => setQuick(r.data));
+  }, []);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: 999999, behavior: "smooth" }); }, [messages.length]);
+
+  if (!conversationId)
+    return (
+      <div className="flex-1 chat-bg grid place-items-center text-slate-500 text-sm">
+        <div className="text-center">
+          <MessageCircle className="h-10 w-10 mx-auto text-slate-700" />
+          <p className="mt-3">Selecione uma conversa para começar</p>
+        </div>
+      </div>
+    );
+  if (!conv) return <div className="flex-1 chat-bg grid place-items-center text-slate-500 text-sm">Carregando…</div>;
+
+  const send = async () => {
+    const t = text.trim();
+    if (!t) return;
+    await api.post(`/conversations/${conversationId}/messages`, { text: t, kind });
+    setText("");
+    toast.success(kind === "note" ? "Nota interna salva" : "Mensagem enviada");
+    await load();
+    onChange?.();
+  };
+
+  const setStatus = async (status) => {
+    await api.post(`/conversations/${conversationId}/status`, { status });
+    toast.success(`Status alterado para ${STATUS_LABELS[status]}`);
+    await load(); onChange?.();
+  };
+  const assign = async (userId) => {
+    await api.post(`/conversations/${conversationId}/assign`, { user_id: userId });
+    toast.success(userId ? "Conversa atribuída" : "Atribuição removida");
+    await load(); onChange?.();
+  };
+  const addTag = async () => {
+    const t = tagInput.trim(); if (!t) return;
+    await api.post(`/conversations/${conversationId}/tags`, { tag: t });
+    setTagInput(""); await load(); onChange?.();
+  };
+  const removeTag = async (t) => {
+    await api.delete(`/conversations/${conversationId}/tags/${encodeURIComponent(t)}`);
+    await load(); onChange?.();
+  };
+
+  const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); };
+
+  const generateSuggestions = async () => {
+    setLoadingAi(true);
+    try {
+      const r = await api.post("/ai/suggest", { conversation_id: conversationId, tone });
+      setSuggestions(r.data.suggestions);
+      toast.success("Sugestões geradas pela IA");
+    } catch (e) {
+      toast.error("Não foi possível gerar sugestões");
+    } finally { setLoadingAi(false); }
+  };
+
+  return (
+    <section className="flex-1 flex flex-col min-w-0 chat-bg">
+      {/* Header */}
+      <header className="h-16 shrink-0 border-b border-white/[0.06] px-4 flex items-center justify-between bg-[#0A0D14]/70 backdrop-blur">
+        <div className="flex items-center gap-3 min-w-0">
+          <Avatar className="h-10 w-10">
+            <AvatarImage src={conv.customer_avatar} />
+            <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{conv.customer_name.slice(0, 2).toUpperCase()}</AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <p className="font-semibold truncate">{conv.customer_name}</p>
+            <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate"><Phone className="h-3 w-3" /> {conv.customer_phone}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <Select value={conv.status} onValueChange={setStatus}>
+            <SelectTrigger data-testid="status-select" className="h-9 w-[160px] bg-[#111622] border-white/[0.08] text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <SelectItem value="open">Aberto</SelectItem>
+              <SelectItem value="in_progress">Em Atendimento</SelectItem>
+              <SelectItem value="resolved">Resolvido</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button data-testid="assign-btn" variant="outline" className="h-9 bg-transparent border-white/[0.08] text-xs">
+                <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+                {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <DropdownMenuLabel>Atribuir atendente</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {team.map((t) => (
+                <DropdownMenuItem key={t.id} data-testid={`assign-to-${t.email}`} onClick={() => assign(t.id)}>
+                  {t.name || t.email}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => assign(null)}>Remover atribuição</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-300"><MoreVertical className="h-4 w-4" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <DropdownMenuItem onClick={() => setStatus("resolved")}><CheckCircle2 className="h-4 w-4 mr-2" /> Marcar como resolvido</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setStatus("open")}>Reabrir atendimento</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      {/* Tags row */}
+      <div className="px-4 py-2 border-b border-white/[0.06] flex items-center gap-2 flex-wrap bg-[#0A0D14]/50">
+        <Tag className="h-3.5 w-3.5 text-slate-500" />
+        {(conv.tags || []).map((t) => (
+          <Badge key={t} data-testid={`tag-${t}`} variant="outline" className="bg-emerald-500/10 text-emerald-300 border-emerald-500/30 gap-1">
+            {t}
+            <button onClick={() => removeTag(t)} className="hover:text-rose-400"><X className="h-3 w-3" /></button>
+          </Badge>
+        ))}
+        <input data-testid="tag-input" value={tagInput} onChange={(e) => setTagInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && addTag()}
+          placeholder="+ adicionar etiqueta"
+          className="bg-transparent border-none outline-none text-xs text-slate-400 placeholder:text-slate-600 w-40" />
+      </div>
+
+      {/* Messages */}
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
+        <AnimatePresence initial={false}>
+          {messages.map((m) => (
+            <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
+              {m.author === "note" ? (
+                <div className="mx-auto max-w-[80%] bg-amber-950/40 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs shadow-inner">
+                  <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-amber-400 mb-1">
+                    <StickyNote className="h-3 w-3" /> Nota interna · {m.author_name}
+                  </div>
+                  <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
+                  <p className="text-[9px] text-amber-500/70 mt-1 text-right">{dayjs(m.created_at).format("HH:mm")}</p>
+                </div>
+              ) : m.author === "customer" ? (
+                <div className="flex justify-start">
+                  <div className="bg-[#1A2130] text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm">
+                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                    <p className="text-[10px] text-slate-500 mt-1">{dayjs(m.created_at).format("HH:mm")}</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end">
+                  <div className="bg-emerald-600/90 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] shadow-md">
+                    <p className="text-[10px] opacity-75 mb-0.5">{m.author_name}</p>
+                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                    <p className="text-[10px] text-emerald-100/80 mt-1 text-right">{dayjs(m.created_at).format("HH:mm")}</p>
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+
+      {/* AI suggestions */}
+      <AnimatePresence>
+        {suggestions.length > 0 && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
+            className="mx-4 mb-2 rounded-xl p-3 bg-gradient-to-r from-purple-950/40 via-indigo-950/40 to-emerald-950/40 border border-purple-500/30">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2 text-xs"><Sparkles className="h-3.5 w-3.5 text-purple-300" /><span className="font-semibold text-purple-200">Sugestões da IA</span></div>
+              <button onClick={() => setSuggestions([])} className="text-slate-500 hover:text-slate-300"><X className="h-3.5 w-3.5" /></button>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-2">
+              {suggestions.map((s, i) => (
+                <button key={i} data-testid={`ai-suggestion-${i}`} onClick={() => { setKind("message"); setText(s); setSuggestions([]); }}
+                  className="text-left text-xs bg-[#0A0D14]/70 border border-white/[0.08] rounded-lg p-2.5 hover:border-purple-400/40 hover:bg-purple-950/30 transition">
+                  {s}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Composer */}
+      <div className="border-t border-white/[0.06] p-3 bg-[#0A0D14]">
+        <div className="flex items-center gap-1 mb-2">
+          <button data-testid="composer-tab-message" onClick={() => setKind("message")}
+            className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "message" ? "bg-emerald-500/15 text-emerald-300" : "text-slate-500 hover:text-slate-300"}`}>
+            <MessageCircle className="h-3 w-3" /> Mensagem
+          </button>
+          <button data-testid="composer-tab-note" onClick={() => setKind("note")}
+            className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "note" ? "bg-amber-500/15 text-amber-300" : "text-slate-500 hover:text-slate-300"}`}>
+            <StickyNote className="h-3 w-3" /> Nota interna
+          </button>
+
+          <div className="ml-auto flex items-center gap-1">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button data-testid="quick-replies-btn" variant="ghost" size="sm" className="h-8 text-xs text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+                  <Zap className="h-3.5 w-3.5 mr-1" /> Respostas rápidas
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-100 w-72">
+                <DropdownMenuLabel>Modelos</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {quick.length === 0 && <div className="px-2 py-3 text-xs text-slate-500">Nenhum modelo criado.</div>}
+                {quick.map((q) => (
+                  <DropdownMenuItem key={q.id} data-testid={`quick-${q.shortcut}`} onClick={() => insertQuick(q)} className="flex-col items-start gap-0.5">
+                    <span className="font-mono text-emerald-300 text-[11px]">/{q.shortcut}</span>
+                    <span className="text-xs text-slate-300 line-clamp-1">{q.content}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Select value={tone} onValueChange={setTone}>
+              <SelectTrigger className="h-8 w-[130px] text-xs bg-transparent border-white/[0.08]"><SelectValue /></SelectTrigger>
+              <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+                {["Profissional", "Empático", "Direto e Objetivo", "Foco em Vendas"].map((t) => (
+                  <SelectItem key={t} value={t}>{t}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button data-testid="ai-suggest-btn" size="sm" variant="ghost" onClick={generateSuggestions} disabled={loadingAi}
+              className="h-8 text-xs text-purple-300 hover:text-purple-200 hover:bg-purple-500/10">
+              <Sparkles className={`h-3.5 w-3.5 mr-1 ${loadingAi ? "animate-pulse" : ""}`} />
+              {loadingAi ? "Gerando…" : "Sugerir"}
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex items-end gap-2">
+          <Textarea data-testid="composer-input" value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+            rows={2}
+            placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : "Mensagem para o cliente (Enter para enviar)"}
+            className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
+          <Button data-testid="send-btn" onClick={send}
+            className={`h-11 px-4 font-semibold ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>
+            <Send className="h-4 w-4 mr-1.5" /> Enviar
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
