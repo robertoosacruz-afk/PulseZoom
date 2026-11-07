@@ -2,13 +2,14 @@ import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
-const EMPTY = { name: "", phone: "", device: "", app: "", mac: "", key: "", client_type: null, has_cell_point: null };
+const EMPTY = { name: "", phone: "", device: "", app: "", mac: "", key: "", client_type: null, has_cell_point: null, notes: "" };
 const FIELDS = [["device", "Dispositivo", "ex: TV Box, Smart TV Samsung"], ["app", "Aplicativo", "ex: XCIPTV"], ["mac", "MAC", "00:1A:2B:3C:4D:5E"], ["key", "Key", "Chave do aplicativo"]];
 
 const Choice = ({ label, value, options, onChange, testId }) => (
@@ -66,6 +67,13 @@ export function ContactFormDialog({ open, onOpenChange, contact, defaults, onSav
             options={[["P2P", "P2P"], ["IPTV", "IPTV"]]} onChange={(v) => setForm({ ...form, client_type: v })} />
           <Choice label="Possui ponto celular?" testId="contact-cell" value={form.has_cell_point}
             options={[["true", "Sim"], ["false", "Não"]]} onChange={(v) => setForm({ ...form, has_cell_point: v === "true" })} />
+        </div>
+        <div className="mt-2">
+          <Label className="text-xs text-slate-400">Observação</Label>
+          <Textarea data-testid="contact-notes" value={form.notes || ""} onChange={set("notes")} rows={8} maxLength={10000}
+            placeholder="Anotações sobre o cliente, histórico, combinados…"
+            className="mt-1 min-h-[180px] resize-y bg-[#1A2130] border-white/[0.08] text-sm leading-relaxed" />
+          <p className="text-[10px] text-slate-500 text-right mt-1">{(form.notes || "").length}/10000</p>
         </div>
         <DialogFooter>
           <Button data-testid="contact-save-btn" onClick={save} disabled={saving} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">

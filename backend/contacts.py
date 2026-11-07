@@ -25,6 +25,7 @@ class ContactIn(BaseModel):
     key: str = Field("", max_length=200)
     client_type: Optional[Literal["P2P", "IPTV"]] = None
     has_cell_point: Optional[bool] = None
+    notes: str = Field("", max_length=10000)
 
 
 def contact_out(doc: dict) -> dict:
@@ -45,7 +46,7 @@ async def list_contacts(search: str = "", client_type: str = "", page: int = Que
     q: dict = {}
     if search:
         rx = {"$regex": re.escape(search), "$options": "i"}
-        q["$or"] = [{"name": rx}, {"phone": rx}, {"mac": rx}, {"key": rx}, {"device": rx}, {"app": rx}]
+        q["$or"] = [{"name": rx}, {"phone": rx}, {"mac": rx}, {"key": rx}, {"device": rx}, {"app": rx}, {"notes": rx}]
         digits = re.sub(r"\D", "", search)
         if len(digits) >= 4:
             q["$or"].append({"phone_key": {"$regex": digits}})
@@ -203,7 +204,7 @@ async def import_entries(entries: list[tuple[str, str]], source: str) -> dict:
     for k, (name, phone) in seen.items():
         ops.append(UpdateOne({"phone_key": k}, {"$setOnInsert": {
             "_id": new_id(), "phone_key": k, "phone": phone, "name": name or phone, "device": "", "app": "",
-            "mac": "", "key": "", "client_type": None, "has_cell_point": None, "source": source,
+            "mac": "", "key": "", "client_type": None, "has_cell_point": None, "notes": "", "source": source,
             "created_at": now_iso(), "updated_at": now_iso(),
         }}, upsert=True))
     created = 0
