@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 8: attendant pre-registration (invites). Backend: new pytest /app/backend/tests/test_iteration8_invites.py (19 tests, run serially with -n 0): 17 passed, 1 failed, 1 skipped. The create/duplicate/validation/auth-guard, edit-name (which also updates assigned_to_name), delete-only-invites, team/assign/auto-distribution exclusions and _admin_count-excludes-invites tests passed. The first-login merge was tested in-process through httpx ASGITransport with a mocked Emergent session-data call (server.httpx monkeypatched): the invite doc is removed, the real doc keeps the admin-given name, role and approved status with no invited flag, the email is lowercased, /auth/me works and /conversations returns 200. A second login does not overwrite the name. A login with an email that was not invited becomes a pending member (403). An ADMIN_EMAIL login becomes an approved admin. The one failure: a name made only of spaces is accepted. The last-admin demote test was skipped because 2 real admins exist (test-user + 114998659863721628825); the guard was checked with an in-process _admin_count test instead. Iteration 7 regression: 14 passed, 1 skipped. Frontend (QA admin) on Equipe all passed: the dialog fields, password info text and create (mixed-case email gets lowercased); the invited row shows Liberado + 'Aguardando 1º acesso'; Approve/Block/role buttons are hidden for invited rows; the duplicate-email toast shows; edit has the email disabled and changes name and profile (admin to member worked); delete works after confirm; 390px has no horizontal overflow. Regression: the pending screen shows for a non-invited pending user, and sending from the admin inbox returns 200.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/users, PUT /api/admin/users/{id}", "issue": "A name made only of spaces (e.g. '    ') passes min_length=2 because the check runs before .strip(), so an empty name is saved (returns 200 with name ''). The UI blocks this itself, but the API does not. Fix: add a field_validator that strips first and then checks length >= 2."},
+      {"endpoint": "POST /api/admin/users/{id}/role and /status on an INVITED admin", "issue": "Found by reading the code; could not reproduce live because there are 2 real admins. The last-admin guard checks only that the target is an approved admin and that _admin_count() <= 1. _admin_count excludes invites, so with a single real admin, changing an invited admin's profile to Atendente returns 409 'É preciso manter pelo menos um administrador'. The edit dialog also calls PUT (name) first and then /role, so the result is a partial update with an error toast. Fix: skip the guard when target.get('invited')."},
+      {"endpoint": "POST /api/auth/session (invite merge)", "issue": "Two concurrent first logins for the same invited email can both pass the find_one checks; the second insert_one then raises DuplicateKeyError and returns 500. Low risk; use insert with upsert/try-except."},
+      {"endpoint": "POST /api/auth/session", "issue": "Edge case: if an ADMIN_EMAIL address is pre-registered as 'member', it stays member, because the ADMIN_EMAIL promotion only runs when the doc has no role. Probably acceptable, but worth noting."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Equipe at 390px", "issues": ["The 'Controle de acesso' heading wraps onto 3 lines next to the 'Cadastrar atendente' button", "Row names and emails for admin rows are cut very short ('Rob…', 'QA T…', 'qa@z…') because the badge and buttons sit on the same line; consider stacking name/email full-width above the badges on mobile"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration8_invites.py", "/app/test_reports/pytest/pytest_iteration8.xml"],
+  "action_items": [
+    "Strip the name before validating min length in InviteIn/UserEdit (whitespace-only names are accepted now)",
+    "Skip the last-admin guard in admin_set_role/admin_set_status when the target is an invite (target.get('invited'))",
+    "Optional: handle DuplicateKeyError in the create_session merge; improve the mobile row layout in AccessManager"
+  ],
+  "critical_code_review_comments": [
+    "admin_set_role/admin_set_status guard misfires for invited admins when only one real admin exists (see minor issue)",
+    "AttendantFormDialog edit runs PUT name and then POST role as separate calls; if role fails, the name is already saved (partial update)",
+    "server.py is 981 lines (>700); consider splitting the auth/admin routes into a module"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration8_invites.py"],
+  "success_rate": {"backend": "94% (17/18 executed)", "frontend": "100%"},
+  "seed_data_creation": "None kept. Created TEST invites, test-it8-* users and sessions, TEST_it8 conversations and one inbox message, and a pending UI user; all were deleted afterwards (verified 0 remaining). The TEST_Sec conversation (left over from iteration 6) still shows 'TEST_it8 regression msg' as its last-message preview. The record for Roberto (116999883863488150073) was checked as unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with `cd /app/backend && python -m pytest tests/test_iteration8_invites.py -n 0`. The merge tests import server in-process and use one shared asyncio loop (LOOP), because motor binds to the first loop it sees; asyncio.run per call fails with 'Event loop is closed'. There are 2 real approved admins, so last-admin 409 tests skip. The QA token in /app/memory/test_credentials.md was valid."
+}

@@ -21,6 +21,7 @@ from fastapi import FastAPI, APIRouter, Cookie, Response, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from zoneinfo import ZoneInfo
 
@@ -192,11 +193,15 @@ async def create_session(body: SessionIn, response: Response):
     invite = await db.users.find_one({"email": email, "invited": True, "_id": {"$ne": external_id}})
     if invite and not await db.users.find_one({"_id": external_id}):
         # pre-registered by an admin: the real account inherits name, profile and approval
-        await db.users.insert_one({
-            "_id": external_id, "email": email, "name": invite.get("name"), "role": invite.get("role", "member"),
-            "status": invite.get("status", "approved"), "available": True, "created_at": invite.get("created_at", now_iso()),
-            "invited_by": invite.get("invited_by"),
-        })
+        role = "admin" if email in admin_emails() else invite.get("role", "member")
+        try:
+            await db.users.insert_one({
+                "_id": external_id, "email": email, "name": invite.get("name"), "role": role,
+                "status": "approved" if role == "admin" else invite.get("status", "approved"), "available": True,
+                "created_at": invite.get("created_at", now_iso()), "invited_by": invite.get("invited_by"),
+            })
+        except DuplicateKeyError:
+            pass  # a concurrent first login already merged it
         await db.users.delete_one({"_id": invite["_id"]})
     await db.users.update_one(
         {"_id": external_id},
@@ -273,13 +278,23 @@ async def _admin_count() -> int:
 
 
 class InviteIn(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
+    name: str = Field(max_length=120)
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
     role: Literal["admin", "member"] = "member"
 
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Informe o nome completo")
+        return v
+
 
 class UserEdit(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
+    name: str = Field(max_length=120)
+
+    _clean = field_validator("name")(InviteIn.clean_name.__func__)
 
 
 @api.post("/admin/users", response_model=UserOut)
@@ -323,7 +338,7 @@ async def admin_set_status(user_id: str, body: StatusChange, admin=Depends(admin
     target = await db.users.find_one({"_id": user_id})
     if not target:
         raise HTTPException(404, "Usuário não encontrado")
-    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved"
+    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved" and not target.get("invited")
             and body.status != "approved" and await _admin_count() <= 1):
         raise HTTPException(409, "É preciso manter pelo menos um administrador")
     await db.users.update_one({"_id": user_id}, {"$set": {"status": body.status, "status_by": admin["_id"], "status_at": now_iso()}})
@@ -340,7 +355,7 @@ async def admin_set_role(user_id: str, body: RoleChange, admin=Depends(admin_use
     target = await db.users.find_one({"_id": user_id})
     if not target:
         raise HTTPException(404, "Usuário não encontrado")
-    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved"
+    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved" and not target.get("invited")
             and body.role != "admin" and await _admin_count() <= 1):
         raise HTTPException(409, "É preciso manter pelo menos um administrador")
     patch = {"role": body.role}

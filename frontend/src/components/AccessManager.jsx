@@ -23,7 +23,7 @@ function UserRow({ u, me, onChange, onEdit }) {
   const [label, cls] = STATUS[u.status];
   return (
     <div data-testid={`access-row-${u.email}`} className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/[0.05] last:border-0">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 basis-full sm:basis-0 flex-1">
         <p className="text-sm font-semibold truncate">{u.name || u.email} {self && <span className="text-xs text-slate-500">(você)</span>}</p>
         <p className="text-xs text-slate-400 truncate">{u.email}</p>
       </div>
@@ -90,9 +90,9 @@ export function AccessManager({ onChange }) {
 
   return (
     <section data-testid="access-manager" className="mt-8 bg-[#111622]/90 border border-white/[0.08] rounded-2xl overflow-hidden">
-      <div className="px-4 py-4 border-b border-white/[0.06] flex items-center gap-2">
+      <div className="px-4 py-4 border-b border-white/[0.06] flex flex-wrap items-center gap-2">
         <UserCheck className="h-4 w-4 text-emerald-400" />
-        <h2 className="font-semibold">Controle de acesso</h2>
+        <h2 className="font-semibold whitespace-nowrap">Controle de acesso</h2>
         {pending.length > 0 && <span data-testid="pending-count" className="ml-1 text-[11px] bg-amber-500 text-amber-950 font-bold rounded-full px-2">{pending.length} aguardando</span>}
         <span className="ml-auto text-xs text-slate-500 hidden sm:inline">Só administradores veem esta área</span>
         <Button size="sm" data-testid="new-attendant-btn" onClick={() => setForm({})} className="h-8 ml-auto sm:ml-2 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
