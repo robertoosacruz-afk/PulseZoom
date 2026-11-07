@@ -384,7 +384,13 @@ async def whatsapp_status(user=Depends(approved_user)):
     doc.pop("battery", None)
     doc.pop("backup_path", None)
     doc.pop("install_id", None)
-    if doc.get("status") == "connected" and not bridge.connected:
+    if doc.get("paired"):
+        # a paired number never goes back to the QR screen; it is connected or reconnecting
+        hb = doc.get("heartbeat_at")
+        fresh = bool(hb) and datetime.fromisoformat(hb) > datetime.now(timezone.utc) - timedelta(minutes=3)
+        doc["status"] = "connected" if bridge.connected or (doc.get("status") == "connected" and fresh) else "reconnecting"
+        qr = None
+    elif doc.get("status") == "connected" and not bridge.connected:
         doc["status"] = "connecting" if bridge.client else "disconnected"
     doc["qr_image"] = segno.make(qr, error="l").png_data_uri(scale=8, border=2) if qr else None
     return doc
@@ -455,6 +461,9 @@ async def list_conversations(
         q["assigned_to"] = str(user["_id"])
     elif assigned == "unassigned":
         q["assigned_to"] = None
+    elif assigned == "pending":  # customer is waiting for a human reply
+        q["last_from"] = "customer"
+        q["status"] = {"$ne": "resolved"} if not q.get("status") else q["status"]
     if search:
         q["$or"] = [
             {"customer_name": {"$regex": re.escape(search), "$options": "i"}},
@@ -498,6 +507,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
     await db.messages.insert_one(doc)
     update = {"last_message_at": created}
     if author == "attendant":
+        update["last_from"] = "attendant"
         update["last_message"] = text or (ATTACHMENT_LABELS[attachment["kind"]] if attachment else "")
         if conv.get("status") == "open":
             update["status"] = "in_progress"
@@ -937,6 +947,10 @@ INDEXES: dict[str, list[IndexModel]] = {
 
 
 async def backfill_phone_keys():
+    async for c in db.conversations.find({"last_from": {"$exists": False}}, {"_id": 1}):
+        last = await db.messages.find(
+            {"conversation_id": c["_id"], "author": {"$in": ["customer", "attendant"]}}).sort("created_at", -1).to_list(1)
+        await db.conversations.update_one({"_id": c["_id"]}, {"$set": {"last_from": last[0]["author"] if last else None}})
     async for c in db.conversations.find({"phone_key": {"$exists": False}}, {"customer_phone": 1}):
         await db.conversations.update_one({"_id": c["_id"]}, {"$set": {"phone_key": phone_key(c.get("customer_phone"))}})
 

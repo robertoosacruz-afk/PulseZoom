@@ -36,7 +36,7 @@ export default function Inbox() {
   return (
     <div className="h-full flex overflow-hidden">
       <ConversationList activeId={activeId} onSelect={setActiveId} refreshKey={refreshKey} onSimulate={() => setSimOpen(true)} />
-      <ChatWorkspace conversationId={activeId} onChange={refresh} />
+      <ChatWorkspace conversationId={activeId} onChange={refresh} onBack={() => setActiveId(null)} />
 
       <Dialog open={simOpen} onOpenChange={setSimOpen}>
         <DialogContent className="bg-[#111622] border-white/[0.08] text-slate-100">

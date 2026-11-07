@@ -11,13 +11,13 @@ import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
 import { ContactFormDialog } from "@/components/ContactFormDialog";
-import { BookUser } from "lucide-react";
+import { BookUser, ArrowLeft } from "lucide-react";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", resolved: "Resolvido" };
 
-export default function ChatWorkspace({ conversationId, onChange }) {
+export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const [conv, setConv] = useState(null);
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
@@ -61,7 +61,7 @@ export default function ChatWorkspace({ conversationId, onChange }) {
 
   if (!conversationId)
     return (
-      <div className="flex-1 chat-bg grid place-items-center text-slate-500 text-sm">
+      <div className="flex-1 chat-bg hidden md:grid place-items-center text-slate-500 text-sm">
         <div className="text-center">
           <MessageCircle className="h-10 w-10 mx-auto text-slate-700" />
           <p className="mt-3">Selecione uma conversa para começar</p>
@@ -137,13 +137,16 @@ export default function ChatWorkspace({ conversationId, onChange }) {
   };
 
   return (
-    <section className="flex-1 flex flex-col min-w-0 chat-bg">
+    <section className={`flex-1 flex-col min-w-0 chat-bg ${conversationId ? "flex" : "hidden md:flex"}`}>
       <ContactFormDialog open={contactOpen} onOpenChange={setContactOpen} contact={contact}
         defaults={{ name: conv.customer_name, phone: conv.customer_phone }}
         onSaved={(c) => { setContact(c); load(); onChange?.(); }} />
       {/* Header */}
-      <header className="h-16 shrink-0 border-b border-white/[0.06] px-4 flex items-center justify-between bg-[#0A0D14]/70 backdrop-blur">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="min-h-16 shrink-0 border-b border-white/[0.06] px-2 sm:px-4 py-2 flex flex-wrap gap-2 items-center justify-between bg-[#0A0D14]/70 backdrop-blur">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <Button data-testid="chat-back-btn" variant="ghost" size="icon" onClick={onBack} className="md:hidden h-9 w-9 shrink-0 text-slate-300" title="Voltar para a lista">
+            <ArrowLeft className="h-5 w-5" />
+          </Button>
           <Avatar className="h-10 w-10">
             <AvatarImage src={conv.customer_avatar} />
             <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{conv.customer_name.slice(0, 2).toUpperCase()}</AvatarFallback>

@@ -122,7 +122,7 @@ async def ingest_customer_message(
         "wa_id": wa_id, "created_at": created,
     })
     preview = text or (ATTACHMENT_LABELS[attachment["kind"]] + (f" {attachment['filename']}" if attachment["kind"] == "document" else "") if attachment else "")
-    patch = {"last_message": preview, "last_message_at": created}
+    patch = {"last_message": preview, "last_message_at": created, "last_from": "customer"}
     if conv.get("status") == "resolved":
         patch["status"] = "open"
     await db.conversations.update_one({"_id": conv["_id"]}, {"$set": patch, "$inc": {"unread": 1}})

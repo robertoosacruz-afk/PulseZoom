@@ -15,6 +15,7 @@ const TABS = [
   { key: "all", label: "Todos" },
   { key: "me", label: "Meus" },
   { key: "unassigned", label: "Não atribuídos" },
+  { key: "pending", label: "Pendências" },
 ];
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", resolved: "Resolvido" };
 const STATUS_STYLES = {
@@ -42,7 +43,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   return (
-    <div className="h-full flex flex-col bg-[#0A0D14] w-full md:w-80 lg:w-96 border-r border-white/[0.06] shrink-0">
+    <div className={`h-full flex-col bg-[#0A0D14] w-full md:w-80 lg:w-96 border-r border-white/[0.06] shrink-0 ${activeId ? "hidden md:flex" : "flex"}`}>
       <div className="p-4 border-b border-white/[0.06] space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-bold tracking-tight">Inbox compartilhado</h2>
@@ -59,7 +60,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
         <div className="flex gap-1 bg-[#111622] p-1 rounded-lg border border-white/[0.06]">
           {TABS.map((t) => (
             <button key={t.key} data-testid={`tab-${t.key}`} onClick={() => setTab(t.key)}
-              className={`flex-1 text-xs py-1.5 rounded-md transition ${tab === t.key ? "bg-emerald-500/15 text-emerald-300 font-semibold" : "text-slate-400 hover:text-slate-200"}`}>
+              className={`flex-1 text-[11px] sm:text-xs px-1 py-1.5 rounded-md transition whitespace-nowrap ${tab === t.key ? (t.key === "pending" ? "bg-amber-500/15 text-amber-300 font-semibold" : "bg-emerald-500/15 text-emerald-300 font-semibold") : "text-slate-400 hover:text-slate-200"}`}>
               {t.label}
             </button>
           ))}
@@ -97,6 +98,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
               <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
                 <Badge variant="outline" className={`text-[10px] py-0 px-1.5 h-4 rounded ${STATUS_STYLES[c.status]}`}>{STATUS_LABELS[c.status]}</Badge>
                 {c.assigned_to_name && <span className="text-[10px] text-slate-500">· {c.assigned_to_name}</span>}
+                {c.status !== "resolved" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
                 {c.unread > 0 && <span className="ml-auto text-[10px] bg-emerald-500 text-emerald-950 font-bold rounded-full h-4 min-w-4 px-1 grid place-items-center">{c.unread}</span>}
               </div>
             </div>

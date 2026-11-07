@@ -18,7 +18,7 @@ from storage import APP_NAME, _put, open_stream, save_file
 log = logging.getLogger("zapflow.wa")
 SESSION_PATH = os.environ["WA_SESSION_DB"]
 CALL_REPLY_COOLDOWN = timedelta(minutes=10)
-BACKUP_INTERVAL = 120  # seconds
+BACKUP_INTERVAL = 60  # seconds (watchdog tick: heartbeat + backup if the session changed)
 
 
 def _snapshot_sqlite() -> str:
@@ -142,6 +142,7 @@ class WhatsAppBridge:
                     if await self.restore_session():
                         await self.start()
                 elif self.connected:
+                    await set_state(heartbeat_at=now_iso())
                     await self.backup_session()
             except Exception:
                 log.exception("WhatsApp watchdog error")
@@ -202,7 +203,7 @@ class WhatsAppBridge:
 
     async def _on_connected(self, c, _ev) -> None:
         self.connected = True
-        fields = {"status": "connected", "qr_code": None, "connected_at": now_iso(), "paired": True}
+        fields = {"status": "connected", "qr_code": None, "connected_at": now_iso(), "paired": True, "heartbeat_at": now_iso()}
         try:
             me = await c.get_me()
             fields["phone"] = f"+{me.JID.User}"

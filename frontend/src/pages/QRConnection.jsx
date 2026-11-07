@@ -65,14 +65,18 @@ export default function QRConnection() {
         <div className="mt-8 grid lg:grid-cols-5 gap-6">
           <div className="lg:col-span-3 bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-6 sm:p-8">
             <AnimatePresence mode="wait">
-              {state.status === "connected" ? (
+              {state.status === "connected" || state.status === "reconnecting" ? (
                 <motion.div key="connected" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                   className="flex flex-col items-center text-center py-6">
                   <div className="h-20 w-20 rounded-full bg-emerald-500/15 grid place-items-center pulse-dot">
                     <CheckCircle2 className="h-10 w-10 text-emerald-400" />
                   </div>
-                  <h2 className="mt-5 text-2xl font-bold">WhatsApp Conectado</h2>
-                  <p className="text-sm text-slate-400 mt-1">Todas as mensagens agora chegam no inbox da equipe.</p>
+                  <h2 data-testid="wa-connected-title" className="mt-5 text-2xl font-bold">{state.status === "reconnecting" ? "WhatsApp conectado — reconectando…" : "WhatsApp Conectado"}</h2>
+                  <p className="text-sm text-slate-400 mt-1">
+                    {state.status === "reconnecting"
+                      ? "O número continua pareado. O sistema está restabelecendo a conexão sozinho, não precisa escanear de novo."
+                      : "Todas as mensagens agora chegam no inbox da equipe."}
+                  </p>
                   <div className="mt-6 grid sm:grid-cols-2 gap-3 w-full max-w-md">
                     <InfoPill icon={<Phone className="h-3.5 w-3.5" />} label="Número" value={state.phone} />
                     <InfoPill icon={<Smartphone className="h-3.5 w-3.5" />} label="Nome no WhatsApp" value={state.device} />
