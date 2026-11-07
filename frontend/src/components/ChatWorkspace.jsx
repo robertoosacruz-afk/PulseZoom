@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { useLiveEvents } from "@/lib/realtime";
+import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +38,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const [contactOpen, setContactOpen] = useState(false);
   const scrollRef = useRef(null);
   const { user: me } = useAuth();
+  const [voiceActive, setVoiceActive] = useState(false);
   const fileRef = useRef(null);
 
   const load = async () => {
@@ -128,6 +130,22 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   };
 
   const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); };
+
+  const sendVoice = async (blob, seconds) => {
+    const form = new FormData();
+    form.append("file", blob, `audio-${Date.now()}.ogg`);
+    form.append("voice", "true");
+    form.append("seconds", String(seconds));
+    try {
+      const r = await api.post(`/conversations/${conversationId}/attachments`, form);
+      if (r.data.delivery === "failed") toast.error("Áudio salvo, mas não foi entregue no WhatsApp");
+      else toast.success("Áudio enviado");
+      await load(); onChange?.();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Falha ao enviar áudio");
+      throw err;
+    }
+  };
 
   const uploadFile = async (e) => {
     const file = e.target.files?.[0];
@@ -347,15 +365,20 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
           </Button>
           {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
+          {!voiceActive && (<>
           <Textarea data-testid="composer-input" value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             rows={2}
             placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : `Mensagem · assinada como ${me?.signature_name || ""}`}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
+          </>)}
+          <VoiceRecorder disabled={uploadPct !== null || kind === "note"} onActiveChange={setVoiceActive} onSend={sendVoice} />
+          {!voiceActive && (
           <Button data-testid="send-btn" onClick={send}
             className={`h-11 px-3 sm:px-4 font-semibold shrink-0 ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>
             <Send className="h-4 w-4 sm:mr-1.5" /><span className="hidden sm:inline">Enviar</span>
           </Button>
+          )}
         </div>
       </div>
     </section>

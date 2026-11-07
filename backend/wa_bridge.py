@@ -14,6 +14,8 @@ from pymongo.errors import DuplicateKeyError
 from neonize.aioze.client import NewAClient
 from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv
 from neonize.proto.Neonize_pb2 import JID
+from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, Message
+from neonize.utils.enum import MediaType
 
 from automation import get_settings, ingest_customer_message, store_system_message
 from core import db, now_iso
@@ -38,10 +40,11 @@ async def enqueue_text(conv_id: str, message_id: str, jid: str, text: str) -> No
                                    "jid": jid, "text": text, "status": "queued", "created_at": now_iso()})
 
 
-async def enqueue_file(conv_id: str, message_id: str, jid: str, attachment: dict, caption: str) -> None:
+async def enqueue_file(conv_id: str, message_id: str, jid: str, attachment: dict, caption: str,
+                       voice: bool = False, seconds: int = 0) -> None:
     await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
                                    "jid": jid, "attachment": attachment, "caption": caption, "status": "queued",
-                                   "created_at": now_iso()})
+                                   "voice": voice, "seconds": seconds, "created_at": now_iso()})
 
 
 async def enqueue_command(cmd: str, **extra) -> None:
@@ -345,8 +348,23 @@ class WhatsAppBridge:
                 await asyncio.to_thread(_write_stream, resp, tmp.name)
             finally:
                 resp.close()
-            ok = await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
+            if job.get("voice"):
+                ok = await self.send_voice(job["jid"], Path(tmp.name).read_bytes(), int(job.get("seconds") or 0))
+            else:
+                ok = await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
         return "sent" if ok else "failed"
+
+    async def send_voice(self, jid: str, data: bytes, seconds: int) -> str | None:
+        """Ogg/Opus voice note (PTT) built by hand: neonize's send_audio needs ffprobe, which the server lacks."""
+        if not (self.client and self.connected):
+            return None
+        up = await self.client.upload(data, MediaType.MediaAudio)
+        msg = Message(audioMessage=AudioMessage(
+            URL=up.url, directPath=up.DirectPath, fileEncSHA256=up.FileEncSHA256, fileLength=up.FileLength,
+            fileSHA256=up.FileSHA256, mediaKey=up.MediaKey, mimetype="audio/ogg; codecs=opus",
+            seconds=max(1, seconds), PTT=True))
+        resp = await self.client.send_message(make_jid(jid), msg)
+        return getattr(resp, "ID", None) or "sent"
 
     async def start(self) -> None:
         if self.client:

@@ -548,7 +548,7 @@ async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_
 
 @api.post("/conversations/{conv_id}/attachments")
 async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: str = Form(""),
-                          user=Depends(approved_user)):
+                          voice: bool = Form(False), seconds: int = Form(0), user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
     file.file.seek(0, 2)
     size = file.file.tell()
@@ -561,7 +561,8 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
         if not await wa_paired():
             return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")
         msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued")
-        await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, signed(user, caption))
+        await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, signed(user, caption),
+                           voice=voice, seconds=max(0, min(seconds, 3600)))
         return msg
     return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local")
 
