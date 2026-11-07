@@ -1,14 +1,33 @@
-import asyncio, os, sys
-from motor.motor_asyncio import AsyncIOMotorClient
-from datetime import datetime, timezone
+"""Creates a short-lived QA session for automated tests (preview only). Never run against production."""
+import asyncio
+import re
+import secrets
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
 sys.path.insert(0, "/app/backend")
-from dotenv import load_dotenv
-load_dotenv("/app/backend/.env")
+from core import db  # noqa: E402
+
+CREDS = Path("/app/memory/test_credentials.md")
+
+
 async def main():
-    c = AsyncIOMotorClient(os.environ["MONGO_URL"])
-    db = c[os.environ["DB_NAME"]]
-    now = datetime.now(timezone.utc).isoformat()
-    await db.users.update_one({"_id":"test-user"}, {"$set":{"email":"qa@zapflow.test","name":"QA Tester","presence":"online","updated_at":now},"$setOnInsert":{"created_at":now}}, upsert=True)
-    await db.sessions.replace_one({"token":"test-token"}, {"token":"test-token","user_id":"test-user","created_at":now}, upsert=True)
-    print("seeded test session")
+    now = datetime.now(timezone.utc)
+    token = "qa-" + secrets.token_urlsafe(32)
+    await db.sessions.delete_many({"user_id": "test-user"})
+    await db.users.update_one(
+        {"_id": "test-user"},
+        {"$set": {"email": "qa@zapflow.test", "name": "QA Tester", "presence": "online", "updated_at": now.isoformat()},
+         "$setOnInsert": {"created_at": now.isoformat()}},
+        upsert=True,
+    )
+    await db.sessions.insert_one({"token": token, "user_id": "test-user", "created_at": now.isoformat(),
+                                  "expires_at": (now + timedelta(hours=24)).isoformat()})
+    text = CREDS.read_text()
+    text = re.sub(r"<!--QA_TOKEN-->.*?<!--/QA_TOKEN-->", f"<!--QA_TOKEN-->{token}<!--/QA_TOKEN-->", text, flags=re.S)
+    CREDS.write_text(text)
+    print(token)
+
+
 asyncio.run(main())
