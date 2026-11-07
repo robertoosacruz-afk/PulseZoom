@@ -1,0 +1,35 @@
+{
+  "summary": "Tested the switch to Clerk e-mail + password auth. Backend: 18/18 new pytest checks pass. They cover the 401 gating, admin 200, member 403 on admin endpoints, the __session cookie, a new user starting as pending and then approved or blocked, and an invite being linked on first sign-in (same id, invited false, approved, upper-case invite e-mail normalised, duplicate invite 409). Frontend: every requested flow works. Visiting / or /login while signed out goes to /sign-in, which shows the Clerk email field and no Google or social button. /sign-up renders. Ticket sign-in lands on the Inbox with the sidebar, and a page refresh keeps the session. In a TEST_ conversation (created with Simular msg), sending a note works and an uploaded image loads (naturalWidth 40, also after a fresh sign-in, so the __session cookie works for media). The Pendência flow (status-select, required note, banner, list note, Retomar) works. Servidores, Equipe, Clientes, Métricas, Respostas and Configurações all load. A brand-new Clerk user sees pending-approval-screen. Logout returns to /sign-in, and /equipe then redirects to /sign-in. The 390px sign-in and sign-up pages have no overflow (scrollWidth 390). No API 4xx/5xx during the UI runs.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "any protected endpoint (first request of an unlinked user)", "issue": "_link_account -> _clerk_profile uses r.raise_for_status() without handling, so a Clerk outage or rate limit gives a bare 500 instead of a clear 503. The request should still fail (no default role); only the status code and message should change."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/sign-in", "issues": ["The Clerk card has no 'Don't have an account? Sign up' link because it uses the combined flow (withSignUp). /sign-up does link back to sign-in. Acceptable, but new attendants may not know where to sign up."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration14_clerk_auth.py", "/app/test_reports/pytest/iteration14.xml"],
+  "action_items": [
+    "Optional: catch requests errors in _clerk_profile/_link_account and raise HTTPException(503, ...) instead of a 500. Keep failing the request; do not fall back to a default role.",
+    "The older regression tests (tests/test_iteration4..13_*.py) authenticate with the legacy session_token cookie and will now get 401. Migrate them to Bearer tokens from seed_test_session.py or mark them obsolete.",
+    "The legacy 'QA Tester' (qa@zapflow.test) admin record from the Google-auth era is still listed on Equipe and counted as an admin. Consider removing or blocking it in preview."
+  ],
+  "critical_code_review_comments": [
+    "server.py _link_account: a pre-existing, non-invited record for an ADMIN_EMAIL address whose role is 'member' is not promoted to admin (only invited or role-less records are). Probably intended, but worth noting.",
+    "server.py is 972 lines, over the 700-line guideline; consider splitting out the auth/admin routes.",
+    "clerk_auth.require_user is synchronous and its JWKS fetch can block; it runs in FastAPI's threadpool, so this is OK.",
+    "AuthContext: any /auth/me failure (including a short network blip) shows the SessionError screen; there is no retry or backoff."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration14_clerk_auth.py", "/app/memory/test_credentials.md (rewritten for Clerk: role users qa-admin/qa-member +clerk_test, ticket login instructions)"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "100%"},
+  "test_credentials": "qa-admin+clerk_test@example.com (admin) and qa-member+clerk_test@example.com (member), password ZapFlow-QA-2026!. Get tokens and tickets via seed_test_session.py.",
+  "seed_data_creation": "Temporary Clerk users (test-pend-*, test-inv-*, test-pendui-*), one invite record and a TEST_ Clerk QA conversation with 4 messages were created and then deleted by id. The uploaded 40x40 PNG file stays in storage; its message was deleted. The seed script re-upserted the qa-admin/qa-member users (its normal behaviour).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Auth is Clerk (dev instance). Run seed_test_session.py, which prints TOKEN and TICKET for admin and member. Tickets are single-use: run the script again for each browser session. UI login: goto /sign-in?__clerk_ticket=<TICKET>. Pendência is set via status-select -> status-option-pending; mark-pending-btn lives in the more menu. Media: MessageAttachment <img src=/api/media/{id}> relies on the __session cookie, which worked. Older test files use the session_token cookie and are obsolete."
+}

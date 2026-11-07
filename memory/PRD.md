@@ -66,3 +66,14 @@
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis
 - Observação: em produção o disco pode ser recriado a cada publicação → pode ser preciso escanear o QR de novo
+
+## 2026-06 — Session updates
+- Pendências moved from top tab to a conversation status (next to "Em Atendimento"); marking requires a note (stored on conv + internal note); "Retomar atendimento" clears it.
+- Servidores page (/servidores, nav below Configurações): CRUD with Nome, Link do Painel, DNS 1, DNS 2, Link do APK, Ntdown, Downloader + copy buttons; all approved users can edit.
+- Auth migrated to Emergent-managed auth (Clerk), email + password only. First sign-in links to existing user by verified e-mail (keeps _id). New users pending until admin approves. ADMIN_EMAIL=robertoosacruz@gmail.com.
+- Production broke (blank page) because a publish happened mid-migration; fixed in preview — needs republish.
+- SendGrid: user declined (do not add).
+
+## Backlog
+- P1: Auto-reject WhatsApp calls with warning message (verify CallOfferEv in wa_bridge.py)
+- P2: Richer metrics (response time per attendant, volume by tag, pendências count card)

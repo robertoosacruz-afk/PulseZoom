@@ -109,7 +109,10 @@ def _clerk_profile(uid: str) -> dict:
 
 async def _link_account(uid: str) -> dict:
     """First request of a signed-in person: attach them to their existing record (same e-mail) or create one."""
-    p = await run_in_threadpool(_clerk_profile, uid)
+    try:
+        p = await run_in_threadpool(_clerk_profile, uid)
+    except requests.RequestException:
+        raise HTTPException(status_code=503, detail="Serviço de login indisponível, tente novamente")
     emails = p.get("email_addresses") or []
     verified = [e for e in emails if (e.get("verification") or {}).get("status") == "verified"]
     if not verified:
