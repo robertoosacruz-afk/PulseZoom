@@ -9,8 +9,6 @@ import uuid
 import logging
 import random
 import asyncio
-import tempfile
-import shutil
 import httpx
 import segno
 from urllib.parse import quote
@@ -29,7 +27,7 @@ from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
-from wa_bridge import bridge
+from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_state as set_wa_state
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
 SESSION_DATA_URL = os.environ.get(
@@ -385,28 +383,31 @@ async def whatsapp_status(user=Depends(approved_user)):
     doc.pop("backup_path", None)
     doc.pop("install_id", None)
     if doc.get("paired"):
-        # a paired number never goes back to the QR screen; it is connected or reconnecting
+        # a paired number never goes back to the QR screen; it is connected or reconnecting.
+        # Status comes only from shared DB state (several backend replicas may answer this call).
         hb = doc.get("heartbeat_at")
-        fresh = bool(hb) and datetime.fromisoformat(hb) > datetime.now(timezone.utc) - timedelta(minutes=3)
-        doc["status"] = "connected" if bridge.connected or (doc.get("status") == "connected" and fresh) else "reconnecting"
+        fresh = bool(hb) and datetime.fromisoformat(hb) > datetime.now(timezone.utc) - timedelta(seconds=90)
+        doc["status"] = "connected" if fresh else "reconnecting"
         qr = None
-    elif doc.get("status") == "connected" and not bridge.connected:
-        doc["status"] = "connecting" if bridge.client else "disconnected"
+    else:
+        updated = doc.get("updated_at")
+        stale = not updated or datetime.fromisoformat(updated) < datetime.now(timezone.utc) - timedelta(minutes=2)
+        if doc.get("status") in ("waiting_qr", "connecting", "connected") and stale:
+            doc["status"], qr = "disconnected", None
     doc["qr_image"] = segno.make(qr, error="l").png_data_uri(scale=8, border=2) if qr else None
     return doc
 
 
 @api.post("/whatsapp/start")
 async def whatsapp_start(user=Depends(approved_user)):
-    if bridge.client and not bridge.connected:
-        await bridge.stop()
-    await bridge.start()
+    await set_wa_state(status="connecting", qr_code=None)
+    await enqueue_command("start")  # executed by the replica that owns the WhatsApp client
     return {"ok": True}
 
 
 @api.post("/whatsapp/logout")
 async def whatsapp_logout(user=Depends(approved_user)):
-    await bridge.stop(logout=True)
+    await enqueue_command("logout")
     return {"ok": True}
 
 
@@ -461,9 +462,9 @@ async def list_conversations(
         q["assigned_to"] = str(user["_id"])
     elif assigned == "unassigned":
         q["assigned_to"] = None
-    elif assigned == "pending":  # customer is waiting for a human reply
+    elif assigned == "pending":  # customer is waiting for a human reply; resolved never counts
         q["last_from"] = "customer"
-        q["status"] = {"$ne": "resolved"} if not q.get("status") else q["status"]
+        q["status"] = q["status"] if q.get("status") in ("open", "in_progress") else {"$ne": "resolved"}
     if search:
         q["$or"] = [
             {"customer_name": {"$regex": re.escape(search), "$options": "i"}},
@@ -525,23 +526,16 @@ async def get_conv_or_404(conv_id: str) -> dict:
     return conv
 
 
-async def deliver(coro) -> str:
-    try:
-        return "sent" if await coro else "failed"
-    except Exception:
-        log.exception("WhatsApp send failed")
-        return "failed"
-
-
 @api.post("/conversations/{conv_id}/messages")
 async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
     if body.kind == "note":
         return await record_outbound(conv, user, body.text, "note")
-    delivery = "local"
     if conv.get("customer_jid"):
-        delivery = await deliver(bridge.send_text(conv["customer_jid"], body.text))
-    return await record_outbound(conv, user, body.text, "attendant", delivery=delivery)
+        msg = await record_outbound(conv, user, body.text, "attendant", delivery="queued")
+        await enqueue_text(conv_id, msg["id"], conv["customer_jid"], body.text)
+        return msg
+    return await record_outbound(conv, user, body.text, "attendant", delivery="local")
 
 
 @api.post("/conversations/{conv_id}/attachments")
@@ -555,16 +549,11 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
         raise HTTPException(413, "Arquivo maior que 2 GB (limite do WhatsApp)")
     filename = file.filename or "arquivo"
     attachment = await save_file(file.file, filename, file.content_type, uploaded_by=str(user["_id"]))
-    delivery = "local"
     if conv.get("customer_jid"):
-        suffix = "." + filename.rsplit(".", 1)[-1] if "." in filename else ""
-        with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
-            file.file.seek(0)
-            await asyncio.to_thread(shutil.copyfileobj, file.file, tmp, 1024 * 1024)
-            tmp.flush()
-            delivery = await deliver(bridge.send_file(
-                conv["customer_jid"], tmp.name, attachment["kind"], filename, attachment["content_type"], caption))
-    return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery=delivery)
+        msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued")
+        await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, caption)
+        return msg
+    return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local")
 
 
 INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}

@@ -1,11 +1,15 @@
 import asyncio
 import logging
 import os
+import shutil
 import sqlite3
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from neonize.aioze.client import NewAClient
 from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv
@@ -18,18 +22,43 @@ from storage import APP_NAME, _put, open_stream, save_file
 log = logging.getLogger("zapflow.wa")
 SESSION_PATH = os.environ["WA_SESSION_DB"]
 CALL_REPLY_COOLDOWN = timedelta(minutes=10)
-BACKUP_INTERVAL = 60  # seconds (watchdog tick: heartbeat + backup if the session changed)
+BACKUP_INTERVAL = 60  # seconds between session backups while connected
+WATCHDOG_TICK = 10
+LEASE_TTL = timedelta(seconds=35)
+OUTBOX_MAX_AGE = timedelta(minutes=10)
+POD_ID = uuid.uuid4().hex  # one per backend process/replica
+
+
+async def enqueue_text(conv_id: str, message_id: str, jid: str, text: str) -> None:
+    await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
+                                   "jid": jid, "text": text, "status": "queued", "created_at": now_iso()})
+
+
+async def enqueue_file(conv_id: str, message_id: str, jid: str, attachment: dict, caption: str) -> None:
+    await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
+                                   "jid": jid, "attachment": attachment, "caption": caption, "status": "queued",
+                                   "created_at": now_iso()})
+
+
+async def enqueue_command(cmd: str) -> None:
+    await db.wa_commands.insert_one({"_id": uuid.uuid4().hex, "cmd": cmd, "status": "queued", "created_at": now_iso()})
 
 
 def _snapshot_sqlite() -> str:
     """Consistent copy of the live sqlite session (safe while whatsmeow is writing)."""
     dest = SESSION_PATH + ".snapshot"
-    src, dst = sqlite3.connect(SESSION_PATH), sqlite3.connect(dest)
+    if os.path.exists(dest):
+        os.remove(dest)
     try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
+        src, dst = sqlite3.connect(f"file:{SESSION_PATH}?mode=ro", uri=True), sqlite3.connect(dest)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+    except sqlite3.Error as e:
+        log.warning("sqlite online backup failed (%s); copying the file", e)
+        shutil.copyfile(SESSION_PATH, dest)
     return dest
 
 
@@ -81,6 +110,8 @@ class WhatsAppBridge:
         self._backup_lock = asyncio.Lock()
         self._last_backup_mtime = 0.0
         self._watchdog: asyncio.Task | None = None
+        self._outbox_task: asyncio.Task | None = None
+        self.is_owner = False
 
     # ---------- session backup (Emergent Object Storage) ----------
     async def _backup_object(self) -> str:
@@ -132,21 +163,117 @@ class WhatsAppBridge:
     def start_watchdog(self) -> None:
         if not self._watchdog or self._watchdog.done():
             self._watchdog = asyncio.create_task(self._watchdog_loop())
+            self._outbox_task = asyncio.create_task(self._outbox_loop())
+
+    async def _try_lease(self) -> bool:
+        """Mongo lease: exactly one backend replica owns the WhatsApp client."""
+        now = datetime.now(timezone.utc)
+        try:
+            doc = await db.wa_lease.find_one_and_update(
+                {"_id": "owner", "$or": [{"pod": POD_ID}, {"expires_at": {"$lt": now.isoformat()}}]},
+                {"$set": {"pod": POD_ID, "expires_at": (now + LEASE_TTL).isoformat()}},
+                upsert=True, return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            return False
+        return doc["pod"] == POD_ID
+
+    async def release_lease(self) -> None:
+        await db.wa_lease.delete_one({"_id": "owner", "pod": POD_ID})
 
     async def _watchdog_loop(self) -> None:
-        """Keeps the paired number connected and the backup fresh."""
+        """Owner replica: keeps the paired number connected, runs commands, heartbeat and backups."""
+        last_backup = 0.0
         while True:
             try:
-                state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
-                if state.get("paired") and not self.client:
-                    if await self.restore_session():
-                        await self.start()
-                elif self.connected:
-                    await set_state(heartbeat_at=now_iso())
-                    await self.backup_session()
+                owner = await self._try_lease()
+                if not owner:
+                    if self.is_owner or self.client:
+                        log.info("lost WhatsApp ownership, stopping local client")
+                        self.is_owner = False
+                        await self.stop(release=False)
+                else:
+                    if not self.is_owner:
+                        self.is_owner = True
+                        log.info("this replica now owns the WhatsApp connection")
+                        if os.path.exists(SESSION_PATH):
+                            os.remove(SESSION_PATH)  # always start from the latest shared backup
+                    await self._run_commands()
+                    await self._expire_outbox()
+                    state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
+                    if state.get("paired") and not self.client:
+                        if await self.restore_session():
+                            await self.start()
+                    elif self.connected:
+                        await set_state(heartbeat_at=now_iso())
+                        if asyncio.get_running_loop().time() - last_backup > 60:
+                            await self.backup_session()
+                            last_backup = asyncio.get_running_loop().time()
             except Exception:
                 log.exception("WhatsApp watchdog error")
-            await asyncio.sleep(BACKUP_INTERVAL)
+            await asyncio.sleep(WATCHDOG_TICK)
+
+    async def _run_commands(self) -> None:
+        while True:
+            cmd = await db.wa_commands.find_one_and_update(
+                {"status": "queued"}, {"$set": {"status": "done", "done_at": now_iso(), "pod": POD_ID}},
+                sort=[("created_at", 1)])
+            if not cmd:
+                return
+            if cmd["cmd"] == "start":
+                if self.client and not self.connected:
+                    await self.stop(release=False)
+                await self.start()
+            elif cmd["cmd"] == "logout":
+                await self.stop(logout=True, release=False)
+
+    async def _expire_outbox(self) -> None:
+        cutoff = (datetime.now(timezone.utc) - OUTBOX_MAX_AGE).isoformat()
+        async for job in db.wa_outbox.find({"status": "queued", "created_at": {"$lt": cutoff}}, {"message_id": 1}):
+            await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": "failed"}})
+            await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": "failed"}})
+
+    async def _outbox_loop(self) -> None:
+        while True:
+            try:
+                if self.is_owner and self.connected:
+                    await self._drain_outbox()
+            except Exception:
+                log.exception("outbox error")
+            await asyncio.sleep(1)
+
+    async def _drain_outbox(self) -> None:
+        while self.connected:
+            job = await db.wa_outbox.find_one_and_update(
+                {"status": "queued"}, {"$set": {"status": "sending", "pod": POD_ID}}, sort=[("created_at", 1)])
+            if not job:
+                return
+            delivery = "failed"
+            try:
+                if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
+                    if job.get("attachment"):
+                        delivery = await self._send_stored_file(job)
+                    else:
+                        delivery = "sent" if await self.send_text(job["jid"], job["text"]) else "failed"
+            except Exception:
+                log.exception("outbox send failed")
+            await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso()}})
+            await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": delivery}})
+
+    async def _send_stored_file(self, job: dict) -> str:
+        a = job["attachment"]
+        record = await db.files.find_one({"_id": a["file_id"]})
+        if not record:
+            return "failed"
+        suffix = "." + a["filename"].rsplit(".", 1)[-1] if "." in a["filename"] else ""
+        resp = await asyncio.to_thread(open_stream, record["storage_path"])
+        with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+            try:
+                await asyncio.to_thread(_write_stream, resp, tmp.name)
+            finally:
+                resp.close()
+            ok = await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
+        return "sent" if ok else "failed"
 
     async def start(self) -> None:
         if self.client:
@@ -163,7 +290,7 @@ class WhatsAppBridge:
         await set_state(status="connecting", qr_code=None)
         await c.connect()
 
-    async def stop(self, logout: bool = False) -> None:
+    async def stop(self, logout: bool = False, release: bool = True) -> None:
         if self.connected and not logout:
             try:
                 await asyncio.wait_for(self.backup_session(), 15)
@@ -192,7 +319,11 @@ class WhatsAppBridge:
             except Exception as e:
                 log.warning("could not wipe session backup: %s", e)
         extra = {"paired": False, "phone": None, "device": None, "backup_path": None, "backup_at": None} if logout else {}
-        await set_state(status="disconnected", qr_code=None, **extra)
+        if self.is_owner or logout:  # a replica that lost ownership must not overwrite the owner's state
+            await set_state(status="disconnected", qr_code=None, **extra)
+        if release and self.is_owner:
+            self.is_owner = False
+            await self.release_lease()
 
     # ---------- events ----------
     async def _on_qr(self, _c, data: bytes) -> None:

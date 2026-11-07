@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 10. Backend: new file tests/test_iteration10_pending_wa_team.py, 9 of 9 passed. Regression: it8 18 passed and 1 skipped (expected), it9 15 passed, it2+it3 39 passed. it8 and it9 must be run as separate pytest calls: run together, 4 in-process tests fail with an asyncio 'different loop' error. That is a test-harness problem, not an app bug. (1) Pendências: every conversation has last_from (backfill ran). The pending filter returns only non-resolved conversations where last_from='customer'. An attendant reply removes the conversation and sets last_from='attendant'. An internal note does not change it. A new simulated customer message puts it back. Resolving it removes it. A customer message on a resolved conversation reopens it and it shows again. pending+open works. Bot auto-replies (store_system_message) do not touch last_from. (2) WhatsApp: with paired=true, status connected and a fresh heartbeat, the API returns 'connected' with qr_image null, even when the qr_code field is set. With a stale heartbeat, or status waiting_qr, it returns 'reconnecting' with qr_image null. With paired=false the QR flow is unchanged. In the UI on /conexao: 'WhatsApp Conectado', then 'WhatsApp conectado — reconectando…', with no generate-qr-btn and no QR image in either state. After restore the generate button returns. wa_connection was restored to an identical copy each time, and the paired window was kept under 45s and timed to avoid the watchdog tick. (3) Equipe: the cards show QA Tester and robertoosacruz as 'Administrador' (cyan, listed first) and roberto1706 as 'Atendente'. Inserted pending, blocked and invited test users were excluded, then deleted. (4) Mobile 390x844: tapping conv-item opens the chat full width, the list hides, a message can be sent (toast shown, the pending label clears), chat-back-btn returns to the list, and a second conversation also opens. The 4 tabs fit with no horizontal overflow. (5) Desktop 1920x800: 7 conversations were clicked over 3 rounds (18 clicks) with 5s polling running, and none failed to open. Clientes, Configurações, Respostas, Métricas and the Equipe access manager all load with no page errors. PROBLEM: at tablet widths 768-1023px the chat is still squeezed. Above md the full 240px sidebar shows, plus the 320px list, so the composer textarea is only 26px wide at 768 and 154px at 900. Users on a tablet still effectively cannot use the chat (same kind of bug as report (2)). At 390 the composer toolbar is clipped: 'Respostas rápidas' is cut off, and the tone select and the 'Sugerir' AI button are off-screen (x=567 on a 390 screen), so they cannot be reached.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/conversations?assigned=pending&status=resolved", "issue": "An explicit status filter overrides the non-resolved rule, so resolved conversations whose last_from is 'customer' (resolved without a reply) are returned under Pendências. Confirmed with a TEST conversation. Fix: when assigned=pending, always exclude resolved (for example q['status']={'$ne':'resolved'} if status is all/resolved, else status)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Inbox at tablet widths (768-1023px)", "issue": "Sidebar (240px) + ConversationList (md:w-80) + chat side by side. At 768 the composer is 26px wide and the chat header badges are squeezed, at 900 it is 154px. The chat cannot be used on tablets. Suggest using the mobile single-pane behaviour (hidden md:flex -> hidden lg:flex, md:hidden back button -> lg:hidden) up to lg, or collapsing the sidebar to the icon rail below lg.", "selector": "[data-testid=composer-input]", "priority": "HIGH"},
+      {"component": "ChatWorkspace composer toolbar at 390px", "issue": "The toolbar row (Mensagem / Nota interna / Respostas rápidas / tone Select / Sugerir) does not wrap or scroll. The Sugerir AI button (x=567) and the tone select are off-screen and cannot be reached on a phone. Add flex-wrap or overflow-x-auto, or icon-only buttons below sm.", "selector": "[data-testid=ai-suggest-btn]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat 390px", "issues": ["The composer textarea is only 140px wide, because the Enviar button with its label takes about 102px. Use an icon-only send button on mobile. The placeholder 'Mensagem para o cliente (Enter para enviar)' wraps and is cut off.", "The chat header uses 3 rows (Cadastrar, Status, Atribuído) and takes about 140px of vertical space."]},
+      {"screen": "/conexao connected", "issues": ["The page header still says 'Escaneie o QR Code…' while connected (cosmetic)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration10_pending_wa_team.py", "/app/test_reports/pytest/iteration10.xml"],
+  "action_items": [
+    "Fix the tablet (768-1023px) inbox layout: the chat or composer is unusably narrow (26px at 768).",
+    "Make the composer toolbar wrap or scroll on mobile so 'Sugerir' and the tone select can be reached.",
+    "Always exclude resolved conversations when assigned=pending, even if status=resolved is passed."
+  ],
+  "critical_code_review_comments": [
+    "list_conversations: the pending branch keeps a caller-supplied status=resolved (see minor issue).",
+    "record_outbound with author 'note' still updates last_message_at, so internal notes re-sort conversations (this behaviour already existed).",
+    "tests/test_iteration2_automation.py calls POST /api/whatsapp/start and /api/whatsapp/logout. Future agents must NOT run it while a real number is paired. Consider guarding it with a skip when wa_connection.paired is true.",
+    "server.py is still about 1010 lines; consider splitting it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration10_pending_wa_team.py"],
+  "success_rate": {"backend": "100% (9/9 + regression)", "frontend": "85% (mobile and desktop fixed; tablet still broken)"},
+  "seed_data_creation": "None kept. The TEST_Pend, TEST_Bot, TEST_Res and TEST_Mobile conversations and their messages, plus the test pending, blocked and invited users, were deleted by id. TEST_Sec, from an earlier iteration, was left untouched. The simulated TEST_Mobile conversation was briefly auto-assigned to the real user Roberto Cruz (robertoosacruz) by distribution and was then deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "NOTE: during my regression run, test_iteration2_automation.py called /whatsapp/start, /whatsapp/logout and /whatsapp/start. The number was NOT paired (paired=false, disconnected), so no real session was lost. That left the bridge in waiting_qr, so I restarted the backend via supervisor, and wa_connection is back to status disconnected, paired false. Do not run it2 while paired. For the /conexao UI test, the browser script launches /tmp/wa_toggle.py with subprocess (/root/.venv/bin/python) so that the DB toggle lines up with the page load. The browser tool's start-up delay is about 90s. Run it8 and it9 in separate pytest calls with -n 0.",
+  "rca of the issue": "Report (2) on phones is fixed. The remaining tablet problem: the Layout sidebar is full width from md (240px) and ConversationList is md:w-80, while the single-pane switch only applies below md. Between 768 and 1023px the chat gets about 200-400px minus the composer buttons. Mitigation: move the breakpoint for the list/chat switch to lg, or collapse the sidebar below lg."
+}

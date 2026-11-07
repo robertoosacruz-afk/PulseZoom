@@ -1,4 +1,4 @@
-import { StickyNote, Bot, AlertCircle, Info } from "lucide-react";
+import { StickyNote, Bot, AlertCircle, Info, Clock } from "lucide-react";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
 
@@ -54,6 +54,11 @@ export const MessageBubble = ({ m }) => {
         </p>
         <Body m={m} />
         {m.delivery === "failed" && <Failed />}
+        {m.delivery === "queued" && (
+          <span data-testid="delivery-queued" className="inline-flex items-center gap-1 text-[10px] text-white/80 mt-1">
+            <Clock className="h-3 w-3" /> Enviando…
+          </span>
+        )}
         <Time at={m.created_at} className="text-white/70 text-right" />
       </div>
     </div>

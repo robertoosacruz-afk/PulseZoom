@@ -43,7 +43,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   return (
-    <div className={`h-full flex-col bg-[#0A0D14] w-full md:w-80 lg:w-96 border-r border-white/[0.06] shrink-0 ${activeId ? "hidden md:flex" : "flex"}`}>
+    <div className={`h-full flex-col bg-[#0A0D14] w-full lg:w-96 border-r border-white/[0.06] shrink-0 ${activeId ? "hidden lg:flex" : "flex"}`}>
       <div className="p-4 border-b border-white/[0.06] space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-bold tracking-tight">Inbox compartilhado</h2>

@@ -61,7 +61,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
 
   if (!conversationId)
     return (
-      <div className="flex-1 chat-bg hidden md:grid place-items-center text-slate-500 text-sm">
+      <div className="flex-1 chat-bg hidden lg:grid place-items-center text-slate-500 text-sm">
         <div className="text-center">
           <MessageCircle className="h-10 w-10 mx-auto text-slate-700" />
           <p className="mt-3">Selecione uma conversa para começar</p>
@@ -137,14 +137,14 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   };
 
   return (
-    <section className={`flex-1 flex-col min-w-0 chat-bg ${conversationId ? "flex" : "hidden md:flex"}`}>
+    <section className={`flex-1 flex-col min-w-0 chat-bg ${conversationId ? "flex" : "hidden lg:flex"}`}>
       <ContactFormDialog open={contactOpen} onOpenChange={setContactOpen} contact={contact}
         defaults={{ name: conv.customer_name, phone: conv.customer_phone }}
         onSaved={(c) => { setContact(c); load(); onChange?.(); }} />
       {/* Header */}
       <header className="min-h-16 shrink-0 border-b border-white/[0.06] px-2 sm:px-4 py-2 flex flex-wrap gap-2 items-center justify-between bg-[#0A0D14]/70 backdrop-blur">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <Button data-testid="chat-back-btn" variant="ghost" size="icon" onClick={onBack} className="md:hidden h-9 w-9 shrink-0 text-slate-300" title="Voltar para a lista">
+          <Button data-testid="chat-back-btn" variant="ghost" size="icon" onClick={onBack} className="lg:hidden h-9 w-9 shrink-0 text-slate-300" title="Voltar para a lista">
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <Avatar className="h-10 w-10">
@@ -255,7 +255,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
 
       {/* Composer */}
       <div className="border-t border-white/[0.06] p-3 bg-[#0A0D14]">
-        <div className="flex items-center gap-1 mb-2">
+        <div className="flex flex-wrap items-center gap-1 mb-2">
           <button data-testid="composer-tab-message" onClick={() => setKind("message")}
             className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "message" ? "bg-emerald-500/15 text-emerald-300" : "text-slate-500 hover:text-slate-300"}`}>
             <MessageCircle className="h-3 w-3" /> Mensagem
@@ -265,7 +265,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             <StickyNote className="h-3 w-3" /> Nota interna
           </button>
 
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button data-testid="quick-replies-btn" variant="ghost" size="sm" className="h-8 text-xs text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
