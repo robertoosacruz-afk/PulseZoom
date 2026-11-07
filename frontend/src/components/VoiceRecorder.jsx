@@ -1,53 +1,56 @@
 import { useEffect, useRef, useState } from "react";
-import Recorder from "opus-recorder";
 import { Button } from "@/components/ui/button";
 import { Mic, Square, Trash2, Send, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 const MAX_SECONDS = 600;
 const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const MIME = ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+const pickMime = () => (window.MediaRecorder ? MIME.find((t) => MediaRecorder.isTypeSupported?.(t)) || "" : null);
 
-// Records an Ogg/Opus voice note (the format WhatsApp plays as a voice message), then lets the user listen before sending.
+// Records with the browser's own MediaRecorder; the server converts it to a WhatsApp voice note.
 export function VoiceRecorder({ disabled, onActiveChange, onSend }) {
   const [state, setState] = useState("idle"); // idle | recording | preview | sending
   const [seconds, setSeconds] = useState(0);
   const [clip, setClip] = useState(null);
   const rec = useRef(null);
+  const stream = useRef(null);
+  const chunks = useRef([]);
   const timer = useRef(null);
   const started = useRef(0);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { onActiveChange?.(state !== "idle"); }, [state]);
-  const release = () => {
-    const r = rec.current;
-    rec.current = null;
-    if (r) Promise.resolve().then(() => r.close?.()).catch(() => {});
-  };
+
+  const releaseMic = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null; };
   useEffect(() => () => { // unmount (e.g. switching conversation): drop any recording, free the mic
     clearInterval(timer.current);
-    if (rec.current) rec.current.ondataavailable = () => {};
-    try { rec.current?.stop(); } catch {}
-    release();
+    if (rec.current) { rec.current.onstop = null; try { rec.current.stop(); } catch {} }
+    releaseMic();
     onActiveChange?.(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const start = async () => {
-    if (!Recorder.isRecordingSupported()) return toast.error("Este navegador não permite gravar áudio");
-    const r = new Recorder({ encoderPath: "/encoderWorker.min.js", numberOfChannels: 1, encoderApplication: 2048, streamPages: false });
-    r.ondataavailable = (data) => {
-      const blob = new Blob([data], { type: "audio/ogg" });
-      const secs = Math.max(1, Math.round((Date.now() - started.current) / 1000));
-      setClip({ blob, url: URL.createObjectURL(blob), seconds: secs });
-      setState("preview");
-      release();
-    };
+    const mimeType = pickMime();
+    if (mimeType === null || !navigator.mediaDevices?.getUserMedia) return toast.error("Este navegador não permite gravar áudio");
     try {
-      await r.start();
+      stream.current = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch {
       return toast.error("Permita o uso do microfone para gravar áudio");
     }
+    const r = new MediaRecorder(stream.current, mimeType ? { mimeType } : undefined);
+    chunks.current = [];
+    r.ondataavailable = (e) => { if (e.data?.size) chunks.current.push(e.data); };
+    r.onstop = () => {
+      releaseMic();
+      const blob = new Blob(chunks.current, { type: r.mimeType || mimeType || "audio/webm" });
+      const secs = Math.max(1, Math.round((Date.now() - started.current) / 1000));
+      setClip({ blob, url: URL.createObjectURL(blob), seconds: secs });
+      setState("preview");
+    };
     rec.current = r;
+    r.start(250);
     started.current = Date.now();
     setSeconds(0);
     setState("recording");
@@ -57,10 +60,11 @@ export function VoiceRecorder({ disabled, onActiveChange, onSend }) {
       if (s >= MAX_SECONDS) stop();
     }, 250);
   };
-  const stop = () => { clearInterval(timer.current); rec.current?.stop(); };
+  const stop = () => { clearInterval(timer.current); if (rec.current?.state === "recording") rec.current.stop(); };
   const discard = () => {
     clearInterval(timer.current);
-    if (state === "recording" && rec.current) { rec.current.ondataavailable = () => {}; try { rec.current.stop(); } catch {} release(); }
+    if (rec.current?.state === "recording") { rec.current.onstop = null; rec.current.stop(); }
+    releaseMic();
     if (clip) URL.revokeObjectURL(clip.url);
     setClip(null); setState("idle");
   };

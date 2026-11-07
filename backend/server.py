@@ -30,6 +30,7 @@ from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
 from servers import router as servers_router
 from links import router as links_router
+from voice import to_voice_note, VoiceError, MAX_VOICE_BYTES
 from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
@@ -559,7 +560,18 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
     if size > MAX_FILE_BYTES:
         raise HTTPException(413, "Arquivo maior que 2 GB (limite do WhatsApp)")
     filename = file.filename or "arquivo"
-    attachment = await save_file(file.file, filename, file.content_type, uploaded_by=str(user["_id"]))
+    content_type = file.content_type
+    data = file.file
+    if voice:
+        raw = await file.read(MAX_VOICE_BYTES + 1)
+        if len(raw) > MAX_VOICE_BYTES:
+            raise HTTPException(413, "Áudio muito grande")
+        try:
+            data, seconds = await asyncio.to_thread(to_voice_note, raw)
+        except VoiceError as e:
+            raise HTTPException(422, str(e))
+        filename, content_type = f"audio-{int(time.time())}.ogg", "audio/ogg"
+    attachment = await save_file(data, filename, content_type, uploaded_by=str(user["_id"]))
     if conv.get("customer_jid"):
         if not await wa_paired():
             return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")

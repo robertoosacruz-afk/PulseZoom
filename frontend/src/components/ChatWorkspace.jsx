@@ -133,7 +133,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
 
   const sendVoice = async (blob, seconds) => {
     const form = new FormData();
-    form.append("file", blob, `audio-${Date.now()}.ogg`);
+    const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
+    form.append("file", blob, `audio-${Date.now()}.${ext}`);
     form.append("voice", "true");
     form.append("seconds", String(seconds));
     try {
