@@ -1,0 +1,165 @@
+"""Conversation backups: gzip JSON-lines snapshots in object storage (manual + daily cron), restorable without overwriting."""
+import asyncio
+import gzip
+import hmac
+import io
+import json
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
+from pymongo import UpdateOne
+from pymongo.errors import DuplicateKeyError
+
+from core import db, new_id, now_iso
+from storage import APP_NAME, _put, open_stream
+
+log = logging.getLogger("zapflow.backup")
+router = APIRouter(prefix="/admin/backups")
+cron_router = APIRouter(prefix="/api/cron")
+
+COLLECTIONS = ["conversations", "messages", "files"]
+KEEP_AUTO = 30
+MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+RUNNING_TIMEOUT = timedelta(minutes=30)
+
+
+def backup_out(d: dict) -> dict:
+    out = {k: v for k, v in d.items() if k not in ("_id", "path")}
+    out["id"] = d["_id"]
+    return out
+
+
+def _dump(docs_by_col: dict) -> bytes:
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb") as gz:
+        gz.write((json.dumps({"type": "header", "app": "pulsezoom", "version": 1, "created_at": now_iso()}) + "\n").encode())
+        for col, docs in docs_by_col.items():
+            for d in docs:
+                gz.write((json.dumps({"c": col, "d": d}, default=str, ensure_ascii=False) + "\n").encode())
+    return buf.getvalue()
+
+
+async def run_backup(backup_id: str) -> None:
+    try:
+        docs = {c: await db[c].find({}).to_list(None) for c in COLLECTIONS}
+        data = await asyncio.to_thread(_dump, docs)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
+        path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
+        await asyncio.to_thread(_put, path, data, "application/gzip")
+        counts = {c: len(v) for c, v in docs.items()}
+        await db.backups.update_one({"_id": backup_id}, {"$set": {
+            "status": "done", "path": path, "size": len(data), "counts": counts, "finished_at": now_iso()}})
+        log.info("conversation backup %s done: %s", backup_id, counts)
+        old = await db.backups.find({"kind": "auto", "status": "done"}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
+        if old:
+            await db.backups.delete_many({"_id": {"$in": [o["_id"] for o in old]}})
+    except Exception as e:
+        log.exception("conversation backup failed")
+        await db.backups.update_one({"_id": backup_id}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
+
+
+async def start_backup(kind: str) -> dict | None:
+    since = (datetime.now(timezone.utc) - RUNNING_TIMEOUT).isoformat()
+    if await db.backups.find_one({"status": "running", "created_at": {"$gt": since}}):
+        return None
+    doc = {"_id": new_id(), "kind": kind, "status": "running", "created_at": now_iso()}
+    await db.backups.insert_one(doc)
+    asyncio.create_task(run_backup(doc["_id"]))
+    return doc
+
+
+def _parse(raw: bytes) -> dict:
+    try:
+        text = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+        lines = text.decode("utf-8").splitlines()
+        header = json.loads(lines[0])
+    except Exception:
+        raise HTTPException(422, "Arquivo de backup inválido")
+    if header.get("type") != "header" or header.get("app") != "pulsezoom":
+        raise HTTPException(422, "Este arquivo não é um backup do Pulse Zoom")
+    out: dict = {c: [] for c in COLLECTIONS}
+    for line in lines[1:]:
+        if line.strip():
+            row = json.loads(line)
+            if row.get("c") in out and isinstance(row.get("d"), dict) and "_id" in row["d"]:
+                out[row["c"]].append(row["d"])
+    return out
+
+
+async def restore(docs_by_col: dict) -> dict:
+    """Adds what is missing; never overwrites or deletes existing conversations or messages."""
+    added = {}
+    for col, docs in docs_by_col.items():
+        n = 0
+        for i in range(0, len(docs), 1000):
+            ops = [UpdateOne({"_id": d["_id"]}, {"$setOnInsert": {k: v for k, v in d.items() if k != "_id"}}, upsert=True) for d in docs[i:i + 1000]]
+            n += (await db[col].bulk_write(ops, ordered=False)).upserted_count
+        added[col] = n
+    return added
+
+
+@router.get("")
+async def list_backups():
+    docs = await db.backups.find({}).sort("created_at", -1).to_list(100)
+    return [backup_out(d) for d in docs]
+
+
+@router.post("")
+async def create_backup():
+    doc = await start_backup("manual")
+    if not doc:
+        raise HTTPException(409, "Já existe um backup em andamento")
+    return backup_out(doc)
+
+
+@router.get("/{backup_id}/download")
+async def download_backup(backup_id: str):
+    doc = await db.backups.find_one({"_id": backup_id, "status": "done"})
+    if not doc:
+        raise HTTPException(404, "Backup não encontrado")
+    resp = await asyncio.to_thread(open_stream, doc["path"])
+    name = doc["path"].rsplit("/", 1)[-1]
+    return StreamingResponse(resp.iter_content(chunk_size=1024 * 256), media_type="application/gzip",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/{backup_id}/restore")
+async def restore_saved(backup_id: str):
+    doc = await db.backups.find_one({"_id": backup_id, "status": "done"})
+    if not doc:
+        raise HTTPException(404, "Backup não encontrado")
+    resp = await asyncio.to_thread(open_stream, doc["path"])
+    raw = await asyncio.to_thread(lambda: resp.content)
+    return {"added": await restore(await asyncio.to_thread(_parse, raw))}
+
+
+@router.post("/restore-upload")
+async def restore_upload(file: UploadFile = File(...)):
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Arquivo maior que 500 MB")
+    return {"added": await restore(await asyncio.to_thread(_parse, raw))}
+
+
+@cron_router.post("/daily-backup")
+async def cron_daily_backup(request: Request, background: BackgroundTasks):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    secret = os.environ.get("WEBHOOK_CRON_SECRET", "")
+    auth = request.headers.get("authorization", "")
+    token = auth[7:] if auth.lower().startswith("bearer ") else ""
+    if not secret or not token or not hmac.compare_digest(token, secret):
+        raise HTTPException(401, "unauthorized")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "invalid body")
+    run_id = request.headers.get("x-webhook-id") or (body or {}).get("run_id") or new_id()
+    try:
+        await db.cron_runs.insert_one({"_id": f"daily-backup:{run_id}", "at": now_iso()})
+    except DuplicateKeyError:
+        return {"ok": True, "duplicate": True}
+    background.add_task(start_backup, "auto")
+    return {"ok": True}

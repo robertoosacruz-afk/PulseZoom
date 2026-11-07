@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
 from servers import router as servers_router
+from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
@@ -1059,6 +1060,8 @@ app.include_router(api)
 app.include_router(clerk_router)
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(backups_router, prefix="/api", dependencies=[Depends(admin_user)])
+app.include_router(cron_router)
 
 app.add_middleware(
     CORSMiddleware,

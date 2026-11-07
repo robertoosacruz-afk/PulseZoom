@@ -1,0 +1,9 @@
+crons:
+  - name: daily-chat-backup
+    description: "Saves a daily backup of all conversations and messages at 3am (Brasília time)"
+    cron: "0 3 * * *"
+    timezone: "America/Sao_Paulo"
+    endpoint: "{{BASE_URL}}/api/cron/daily-backup"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
