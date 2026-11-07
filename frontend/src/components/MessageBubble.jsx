@@ -38,7 +38,8 @@ const Body = ({ m, hl }) => (
   </>
 );
 
-export const MessageBubble = ({ m, group, hl }) => {
+export const MessageBubble = ({ m, group, hl, active }) => {
+  const ring = active ? " ring-2 ring-amber-400/80 ring-offset-2 ring-offset-[#0A0D14]" : "";
   if (m.author === "system")
     return (
       <div className="flex justify-center">
@@ -49,7 +50,7 @@ export const MessageBubble = ({ m, group, hl }) => {
     );
   if (m.author === "note")
     return (
-      <div className="mx-auto max-w-[80%] bg-amber-950/40 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs shadow-inner">
+      <div className={`mx-auto max-w-[80%]${ring} bg-amber-950/40 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs shadow-inner`}>
         <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-amber-400 mb-1">
           <StickyNote className="h-3 w-3" /> Nota interna · {m.author_name}
         </div>
@@ -60,7 +61,7 @@ export const MessageBubble = ({ m, group, hl }) => {
   if (m.author === "customer")
     return (
       <div className="flex justify-start">
-        <div className="bg-[#1A2130] text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm">
+        <div className={`bg-[#1A2130]${ring} text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm`}>
           {group && <p data-testid="group-sender-name" className="text-[11px] font-semibold text-sky-300 mb-0.5">{m.author_name}</p>}
           <Body m={m} hl={hl} />
           <Time at={m.created_at} className="text-slate-500" />
@@ -70,7 +71,7 @@ export const MessageBubble = ({ m, group, hl }) => {
   const bot = m.author === "bot";
   return (
     <div className="flex justify-end">
-      <div className={`${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] shadow-md`}>
+      <div className={`${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] shadow-md${ring}`}>
         <p className="text-[10px] opacity-75 mb-0.5 inline-flex items-center gap-1">
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>

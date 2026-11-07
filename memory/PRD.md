@@ -103,3 +103,7 @@
 - Todos os atendentes veem e respondem qualquer conversa (individual e grupos), inclusive finalizadas.
 - Filtro "Todos status" agora inclui conversas finalizadas; lista até 1000 conversas.
 - Histórico de mensagens retorna as 3000 mais recentes (antes cortava nas 500 mais antigas).
+
+## 2026-06 — Busca no histórico + aviso de colega
+- Lupa no topo do chat: busca sem acento/maiúsculas, destaca termos, setas pulam entre resultados ("1 de N").
+- Presença: barra mostra colegas com a conversa aberta, digitando ou gravando áudio (POST/GET /api/conversations/{id}/presence, coleção `presence` com TTL).

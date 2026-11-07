@@ -1,7 +1,6 @@
 import { Eye, Keyboard, Mic } from "lucide-react";
 
-const first = (n) => (n || "").split(" ")[0];
-const list = (arr) => arr.map((p) => first(p.name)).join(", ");
+const list = (arr) => arr.map((p) => p.name).join(", ");
 
 export const PresenceBar = ({ others }) => {
   if (!others.length) return null;

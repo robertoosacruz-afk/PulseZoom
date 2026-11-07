@@ -503,6 +503,7 @@ class PresenceBody(BaseModel):
 
 @api.post("/conversations/{conv_id}/presence")
 async def set_presence(conv_id: str, body: PresenceBody, user=Depends(approved_user)):
+    await get_conv_or_404(conv_id)
     key = f"{conv_id}:{user['_id']}"
     prev = await db.presence.find_one({"_id": key})
     if body.state == "left":

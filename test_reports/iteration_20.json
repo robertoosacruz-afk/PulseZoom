@@ -1,0 +1,36 @@
+{
+  "summary": "Tested the two new features: in-chat history search (Busca no Histórico) and colleague presence (viewing/typing/recording), plus regression on live message updates. Backend: 8/8 pytest passed. Frontend: the full search flow works, and presence works across 2 browser contexts (admin + member). No blocking bugs. A few minor issues are listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/presence", "issue": "Does not check that the conversation exists: a nonexistent conv_id returns 200 and stores a presence doc (it expires via TTL). Consider get_conv_or_404 or a cheap existence check."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PresenceBar", "issues": ["Shows only the first name (split(' ')[0]). Colleagues who share a first name can't be told apart. Both QA users show as 'QA', and 'Roberto Cruz' would collide with any other Roberto. Consider the full name, or first name plus last initial."]},
+      {"screen": "Chat search active match", "issues": ["The amber ring wraps the full-width row wrapper (motion.div) instead of the bubble, so it spans the whole chat width. It works, but a ring around the bubble itself would look cleaner."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration20_presence_search.py", "/app/test_reports/pytest/pytest_iter20.xml"],
+  "action_items": [
+    "(minor) Validate conversation existence in POST /conversations/{id}/presence",
+    "(minor) PresenceBar: show disambiguated names (full name or first name + last initial)",
+    "(minor) ChatSearch: if messages shrink while searching, idx can go past matches.length (count would show 'N+1 de M' and no active match). Clamp idx when matches changes.",
+    "(minor) A new incoming message while search is open triggers the auto smooth-scroll to the bottom (useLayoutEffect on messages.length), moving the user away from the current match. Consider skipping the auto-scroll while searchOpen."
+  ],
+  "critical_code_review_comments": [
+    "usePresence never sends 'left' on tab close or unload. A colleague keeps seeing 'viewing' for up to 35s (TTL). Consider navigator.sendBeacon/fetch keepalive on pagehide (it needs the auth header, so fetch keepalive).",
+    "The 15s heartbeat relies on setInterval. Background tabs under Chrome intensive throttling (1 call/min after 5 min hidden) will let the 35s viewing TTL lapse, so the notice flickers on and off for colleagues. This is acceptable, but worth knowing.",
+    "ChatSearch searches attachment filenames, but Highlight only marks m.text. A match on a filename alone has no <mark> (the ring still shows).",
+    "Presence events are correctly ignored by ChatWorkspace's message reload and by ConversationList. A MutationObserver on messages-scroll counted 0 DOM changes during presence-only events and no audio play() calls."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration20_presence_search.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created simulated conversations 'TEST_Presence' (pytest, auto-cleaned) and 'TEST_Busca UI' (UI, cleaned by id). By mistake I also ran an old /tmp script that inserted 2 empty TEST_ conversations (TEST_b33d13cade, TEST_821cf74c64); they were deleted by id right away. All test presence docs were removed. Real user 'Roberto Cruz' briefly opened the TEST_Busca UI conversation during testing (he saw it in the list); it has since been deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Tickets are single-use: re-run seed_test_session.py for every browser login. The tokens file /tmp/qa_tokens.env has ADMIN_TOKEN/ADMIN_TICKET/MEMBER_TOKEN/MEMBER_TICKET. Two-user presence was tested with page.context.browser.new_context() inside browser_automation. Verified results: search for 'sao' gives '3 de 3' with marks [São, sao, SÃO]; 'PRECO' matches 'preço'; prev/next wrap around; Enter goes older and Shift+Enter newer; Esc and the close button remove the marks; switching conversation closes search. Presence: viewing shows within 4s; typing shows within 4s and clears about 4.3s after typing stops, and about 0.8s after sending; recording shows 'está gravando áudio…' (driven via API, no mic available); the bar disappears about 0.2s after the colleague leaves. Voice recording through the real UI (VoiceRecorder) was not exercised because Playwright has no mic."
+}

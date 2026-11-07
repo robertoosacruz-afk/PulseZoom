@@ -304,9 +304,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
         <AnimatePresence initial={false}>
           {messages.map((m) => (
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
-              data-testid={hit.id === m.id ? "chat-search-active" : undefined}
-              className={`rounded-2xl transition-shadow duration-300 ${hit.id === m.id ? "ring-2 ring-amber-400/70 ring-offset-4 ring-offset-transparent" : ""}`}>
-              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} />
+              data-testid={hit.id === m.id ? "chat-search-active" : undefined}>
+              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} />
             </motion.div>
           ))}
         </AnimatePresence>
