@@ -45,6 +45,11 @@
 - Vigia (watchdog) reconecta o número pareado automaticamente; preview e produção têm cópias separadas (install_id por banco)
 - Desconectar apaga o pareamento e sobrescreve a cópia na nuvem
 
+## Aprovação de cadastros — iteração 7
+- Novos cadastros entram como "pendente" (tela "Cadastro em análise", 403 em toda a API); admin (ADMIN_EMAIL=robertoosacruz@gmail.com, aplicado no 1º login) aprova/recusa/bloqueia/promove na página Equipe
+- Usuários antigos (sem status) continuam liberados; pendentes/bloqueados não recebem nem podem receber conversas; bloquear derruba a sessão
+- Sempre resta pelo menos 1 admin liberado
+
 ## Backlog
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis

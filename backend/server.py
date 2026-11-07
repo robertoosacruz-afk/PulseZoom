@@ -272,7 +272,8 @@ async def admin_set_status(user_id: str, body: StatusChange, admin=Depends(admin
     target = await db.users.find_one({"_id": user_id})
     if not target:
         raise HTTPException(404, "Usuário não encontrado")
-    if effective_role(target.get("role")) == "admin" and body.status != "approved" and await _admin_count() <= 1:
+    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved"
+            and body.status != "approved" and await _admin_count() <= 1):
         raise HTTPException(409, "É preciso manter pelo menos um administrador")
     await db.users.update_one({"_id": user_id}, {"$set": {"status": body.status, "status_by": admin["_id"], "status_at": now_iso()}})
     if body.status != "approved":
@@ -288,7 +289,8 @@ async def admin_set_role(user_id: str, body: RoleChange, admin=Depends(admin_use
     target = await db.users.find_one({"_id": user_id})
     if not target:
         raise HTTPException(404, "Usuário não encontrado")
-    if effective_role(target.get("role")) == "admin" and body.role != "admin" and await _admin_count() <= 1:
+    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved"
+            and body.role != "admin" and await _admin_count() <= 1):
         raise HTTPException(409, "É preciso manter pelo menos um administrador")
     patch = {"role": body.role}
     if body.role == "admin":

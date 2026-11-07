@@ -60,7 +60,14 @@ function UserRow({ u, me, onChange }) {
 export function AccessManager({ onChange }) {
   const { user } = useAuth();
   const [users, setUsers] = useState([]);
-  const load = async () => { setUsers((await api.get("/admin/users")).data); onChange?.(); };
+  const load = async () => {
+    try {
+      setUsers((await api.get("/admin/users")).data);
+      onChange?.();
+    } catch {
+      toast.error("Não foi possível carregar os cadastros");
+    }
+  };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
   const pending = users.filter((u) => u.status === "pending");
 

@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 7: tested the access approval feature end to end. Backend: new pytest suite test_iteration7_approval.py, 15/15 pass. It covers lockout of pending and blocked users across 20+ endpoints plus attachments (only /auth/me returns 200), 401 when there is no cookie, legacy users with no status or role (treated as approved member), unknown role values, admin list/status/role endpoints (400 on own status, 404, 422, 409 when demoting the last admin, extra body fields ignored, promoting also approves, block deletes sessions and unassigns open conversations), team and assign filters, and auto-distribution never picking pending or blocked users (6 simulated conversations). Frontend: pending user sees 'Cadastro em análise' on /, /equipe and /configuracoes, with refresh and logout buttons working. Blocked user sees 'Acesso bloqueado' with no refresh button. Member gets no access-manager. Admin sees access-manager with pending-count, rows, badges and buttons; approving moves the user to Liberado and into the team grid; promote and demote work; the approved user then gets into the app. Regression for the QA admin passes: sending a message in the inbox, Clientes, Configurações and Conexão. Full suite: 108/110 on the parallel run. The 2 iteration-2 distribution failures were caused by my iteration-7 approved test users running at the same time (shared users collection under xdist). They pass 22/22 when run alone after cleanup.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/users/{id}/status and /role", "issue": "The last-admin guard is wrong for an admin who is already blocked or pending. The guard checks effective_role(target)=='admin' and _admin_count()<=1, but _admin_count only counts approved admins, so the target is not part of the count. Reproduced: QA blocks admin2 (200). Then admin2 blocked->pending returns 409, and demoting the blocked admin2 to member returns 409 'É preciso manter pelo menos um administrador', even though QA is still an approved admin. Fix: only apply the guard when the target is an approved admin (effective_status(target)=='approved')."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration7_approval.py", "/app/test_reports/pytest/pytest_it7.xml", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Fix the last-admin guard in admin_set_status and admin_set_role so it only applies when the target is an approved admin.",
+    "Optional: AccessManager.load has no try/catch, so a failing /admin/users call gives an unhandled promise rejection and no error state or toast.",
+    "Optional (business decision): approved members can still PUT /api/settings and POST /api/whatsapp/logout or start. Consider admin_user for global settings and WhatsApp connection now that roles exist."
+  ],
+  "critical_code_review_comments": [
+    "approved_user and admin_user dependencies are applied consistently. Every route except /auth/session, /auth/me, /auth/logout and / uses approved_user, and the contacts router has a router-level dependency.",
+    "The team query and pick_attendant use status $nin [pending, blocked], which matches effective_status (unknown or missing status counts as approved).",
+    "create_session uses $setOnInsert status pending and leaves existing users' status alone, so legacy users with no status stay approved. If ADMIN_EMAIL is added later for an existing user who already has a role, they will not be promoted automatically. Acceptable, but worth knowing.",
+    "Role changes (demote) do not revoke sessions. That is fine because role is read from the DB on each request.",
+    "server.py is 929 lines (>700). Consider moving the auth/admin section into its own module."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration7_approval.py"],
+  "success_rate": {"backend": "100% (15/15 new; 110/110 when run serially)", "frontend": "100%"},
+  "seed_data_creation": "All test-it7-* users, their sessions and simulated conversations were deleted by id. I also deleted 'pend-1' (pendente+test@zapflow.test), as E1 allowed. Real user roberto1706 was checked before and after: unchanged (no role or status). Leftovers not created by me: conversation 190a6811-a8f6-4034-a9a7-b0dbbb52d816 'TEST_Sec' (from iteration 6) and settings.calls.message='TEST_no calls'. rr_state last_user_id was changed by the distribution test.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "QA admin token is in test_credentials.md. Create pending/blocked/member users with mk_user() in tests/test_iteration7_approval.py. Iteration-2 distribution tests are sensitive to other approved users existing at the same time (xdist), so run them with -n 0 if they flake. Do not modify roberto1706 (id 116999883863488150073)."
+}
