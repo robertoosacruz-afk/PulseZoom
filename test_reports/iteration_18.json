@@ -1,0 +1,26 @@
+{
+  "summary": "WhatsApp Groups feature tested end-to-end. Backend (5 pytest, all pass): group ingest returns (conv_id, None) with business hours enabled+closed and distribution enabled (temporarily forced, then restored byte-identical); is_group=true, assigned_to stays null, customer_name=group_name, last_message='Maria: oi grupo', per-message author_name=sender; same jid appends; renamed group_name updates customer_name; duplicate wa_id ignored (returns ('', None)); assigned=groups returns only groups; all/me/unassigned/default x every status (all/open/in_progress/pending/resolved) and search exclude groups; individual simulate still auto-replies + auto-assigns; sending in group works unpaired (delivery failed) and paired (delivery queued, outbox job contains group jid; paired restored to false, jobs deleted). UI (Playwright, admin via Clerk ticket): tab-groups lists the group with preview 'Maria: oi grupo'; Todos does not list it; header shows 'Grupo do WhatsApp', no open-contact-btn; group-sender-name shows Maria / +5511999990000 / Maria correctly; sending from composer works (right-aligned attendant bubble, no sender label on own msg); real-time: new simulated group message from 'Carlos' appeared in the open chat within 4s, and the list preview updated to 'Carlos: mensagem realtime'. All TEST data cleaned up.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/messages (record_outbound)", "issue": "Replying in a group auto-assigns the group to the replying attendant and moves it to in_progress. Not auto-distribution, but the group then shows 'Atribuído: QA' and is still hidden from 'Meus' (groups excluded). Probably fine; confirm intended."},
+      {"endpoint": "GET /api/metrics/overview", "issue": "Metrics use conversations.find({}) so group conversations count toward totals, resolution rate and per-agent stats. You may want to filter them with is_group != true."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration18_whatsapp_groups.py", "/app/test_reports/pytest/pytest_iter18.xml"],
+  "action_items": [
+    "Optional: exclude is_group conversations from /api/metrics/overview",
+    "Optional: decide whether a manual reply in a group should set assigned_to"
+  ],
+  "critical_code_review_comments": [
+    "wa_bridge group path is fine: it skips auto-reply and uses Pushname, then +number, then 'Participante' for the sender name. The group-name cache lasts 10 minutes; on failure it caches 'Grupo', which then overwrites customer_name for 10 minutes. A transient get_group_info error therefore renames the group to 'Grupo' until the next refresh. Consider not caching or not overwriting the name when the lookup fails.",
+    "list_conversations: the 'Grupos' tab ignores the attendant filter (assigned=groups). Fine."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration18_whatsapp_groups.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Temporary TEST group conversations (jid 120363...@g.us) and a TEST_Indiv18 simulate conversation were created and then deleted by id. Settings restored (verified identical) and wa_connection.paired restored to false.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run seed_test_session.py, then parse TOKEN/TICKET into /tmp/qa_tokens.env (ADMIN_TOKEN etc). Run pytest with -n 0 (pytest.ini sets xdist). Simulate group traffic with a subprocess call to automation.ingest_customer_message(group_name=..., sender_name=...). The Playwright sandbox can run that subprocess for real-time checks."
+}

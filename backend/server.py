@@ -516,7 +516,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
         update["last_message"] = text or (ATTACHMENT_LABELS[attachment["kind"]] if attachment else "")
         if conv.get("status") == "open":
             update["status"] = "in_progress"
-        if not conv.get("assigned_to"):
+        if not conv.get("assigned_to") and not conv.get("is_group"):
             update["assigned_to"] = str(user["_id"])
             update["assigned_to_name"] = user.get("name") or user.get("email")
     await db.conversations.update_one({"_id": conv["_id"]}, {"$set": update})
@@ -825,7 +825,7 @@ async def ai_suggest(body: SuggestBody, user=Depends(approved_user)):
 # --------------------------- Metrics -----------------------------------------
 @api.get("/metrics/overview")
 async def metrics(user=Depends(approved_user)):
-    convs = await db.conversations.find({}).to_list(1000)
+    convs = await db.conversations.find({"is_group": {"$ne": True}}).to_list(1000)
     total = len(convs)
     resolved = sum(1 for c in convs if c.get("status") == "resolved")
     in_progress = sum(1 for c in convs if c.get("status") == "in_progress")
