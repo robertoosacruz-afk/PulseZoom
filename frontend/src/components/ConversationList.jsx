@@ -33,7 +33,12 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
     const r = await api.get("/conversations", { params: { status, assigned: tab, search: search || undefined } });
     setConvs(r.data);
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [tab, status, refreshKey]);
+  useEffect(() => {
+    load();
+    const i = setInterval(load, 5000);
+    return () => clearInterval(i);
+    /* eslint-disable-next-line */
+  }, [tab, status, refreshKey]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   return (

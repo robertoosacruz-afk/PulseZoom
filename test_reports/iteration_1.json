@@ -1,0 +1,37 @@
+{
+  "summary": "Backend smoke + feature tests via public URL. All 14 requested areas pass. Auth 401 without cookie and 200 with seeded session_token=test-token. WhatsApp mock flow transitions disconnected -> waiting_qr -> connected -> disconnected correctly. Conversations CRUD + filters + detail unread reset + messages with auto-assign/status transition + notes + status + tags idempotent + simulate (new & append incrementing unread) all behave per spec. Quick replies list (4 defaults) + create + delete OK. Metrics overview returns all required fields with peak_hours of length 24. AI /ai/suggest returned 3 well-formed Portuguese suggestions using real Emergent LLM (gpt-5.4).",
+  "tested_scope": ["backend", "auth", "integration"],
+  "passed": [
+    "GET /api/ -> {service: ZapFlow API, version: 1.0}",
+    "GET /api/auth/me without cookie -> 401 Não autenticado",
+    "GET /api/auth/me with cookie -> 200 user info",
+    "GET /api/team -> list including test-user",
+    "GET /api/whatsapp/connection initial disconnected",
+    "POST /api/whatsapp/qr/generate -> qr_code + status waiting_qr",
+    "POST /api/whatsapp/connect -> status connected with phone/battery/device",
+    "POST /api/whatsapp/disconnect -> status disconnected",
+    "GET /api/conversations -> 5 seeded demo convs",
+    "Filters status=open (2), assigned=unassigned (5), assigned=me (0), search=Ana (2)",
+    "GET /api/conversations/{id} resets unread to 0",
+    "GET /api/conversations/{id}/messages returns messages",
+    "POST messages kind=message creates attendant msg, auto-assigns to user, moves open->in_progress",
+    "POST messages kind=note creates note without changing status",
+    "POST /assign with user_id sets, with user_id=null unsets",
+    "POST /status=resolved sets resolved_at",
+    "POST /tags idempotent via $addToSet; DELETE /tags/{tag} removes",
+    "POST /conversations/simulate creates new conv with unread=1, append increments unread to 2",
+    "GET /quick-replies returns 4 defaults (obrigado, pix, prazo, saudacao); POST creates; DELETE removes",
+    "POST /ai/suggest returned 3 Portuguese suggestions via real LLM call in <15s",
+    "GET /metrics/overview returns total, open, in_progress, resolved, resolution_rate, avg_first_response_min, by_agent[], peak_hours[24]"
+  ],
+  "failed": [],
+  "action_items": [],
+  "success_rate": {"backend": "100%", "frontend": "not tested (skipped per request)"},
+  "retest_needed": false,
+  "full_testing_deferred": true,
+  "notes": [
+    "WhatsApp endpoints are MOCKED as expected (no real bridge).",
+    "AI suggestions use real Emergent LLM key (gpt-5.4) - verified live call succeeds.",
+    "Test data created was cleaned up; seeded conv state reverted to original (status=open, unassigned, TEST_ messages/tags removed)."
+  ]
+}

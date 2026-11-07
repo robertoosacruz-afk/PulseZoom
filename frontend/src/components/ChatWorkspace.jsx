@@ -35,7 +35,12 @@ export default function ChatWorkspace({ conversationId, onChange }) {
     setConv(c.data);
     setMessages(m.data);
   };
-  useEffect(() => { load(); setSuggestions([]); /* eslint-disable-next-line */ }, [conversationId]);
+  useEffect(() => {
+    load(); setSuggestions([]);
+    const i = setInterval(load, 5000);
+    return () => clearInterval(i);
+    /* eslint-disable-next-line */
+  }, [conversationId]);
   useEffect(() => {
     api.get("/team").then((r) => setTeam(r.data));
     api.get("/quick-replies").then((r) => setQuick(r.data));
