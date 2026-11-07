@@ -2,6 +2,7 @@ import csv
 import io
 import quopri
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
 from core import db, new_id, now_iso, phone_key
-from wa_bridge import bridge
+from wa_bridge import enqueue_command
 
 router = APIRouter(prefix="/contacts")
 MAX_IMPORT = 10_000
@@ -228,17 +229,39 @@ async def import_file(file: UploadFile = File(...)):
     return await import_entries(entries, "arquivo")
 
 
+IMPORT_JOB_TIMEOUT = timedelta(minutes=5)
+
+
+def job_out(doc: dict | None) -> dict | None:
+    if not doc:
+        return None
+    d = {**doc}
+    d["id"] = d.pop("_id")
+    return d
+
+
 @router.post("/import-whatsapp")
 async def import_whatsapp():
-    if not (bridge.client and bridge.connected):
+    """Queued for the replica that owns the WhatsApp socket; poll /import-whatsapp/latest for the result."""
+    state = await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}
+    if not state.get("paired"):
         raise HTTPException(409, "Conecte o WhatsApp primeiro")
-    contacts = await bridge.client.contact.get_all_contacts()
-    entries = []
-    for c in contacts:
-        if c.JID.Server != "s.whatsapp.net":
-            continue
-        i = c.Info
-        entries.append((i.FullName or i.FirstName or i.BusinessName or i.PushName or "", f"+{c.JID.User}"))
-    if not entries:
-        raise HTTPException(422, "Nenhum contato encontrado no WhatsApp")
-    return await import_entries(entries, "whatsapp")
+    since = (datetime.now(timezone.utc) - IMPORT_JOB_TIMEOUT).isoformat()
+    active = await db.import_jobs.find_one({"status": {"$in": ["queued", "running"]}, "created_at": {"$gt": since}})
+    if active:
+        return job_out(active)
+    job = {"_id": new_id(), "status": "queued", "created_at": now_iso()}
+    await db.import_jobs.insert_one(job)
+    await enqueue_command("import_contacts", job_id=job["_id"])
+    return job_out(job)
+
+
+@router.get("/import-whatsapp/latest")
+async def latest_whatsapp_import():
+    doc = await db.import_jobs.find_one({}, sort=[("created_at", -1)])
+    if doc and doc["status"] in ("queued", "running") and \
+            datetime.fromisoformat(doc["created_at"]) < datetime.now(timezone.utc) - IMPORT_JOB_TIMEOUT:
+        patch = {"status": "failed", "error": "A importação não respondeu. Tente novamente.", "finished_at": now_iso()}
+        await db.import_jobs.update_one({"_id": doc["_id"], "status": doc["status"]}, {"$set": patch})
+        doc.update(patch)
+    return job_out(doc)

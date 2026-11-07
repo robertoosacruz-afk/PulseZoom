@@ -7,6 +7,7 @@ import { Search, Plus, Upload, Trash2, ChevronLeft, ChevronRight, BookUser } fro
 import { toast } from "sonner";
 import { ContactFormDialog } from "@/components/ContactFormDialog";
 import { ImportContactsDialog } from "@/components/ImportContactsDialog";
+import { WhatsAppImportStatus } from "@/components/WhatsAppImportStatus";
 
 const LIMIT = 50;
 
@@ -17,6 +18,7 @@ export default function Contacts() {
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null); // null closed, {} new, contact edit
   const [importOpen, setImportOpen] = useState(false);
+  const [waKick, setWaKick] = useState(0);
 
   const load = async () => {
     const r = await api.get("/contacts", { params: { search, client_type: type, page, limit: LIMIT } });
@@ -50,6 +52,8 @@ export default function Contacts() {
             </Button>
           </div>
         </div>
+
+        <WhatsAppImportStatus kick={waKick} onFinished={load} />
 
         <div className="mt-6 flex flex-wrap gap-2 items-center">
           <div className="relative flex-1 min-w-[220px]">
@@ -102,7 +106,7 @@ export default function Contacts() {
       </div>
 
       <ContactFormDialog open={editing !== null} onOpenChange={(v) => !v && setEditing(null)} contact={editing?.id ? editing : null} onSaved={load} />
-      <ImportContactsDialog open={importOpen} onOpenChange={setImportOpen} onDone={load} />
+      <ImportContactsDialog open={importOpen} onOpenChange={setImportOpen} onDone={load} onWhatsAppStarted={() => setWaKick((k) => k + 1)} />
     </div>
   );
 }

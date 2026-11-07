@@ -92,7 +92,8 @@ Base: `https://pulsezoom.online/api` (preview: `REACT_APP_BACKEND_URL/api`). Tod
 | PUT | /contacts/{id} | mesmo corpo | Contact |
 | DELETE | /contacts/{id} | — | `{ok}` |
 | POST | /contacts/import | multipart `file` (.vcf/.csv, até 20 MB) | `{created, existing, invalid, total}` |
-| POST | /contacts/import-whatsapp | — | `{created, existing, invalid, total}` (409 se o WhatsApp não estiver conectado) |
+| POST | /contacts/import-whatsapp | — | job `{id, status: queued\|running\|done\|failed, created_at}` (roda em segundo plano no servidor dono do WhatsApp; 409 se não pareado) |
+| GET | /contacts/import-whatsapp/latest | — | último job `{id, status, result?: {created, existing, invalid, total}, error?, created_at, started_at?, finished_at?}` ou null |
 
 ### Servidores
 | Método | Rota | Corpo | Resposta |

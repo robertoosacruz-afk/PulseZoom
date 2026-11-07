@@ -44,8 +44,8 @@ async def enqueue_file(conv_id: str, message_id: str, jid: str, attachment: dict
                                    "created_at": now_iso()})
 
 
-async def enqueue_command(cmd: str) -> None:
-    await db.wa_commands.insert_one({"_id": uuid.uuid4().hex, "cmd": cmd, "status": "queued", "created_at": now_iso()})
+async def enqueue_command(cmd: str, **extra) -> None:
+    await db.wa_commands.insert_one({"_id": uuid.uuid4().hex, "cmd": cmd, "status": "queued", "created_at": now_iso(), **extra})
 
 
 def _snapshot_sqlite() -> str:
@@ -267,6 +267,36 @@ class WhatsAppBridge:
                 await self.start()
             elif cmd["cmd"] == "logout":
                 await self.stop(logout=True, release=False)
+            elif cmd["cmd"] == "import_contacts":
+                asyncio.create_task(self._import_contacts(cmd.get("job_id")))
+
+    async def _import_contacts(self, job_id: str) -> None:
+        """Runs on the owner replica (the only one with a live client); progress lives in db.import_jobs."""
+        from contacts import import_entries  # contacts imports this module
+
+        await db.import_jobs.update_one({"_id": job_id}, {"$set": {"status": "running", "started_at": now_iso()}})
+        try:
+            for _ in range(30):  # right after a handover the socket may still be connecting
+                if self.client and self.connected:
+                    break
+                await asyncio.sleep(1)
+            else:
+                raise RuntimeError("O WhatsApp não está conectado no momento. Tente novamente em instantes.")
+            entries = []
+            for c in await self.client.contact.get_all_contacts():
+                if c.JID.Server != "s.whatsapp.net":
+                    continue
+                i = c.Info
+                entries.append((i.FullName or i.FirstName or i.BusinessName or i.PushName or "", f"+{c.JID.User}"))
+            if not entries:
+                raise RuntimeError("Nenhum contato encontrado no WhatsApp")
+            result = await import_entries(entries, "whatsapp")
+            await db.import_jobs.update_one({"_id": job_id}, {"$set": {"status": "done", "result": result, "finished_at": now_iso()}})
+        except RuntimeError as e:
+            await db.import_jobs.update_one({"_id": job_id}, {"$set": {"status": "failed", "error": str(e), "finished_at": now_iso()}})
+        except Exception:
+            log.exception("WhatsApp contact import failed")
+            await db.import_jobs.update_one({"_id": job_id}, {"$set": {"status": "failed", "error": "Falha ao ler os contatos do WhatsApp", "finished_at": now_iso()}})
 
     async def _expire_outbox(self) -> None:
         cutoff = (datetime.now(timezone.utc) - OUTBOX_MAX_AGE).isoformat()

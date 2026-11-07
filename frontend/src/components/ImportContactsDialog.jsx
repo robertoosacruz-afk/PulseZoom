@@ -5,10 +5,22 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { FileUp, Smartphone, Loader2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 
-export function ImportContactsDialog({ open, onOpenChange, onDone }) {
+export function ImportContactsDialog({ open, onOpenChange, onDone, onWhatsAppStarted }) {
   const fileRef = useRef(null);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
+
+  const startWhatsApp = async () => {
+    setBusy("wa");
+    try {
+      await api.post("/contacts/import-whatsapp");
+      toast.success("Importação do WhatsApp iniciada. Você pode continuar usando o sistema.");
+      onWhatsAppStarted?.();
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Não foi possível iniciar a importação");
+    } finally { setBusy(null); }
+  };
 
   const run = async (kind, request) => {
     setBusy(kind); setResult(null);
@@ -41,7 +53,7 @@ export function ImportContactsDialog({ open, onOpenChange, onDone }) {
           <Option testId="import-file-btn" icon={FileUp} busy={busy === "file"} disabled={!!busy} onClick={() => fileRef.current?.click()}
             title="Arquivo exportado do celular" desc="Arquivo .vcf (Android/iPhone) ou .csv (Google Contatos)" />
           <Option testId="import-whatsapp-btn" icon={Smartphone} busy={busy === "wa"} disabled={!!busy}
-            onClick={() => run("wa", () => api.post("/contacts/import-whatsapp"))}
+            onClick={startWhatsApp}
             title="Puxar do WhatsApp conectado" desc="Contatos salvos no celular do número da empresa" />
         </div>
         {result && (
