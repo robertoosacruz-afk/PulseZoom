@@ -118,8 +118,13 @@ class WhatsAppBridge:
         Path(SESSION_PATH).parent.mkdir(parents=True, exist_ok=True)
         resp = await asyncio.to_thread(open_stream, state["backup_path"])
         tmp = SESSION_PATH + ".restore"
-        await asyncio.to_thread(_write_stream, resp, tmp)
-        os.replace(tmp, SESSION_PATH)
+        try:
+            await asyncio.to_thread(_write_stream, resp, tmp)
+            os.replace(tmp, SESSION_PATH)
+        finally:
+            resp.close()
+            if os.path.exists(tmp):
+                os.remove(tmp)
         self._last_backup_mtime = os.path.getmtime(SESSION_PATH)
         log.info("WhatsApp session restored from storage")
         return True
@@ -180,6 +185,11 @@ class WhatsAppBridge:
                     pass
         if logout and os.path.exists(SESSION_PATH):
             os.remove(SESSION_PATH)
+        if logout:  # storage has no delete: overwrite the remote copy so no stale session remains
+            try:
+                await asyncio.to_thread(_put, await self._backup_object(), b"", "application/octet-stream")
+            except Exception as e:
+                log.warning("could not wipe session backup: %s", e)
         extra = {"paired": False, "phone": None, "device": None, "backup_path": None, "backup_at": None} if logout else {}
         await set_state(status="disconnected", qr_code=None, **extra)
 

@@ -40,6 +40,11 @@
 - Mídia: só jpg/png/gif/webp/pdf/vídeo/áudio abrem no navegador; o resto baixa como arquivo, com nosniff + CSP sandbox
 - Busca com regex escapado; CORS sem curinga; cookie SameSite=Lax; tom da IA validado e histórico isolado no prompt
 
+## Conexão persistente — iteração 6
+- Sessão do WhatsApp copiada (snapshot sqlite) para o Emergent Object Storage a cada 2 min + ao conectar + ao desligar; restaurada sozinha se o disco for apagado
+- Vigia (watchdog) reconecta o número pareado automaticamente; preview e produção têm cópias separadas (install_id por banco)
+- Desconectar apaga o pareamento e sobrescreve a cópia na nuvem
+
 ## Backlog
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis
