@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
 import { ContactFormDialog } from "@/components/ContactFormDialog";
-import { BookUser, ArrowLeft, ClipboardList } from "lucide-react";
+import { BookUser, ArrowLeft, ClipboardList, Users } from "lucide-react";
 import { PendingNoteDialog } from "@/components/PendingNoteDialog";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
@@ -197,16 +197,19 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           </Avatar>
           <div className="min-w-0">
             <p className="font-semibold truncate">{conv.customer_name}</p>
-            <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate"><Phone className="h-3 w-3" /> {conv.customer_phone}
+            <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate">
+              {conv.is_group ? <><Users className="h-3 w-3" /> Grupo do WhatsApp</> : <><Phone className="h-3 w-3" /> {conv.customer_phone}</>}
               {contact?.client_type && <span data-testid="chat-contact-type" className={`ml-1 px-1.5 rounded text-[10px] ${contact.client_type === "IPTV" ? "bg-cyan-500/10 text-cyan-300" : "bg-fuchsia-500/10 text-fuchsia-300"}`}>{contact.client_type}</span>}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
+          {!conv.is_group && (
           <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}
             className={`h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
             <BookUser className="h-3.5 w-3.5 mr-1.5" /> {contact ? "Cadastro" : "Cadastrar"}
           </Button>
+          )}
           <Select value={conv.status} onValueChange={setStatus}>
             <SelectTrigger data-testid="status-select" className="h-9 w-[160px] bg-[#111622] border-white/[0.08] text-xs">
               <SelectValue />
@@ -281,7 +284,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
         <AnimatePresence initial={false}>
           {messages.map((m) => (
             <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
-              <MessageBubble m={m} />
+              <MessageBubble m={m} group={conv.is_group} />
             </motion.div>
           ))}
         </AnimatePresence>

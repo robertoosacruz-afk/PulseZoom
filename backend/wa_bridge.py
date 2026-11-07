@@ -118,6 +118,7 @@ class WhatsAppBridge:
         self._last_backup_mtime = 0.0
         self._watchdog: asyncio.Task | None = None
         self._outbox_task: asyncio.Task | None = None
+        self._group_names: dict = {}
         self.is_owner = False
         self._lease_at: float | None = None
         self._lease_task: asyncio.Task | None = None
@@ -449,9 +450,24 @@ class WhatsAppBridge:
         log.info("WhatsApp logged out from phone")
         asyncio.create_task(self.stop(logout=True))
 
+    async def _group_name(self, c, chat) -> str:
+        key = jid_str(chat)
+        cached = self._group_names.get(key)
+        if cached and cached[1] > asyncio.get_running_loop().time():
+            return cached[0]
+        name = ""
+        try:
+            info = await c.get_group_info(chat)
+            name = info.GroupName.Name
+        except Exception:
+            log.warning("could not read WhatsApp group name for %s", key)
+        name = name or "Grupo"
+        self._group_names[key] = (name, asyncio.get_running_loop().time() + 600)
+        return name
+
     async def _on_message(self, c, ev: MessageEv) -> None:
         src = ev.Info.MessageSource
-        if src.IsGroup or src.IsFromMe or src.Chat.Server in ("broadcast", "newsletter"):
+        if src.IsFromMe or src.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
             m = ev.Message
@@ -470,6 +486,14 @@ class WhatsAppBridge:
             if not text and not attachment:
                 return
             chat = src.Chat
+            if src.IsGroup:
+                sender = src.SenderAlt if src.SenderAlt.Server == "s.whatsapp.net" else src.Sender
+                await ingest_customer_message(
+                    text=text, jid=jid_str(chat), attachment=attachment, wa_id=ev.Info.ID,
+                    group_name=await self._group_name(c, chat),
+                    sender_name=ev.Info.Pushname or (f"+{sender.User}" if sender.User else "Participante"),
+                )
+                return
             phone = f"+{chat.User}" if chat.Server == "s.whatsapp.net" else (
                 f"+{src.SenderAlt.User}" if src.SenderAlt.Server == "s.whatsapp.net" else "")
             conv_id, auto_reply = await ingest_customer_message(

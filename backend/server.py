@@ -76,6 +76,7 @@ class Conversation(BaseModel):
     last_message_at: str = Field(default_factory=now_iso)
     unread: int = 0
     created_at: str = Field(default_factory=now_iso)
+    is_group: bool = False
 
 
 class Message(BaseModel):
@@ -461,11 +462,12 @@ async def list_conversations(
         q["status"] = status
     elif not search:
         q["status"] = {"$ne": "resolved"}  # resolved ones only show under "Resolvido" (or when searching)
+    q["is_group"] = True if assigned == "groups" else {"$ne": True}
     if assigned == "me":
         q["assigned_to"] = str(user["_id"])
     elif assigned == "unassigned":
         q["assigned_to"] = None
-    elif assigned and assigned != "all":
+    elif assigned and assigned not in ("all", "groups"):
         q["assigned_to"] = assigned
     if search:
         q["$or"] = [

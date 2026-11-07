@@ -17,7 +17,7 @@ const Body = ({ m }) => (
   </>
 );
 
-export const MessageBubble = ({ m }) => {
+export const MessageBubble = ({ m, group }) => {
   if (m.author === "system")
     return (
       <div className="flex justify-center">
@@ -40,6 +40,7 @@ export const MessageBubble = ({ m }) => {
     return (
       <div className="flex justify-start">
         <div className="bg-[#1A2130] text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm">
+          {group && <p data-testid="group-sender-name" className="text-[11px] font-semibold text-sky-300 mb-0.5">{m.author_name}</p>}
           <Body m={m} />
           <Time at={m.created_at} className="text-slate-500" />
         </div>

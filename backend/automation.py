@@ -85,9 +85,11 @@ async def auto_assign(conv_id: str, settings: dict) -> None:
 async def ingest_customer_message(
     *, text: str, name: str | None = None, phone: str | None = None, jid: str | None = None,
     conversation_id: str | None = None, attachment: dict | None = None, wa_id: str | None = None,
-    allow_auto_reply: bool = True,
+    allow_auto_reply: bool = True, group_name: str | None = None, sender_name: str | None = None,
 ) -> tuple[str, str | None]:
-    """Stores an inbound customer message. Returns (conversation_id, auto_reply_text_or_None)."""
+    """Stores an inbound customer message. Returns (conversation_id, auto_reply_text_or_None).
+    group_name marks a WhatsApp group: no auto-reply, no auto-assignment, sender shown per message."""
+    is_group = group_name is not None
     if wa_id and await db.messages.find_one({"wa_id": wa_id}):
         return "", None
     conv = None
@@ -96,15 +98,16 @@ async def ingest_customer_message(
     elif jid:
         conv = await db.conversations.find_one({"customer_jid": jid})
     if not conv:
-        pk = phone_key(phone)
+        pk = None if is_group else phone_key(phone)
         contact = await db.contacts.find_one({"phone_key": pk}) if pk else None
         conv = {
             "_id": new_id(),
-            "customer_name": (contact or {}).get("name") or name or phone or "Novo contato",
-            "customer_phone": phone or "",
+            "customer_name": group_name or (contact or {}).get("name") or name or phone or "Novo contato",
+            "customer_phone": "" if is_group else phone or "",
             "phone_key": pk,
             "customer_jid": jid,
             "customer_avatar": None,
+            "is_group": is_group,
             "status": "open",
             "assigned_to": None,
             "assigned_to_name": None,
@@ -115,18 +118,26 @@ async def ingest_customer_message(
             "created_at": now_iso(),
         }
         await db.conversations.insert_one(conv)
+    elif is_group and group_name and conv.get("customer_name") != group_name:
+        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_name": group_name}})
 
     created = now_iso()
     await db.messages.insert_one({
         "_id": new_id(), "conversation_id": conv["_id"], "author": "customer", "author_id": None,
-        "author_name": conv["customer_name"], "text": text or "", "attachment": attachment,
-        "wa_id": wa_id, "created_at": created,
+        "author_name": (sender_name or "Participante") if is_group else conv["customer_name"], "text": text or "",
+        "attachment": attachment, "wa_id": wa_id, "created_at": created,
     })
     preview = text or (ATTACHMENT_LABELS[attachment["kind"]] + (f" {attachment['filename']}" if attachment["kind"] == "document" else "") if attachment else "")
+    if is_group and sender_name:
+        preview = f"{sender_name}: {preview}"
     patch = {"last_message": preview, "last_message_at": created, "last_from": "customer"}
     if conv.get("status") == "resolved":
         patch["status"] = "open"
     await db.conversations.update_one({"_id": conv["_id"]}, {"$set": patch, "$inc": {"unread": 1}})
+
+    if is_group:
+        await notify(conv["_id"], "message", "customer")
+        return conv["_id"], None
 
     settings = await get_settings()
     if not conv.get("assigned_to"):

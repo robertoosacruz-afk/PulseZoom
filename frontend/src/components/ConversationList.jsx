@@ -17,6 +17,7 @@ const TABS = [
   { key: "all", label: "Todos" },
   { key: "me", label: "Meus" },
   { key: "unassigned", label: "Não atribuídos" },
+  { key: "groups", label: "Grupos" },
 ];
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
 const STATUS_STYLES = {
