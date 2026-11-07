@@ -11,6 +11,7 @@ import QuickReplies from "@/pages/QuickReplies";
 import Metrics from "@/pages/Metrics";
 import Team from "@/pages/Team";
 import Settings from "@/pages/Settings";
+import Contacts from "@/pages/Contacts";
 import { Loader2 } from "lucide-react";
 
 function Protected({ children }) {
@@ -45,6 +46,7 @@ export default function App() {
           <Route path="/respostas" element={<Protected><QuickReplies /></Protected>} />
           <Route path="/metricas" element={<Protected><Metrics /></Protected>} />
           <Route path="/equipe" element={<Protected><Team /></Protected>} />
+          <Route path="/clientes" element={<Protected><Contacts /></Protected>} />
           <Route path="/configuracoes" element={<Protected><Settings /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

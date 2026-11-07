@@ -22,7 +22,8 @@ from pymongo import ASCENDING, DESCENDING, IndexModel
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from zoneinfo import ZoneInfo
 
-from core import client, db, now_iso, new_id
+from core import client, db, now_iso, new_id, phone_key
+from contacts import router as contacts_router
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from wa_bridge import bridge
@@ -725,13 +726,24 @@ INDEXES: dict[str, list[IndexModel]] = {
     "conversations": [
         IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc"),
         IndexModel([("customer_jid", ASCENDING)], name="customer_jid"),
+        IndexModel([("phone_key", ASCENDING)], name="phone_key"),
         IndexModel([("assigned_to", ASCENDING), ("status", ASCENDING)], name="assignee_status"),
     ],
     "messages": [
         IndexModel([("conversation_id", ASCENDING), ("created_at", ASCENDING)], name="conv_time"),
         IndexModel([("wa_id", ASCENDING)], name="wa_id", sparse=True),
     ],
+    "contacts": [
+        IndexModel([("phone_key", ASCENDING)], name="phone_key_unique", unique=True),
+        IndexModel([("name", ASCENDING)], name="name"),
+        IndexModel([("client_type", ASCENDING)], name="client_type"),
+    ],
 }
+
+
+async def backfill_phone_keys():
+    async for c in db.conversations.find({"phone_key": {"$exists": False}}, {"customer_phone": 1}):
+        await db.conversations.update_one({"_id": c["_id"]}, {"$set": {"phone_key": phone_key(c.get("customer_phone"))}})
 
 
 async def ensure_indexes():
@@ -765,6 +777,7 @@ async def startup():
     asyncio.create_task(ensure_indexes())
     asyncio.create_task(init_storage_bg())
     await seed_demo()
+    asyncio.create_task(backfill_phone_keys())
     asyncio.create_task(autostart_whatsapp())
 
 
@@ -780,6 +793,7 @@ async def root():
 
 
 app.include_router(api)
+app.include_router(contacts_router, prefix="/api", dependencies=[Depends(current_user)])
 
 app.add_middleware(
     CORSMiddleware,

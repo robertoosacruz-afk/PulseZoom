@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,3 +19,15 @@ def now_iso() -> str:
 
 def new_id() -> str:
     return str(uuid.uuid4())
+
+
+def phone_key(raw: str | None) -> str | None:
+    """Canonical phone for matching: digits, BR country code added, BR mobile 9th digit removed."""
+    digits = re.sub(r"\D", "", raw or "").lstrip("0")
+    if len(digits) < 8:
+        return None
+    if len(digits) in (10, 11) and not digits.startswith("55"):
+        digits = "55" + digits
+    if digits.startswith("55") and len(digits) == 13 and digits[4] == "9":
+        digits = digits[:4] + digits[5:]
+    return digits

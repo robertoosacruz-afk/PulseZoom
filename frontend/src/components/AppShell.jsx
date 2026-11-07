@@ -1,5 +1,5 @@
 import { NavLink, useNavigate } from "react-router-dom";
-import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings } from "lucide-react";
+import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 const nav = [
   { to: "/", label: "Inbox", icon: MessageSquare, testId: "nav-inbox" },
+  { to: "/clientes", label: "Clientes", icon: BookUser, testId: "nav-clientes" },
   { to: "/conexao", label: "Conexão", icon: QrCode, testId: "nav-conexao" },
   { to: "/respostas", label: "Respostas", icon: Zap, testId: "nav-respostas" },
   { to: "/metricas", label: "Métricas", icon: BarChart2, testId: "nav-metricas" },

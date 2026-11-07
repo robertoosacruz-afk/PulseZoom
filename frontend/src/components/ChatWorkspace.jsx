@@ -10,6 +10,8 @@ import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Ta
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
+import { ContactFormDialog } from "@/components/ContactFormDialog";
+import { BookUser } from "lucide-react";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -27,6 +29,8 @@ export default function ChatWorkspace({ conversationId, onChange }) {
   const [loadingAi, setLoadingAi] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [uploadPct, setUploadPct] = useState(null);
+  const [contact, setContact] = useState(null);
+  const [contactOpen, setContactOpen] = useState(false);
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
 
@@ -39,6 +43,10 @@ export default function ChatWorkspace({ conversationId, onChange }) {
     setConv(c.data);
     setMessages(m.data);
   };
+  useEffect(() => {
+    setContact(null);
+    if (conv?.customer_phone) api.get("/contacts/by-phone", { params: { phone: conv.customer_phone } }).then((r) => setContact(r.data)).catch(() => {});
+  }, [conv?.id, conv?.customer_phone]);
   useEffect(() => {
     load(); setSuggestions([]);
     const i = setInterval(load, 5000);
@@ -130,6 +138,9 @@ export default function ChatWorkspace({ conversationId, onChange }) {
 
   return (
     <section className="flex-1 flex flex-col min-w-0 chat-bg">
+      <ContactFormDialog open={contactOpen} onOpenChange={setContactOpen} contact={contact}
+        defaults={{ name: conv.customer_name, phone: conv.customer_phone }}
+        onSaved={(c) => { setContact(c); load(); onChange?.(); }} />
       {/* Header */}
       <header className="h-16 shrink-0 border-b border-white/[0.06] px-4 flex items-center justify-between bg-[#0A0D14]/70 backdrop-blur">
         <div className="flex items-center gap-3 min-w-0">
@@ -139,10 +150,16 @@ export default function ChatWorkspace({ conversationId, onChange }) {
           </Avatar>
           <div className="min-w-0">
             <p className="font-semibold truncate">{conv.customer_name}</p>
-            <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate"><Phone className="h-3 w-3" /> {conv.customer_phone}</p>
+            <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate"><Phone className="h-3 w-3" /> {conv.customer_phone}
+              {contact?.client_type && <span data-testid="chat-contact-type" className="ml-1 px-1.5 rounded bg-cyan-500/10 text-cyan-300 text-[10px]">{contact.client_type}</span>}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
+          <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}
+            className={`h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
+            <BookUser className="h-3.5 w-3.5 mr-1.5" /> {contact ? "Cadastro" : "Cadastrar"}
+          </Button>
           <Select value={conv.status} onValueChange={setStatus}>
             <SelectTrigger data-testid="status-select" className="h-9 w-[160px] bg-[#111622] border-white/[0.08] text-xs">
               <SelectValue />

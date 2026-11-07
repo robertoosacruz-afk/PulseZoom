@@ -3,7 +3,7 @@ import random
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from core import db, new_id, now_iso
+from core import db, new_id, now_iso, phone_key
 
 AUTO_REPLY_COOLDOWN = timedelta(hours=12)
 
@@ -95,10 +95,13 @@ async def ingest_customer_message(
     elif jid:
         conv = await db.conversations.find_one({"customer_jid": jid})
     if not conv:
+        pk = phone_key(phone)
+        contact = await db.contacts.find_one({"phone_key": pk}) if pk else None
         conv = {
             "_id": new_id(),
-            "customer_name": name or phone or "Novo contato",
+            "customer_name": (contact or {}).get("name") or name or phone or "Novo contato",
             "customer_phone": phone or "",
+            "phone_key": pk,
             "customer_jid": jid,
             "customer_avatar": None,
             "status": "open",
