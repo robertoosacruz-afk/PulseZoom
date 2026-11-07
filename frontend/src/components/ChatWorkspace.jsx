@@ -11,11 +11,12 @@ import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
 import { ContactFormDialog } from "@/components/ContactFormDialog";
-import { BookUser, ArrowLeft } from "lucide-react";
+import { BookUser, ArrowLeft, ClipboardList } from "lucide-react";
+import { PendingNoteDialog } from "@/components/PendingNoteDialog";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
-const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", resolved: "Resolvido" };
+const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
 
 export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const [conv, setConv] = useState(null);
@@ -28,6 +29,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const [tone, setTone] = useState("Profissional");
   const [loadingAi, setLoadingAi] = useState(false);
   const [tagInput, setTagInput] = useState("");
+  const [pendingOpen, setPendingOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState(null);
   const [contact, setContact] = useState(null);
   const [contactOpen, setContactOpen] = useState(false);
@@ -81,8 +83,10 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
     onChange?.();
   };
 
-  const setStatus = async (status) => {
-    await api.post(`/conversations/${conversationId}/status`, { status });
+  const setStatus = async (status, note) => {
+    if (status === "pending" && !note) return setPendingOpen(true);
+    await api.post(`/conversations/${conversationId}/status`, { status, note });
+    setPendingOpen(false);
     toast.success(`Status alterado para ${STATUS_LABELS[status]}`);
     await load(); onChange?.();
   };
@@ -170,6 +174,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100">
               <SelectItem value="open">Aberto</SelectItem>
               <SelectItem value="in_progress">Em Atendimento</SelectItem>
+              <SelectItem value="pending" data-testid="status-option-pending">Pendência</SelectItem>
               <SelectItem value="resolved">Resolvido</SelectItem>
             </SelectContent>
           </Select>
@@ -199,12 +204,22 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
               <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-300"><MoreVertical className="h-4 w-4" /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <DropdownMenuItem data-testid="mark-pending-btn" onClick={() => setStatus("pending")}><ClipboardList className="h-4 w-4 mr-2" /> Marcar como pendência</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("resolved")}><CheckCircle2 className="h-4 w-4 mr-2" /> Marcar como resolvido</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("open")}>Reabrir atendimento</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </header>
+
+      {conv.status === "pending" && conv.pending_note && (
+        <div data-testid="pending-banner" className="px-4 py-2 border-b border-orange-500/20 bg-orange-500/10 text-xs text-orange-200 flex items-start gap-2">
+          <ClipboardList className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+          <p className="flex-1 min-w-0"><span className="font-semibold">Pendência{conv.pending_by_name ? ` (${conv.pending_by_name})` : ""}:</span> {conv.pending_note}</p>
+          <button data-testid="pending-resolve-btn" onClick={() => setStatus("in_progress")} className="shrink-0 underline hover:text-white">Retomar atendimento</button>
+        </div>
+      )}
+      <PendingNoteDialog open={pendingOpen} onClose={() => setPendingOpen(false)} onConfirm={(n) => setStatus("pending", n)} />
 
       {/* Tags row */}
       <div className="px-4 py-2 border-b border-white/[0.06] flex items-center gap-2 flex-wrap bg-[#0A0D14]/50">

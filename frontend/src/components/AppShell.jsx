@@ -1,5 +1,5 @@
 import { NavLink, useNavigate } from "react-router-dom";
-import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser } from "lucide-react";
+import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
@@ -14,6 +14,7 @@ const nav = [
   { to: "/metricas", label: "Métricas", icon: BarChart2, testId: "nav-metricas" },
   { to: "/equipe", label: "Equipe", icon: Users, testId: "nav-equipe" },
   { to: "/configuracoes", label: "Configurações", icon: Settings, testId: "nav-configuracoes" },
+  { to: "/servidores", label: "Servidores", icon: Server, testId: "nav-servidores" },
 ];
 
 export default function AppShell({ children }) {

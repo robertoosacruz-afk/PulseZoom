@@ -12,6 +12,7 @@ import Metrics from "@/pages/Metrics";
 import Team from "@/pages/Team";
 import Settings from "@/pages/Settings";
 import Contacts from "@/pages/Contacts";
+import Servers from "@/pages/Servers";
 import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
 
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="/equipe" element={<Protected><Team /></Protected>} />
           <Route path="/clientes" element={<Protected><Contacts /></Protected>} />
           <Route path="/configuracoes" element={<Protected><Settings /></Protected>} />
+          <Route path="/servidores" element={<Protected><Servers /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

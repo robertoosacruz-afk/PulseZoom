@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
+from servers import router as servers_router
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_state as set_wa_state
@@ -67,7 +68,7 @@ class Conversation(BaseModel):
     customer_name: str
     customer_phone: str
     customer_avatar: Optional[str] = None
-    status: Literal["open", "in_progress", "resolved"] = "open"
+    status: Literal["open", "in_progress", "pending", "resolved"] = "open"
     assigned_to: Optional[str] = None
     assigned_to_name: Optional[str] = None
     tags: List[str] = Field(default_factory=list)
@@ -422,7 +423,8 @@ class AssignBody(BaseModel):
 
 
 class StatusBody(BaseModel):
-    status: Literal["open", "in_progress", "resolved"]
+    status: Literal["open", "in_progress", "pending", "resolved"]
+    note: Optional[str] = Field(None, max_length=2000)
 
 
 class TagBody(BaseModel):
@@ -462,9 +464,6 @@ async def list_conversations(
         q["assigned_to"] = str(user["_id"])
     elif assigned == "unassigned":
         q["assigned_to"] = None
-    elif assigned == "pending":  # customer is waiting for a human reply; resolved never counts
-        q["last_from"] = "customer"
-        q["status"] = q["status"] if q.get("status") in ("open", "in_progress") else {"$ne": "resolved"}
     if search:
         q["$or"] = [
             {"customer_name": {"$regex": re.escape(search), "$options": "i"}},
@@ -611,11 +610,19 @@ async def assign(conv_id: str, body: AssignBody, user=Depends(approved_user)):
 
 @api.post("/conversations/{conv_id}/status")
 async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)):
-    await get_conv_or_404(conv_id)
+    conv = await get_conv_or_404(conv_id)
     patch = {"status": body.status}
     if body.status == "resolved":
         patch["resolved_at"] = now_iso()
-    await db.conversations.update_one({"_id": conv_id}, {"$set": patch})
+    if body.status == "pending":
+        note = (body.note or "").strip()
+        if len(note) < 3:
+            raise HTTPException(422, "Descreva o que ficou pendente")
+        patch.update(pending_note=note, pending_at=now_iso(), pending_by_name=user.get("name") or user.get("email"))
+        await db.conversations.update_one({"_id": conv_id}, {"$set": patch})
+        await record_outbound(conv, user, f"Pendência: {note}", "note")
+        return {"ok": True}
+    await db.conversations.update_one({"_id": conv_id}, {"$set": patch, "$unset": {"pending_note": "", "pending_at": "", "pending_by_name": ""}})
     return {"ok": True}
 
 
@@ -812,6 +819,7 @@ async def metrics(user=Depends(approved_user)):
     resolved = sum(1 for c in convs if c.get("status") == "resolved")
     in_progress = sum(1 for c in convs if c.get("status") == "in_progress")
     open_c = sum(1 for c in convs if c.get("status") == "open")
+    pending_c = sum(1 for c in convs if c.get("status") == "pending")
     resolution_rate = round((resolved / total) * 100, 1) if total else 0.0
 
     # Per attendant
@@ -848,6 +856,7 @@ async def metrics(user=Depends(approved_user)):
     return {
         "total": total,
         "open": open_c,
+        "pending": pending_c,
         "in_progress": in_progress,
         "resolved": resolved,
         "resolution_rate": resolution_rate,
@@ -999,6 +1008,7 @@ async def root():
 
 app.include_router(api)
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
 
 app.add_middleware(
     CORSMiddleware,

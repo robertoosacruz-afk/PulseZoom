@@ -15,12 +15,12 @@ const TABS = [
   { key: "all", label: "Todos" },
   { key: "me", label: "Meus" },
   { key: "unassigned", label: "Não atribuídos" },
-  { key: "pending", label: "Pendências" },
 ];
-const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", resolved: "Resolvido" };
+const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
 const STATUS_STYLES = {
   open: "bg-blue-500/15 text-blue-300 border-blue-500/30",
   in_progress: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  pending: "bg-orange-500/15 text-orange-300 border-orange-500/30",
   resolved: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
 };
 
@@ -60,15 +60,15 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
         <div className="flex gap-1 bg-[#111622] p-1 rounded-lg border border-white/[0.06]">
           {TABS.map((t) => (
             <button key={t.key} data-testid={`tab-${t.key}`} onClick={() => setTab(t.key)}
-              className={`flex-1 text-[11px] sm:text-xs px-1 py-1.5 rounded-md transition whitespace-nowrap ${tab === t.key ? (t.key === "pending" ? "bg-amber-500/15 text-amber-300 font-semibold" : "bg-emerald-500/15 text-emerald-300 font-semibold") : "text-slate-400 hover:text-slate-200"}`}>
+              className={`flex-1 text-[11px] sm:text-xs px-1 py-1.5 rounded-md transition whitespace-nowrap ${tab === t.key ? "bg-emerald-500/15 text-emerald-300 font-semibold" : "text-slate-400 hover:text-slate-200"}`}>
               {t.label}
             </button>
           ))}
         </div>
-        <div className="flex gap-1 text-[11px]">
-          {["all", "open", "in_progress", "resolved"].map((s) => (
+        <div className="flex gap-1 text-[11px] flex-wrap">
+          {["all", "open", "in_progress", "pending", "resolved"].map((s) => (
             <button key={s} data-testid={`status-${s}`} onClick={() => setStatus(s)}
-              className={`px-2 py-1 rounded-md border ${status === s ? "border-emerald-500/40 text-emerald-300 bg-emerald-500/10" : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>
+              className={`px-2 py-1 rounded-md border ${status === s ? (s === "pending" ? "border-orange-500/40 text-orange-300 bg-orange-500/10" : "border-emerald-500/40 text-emerald-300 bg-emerald-500/10") : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>
               {s === "all" ? "Todos status" : STATUS_LABELS[s]}
             </button>
           ))}
@@ -95,10 +95,11 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
                 <span className="text-[10px] text-slate-500 shrink-0">{dayjs(c.last_message_at).fromNow(true)}</span>
               </div>
               <p className="text-xs text-slate-400 truncate mt-0.5">{c.last_message || "Sem mensagens ainda"}</p>
+              {c.status === "pending" && c.pending_note && <p data-testid={`conv-pending-note-${c.id}`} className="text-[11px] text-orange-300/90 truncate mt-0.5">Pendência: {c.pending_note}</p>}
               <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
                 <Badge variant="outline" className={`text-[10px] py-0 px-1.5 h-4 rounded ${STATUS_STYLES[c.status]}`}>{STATUS_LABELS[c.status]}</Badge>
                 {c.assigned_to_name && <span className="text-[10px] text-slate-500">· {c.assigned_to_name}</span>}
-                {c.status !== "resolved" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
+                {c.status !== "resolved" && c.status !== "pending" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
                 {c.unread > 0 && <span className="ml-auto text-[10px] bg-emerald-500 text-emerald-950 font-bold rounded-full h-4 min-w-4 px-1 grid place-items-center">{c.unread}</span>}
               </div>
             </div>
