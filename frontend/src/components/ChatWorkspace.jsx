@@ -19,7 +19,10 @@ import { PendingNoteDialog } from "@/components/PendingNoteDialog";
 import { ChatSearch } from "@/components/ChatSearch";
 import { PresenceBar } from "@/components/PresenceBar";
 import { usePresence } from "@/lib/usePresence";
-import { Search } from "lucide-react";
+import { Search, FileText, Contact } from "lucide-react";
+import { ContactPickerDialog } from "@/components/ContactPickerDialog";
+
+const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.xml,.json";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -44,6 +47,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const { user: me } = useAuth();
   const [voiceActive, setVoiceActive] = useState(false);
   const fileRef = useRef(null);
+  const docRef = useRef(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const { others, signal } = usePresence(conversationId);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hit, setHit] = useState({ id: null, q: "" });
@@ -156,6 +161,18 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
       await load(); onChange?.();
     } catch (err) {
       toast.error(err.response?.data?.detail || "Falha ao enviar áudio");
+      throw err;
+    }
+  };
+
+  const sendContactCard = async (c) => {
+    try {
+      const r = await api.post(`/conversations/${conversationId}/contact-card`, { name: c.name, phone: c.phone });
+      if (r.data.delivery === "failed") toast.error("Contato salvo, mas não foi entregue no WhatsApp");
+      else toast.success("Contato enviado");
+      await load(); onChange?.();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Falha ao enviar contato");
       throw err;
     }
   };
@@ -389,6 +406,20 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
           </Button>
           {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
+          <input ref={docRef} type="file" className="hidden" data-testid="document-input" accept={DOC_ACCEPT} onChange={uploadFile} />
+          {!voiceActive && (<>
+          <Button data-testid="document-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
+            onClick={() => docRef.current?.click()} title="Enviar documento (PDF, Word, Excel…)"
+            className="h-11 w-11 shrink-0 text-slate-300 hover:text-sky-300 hover:bg-sky-500/10">
+            <FileText className="h-4 w-4" />
+          </Button>
+          <Button data-testid="contact-share-btn" type="button" variant="ghost" size="icon" disabled={kind === "note"}
+            onClick={() => setPickerOpen(true)} title="Enviar contato da agenda"
+            className="h-11 w-11 shrink-0 text-slate-300 hover:text-violet-300 hover:bg-violet-500/10">
+            <Contact className="h-4 w-4" />
+          </Button>
+          </>)}
+          <ContactPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onPick={sendContactCard} />
           {!voiceActive && (<>
           <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}

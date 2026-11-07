@@ -1,4 +1,4 @@
-import { StickyNote, Bot, AlertCircle, Info, Clock } from "lucide-react";
+import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound } from "lucide-react";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
 
@@ -34,7 +34,15 @@ const Highlight = ({ text, q }) => {
 const Body = ({ m, hl }) => (
   <>
     {m.attachment && <div className="mb-1"><MessageAttachment a={m.attachment} /></div>}
-    {m.text && <p className="text-sm whitespace-pre-wrap leading-relaxed break-words"><Highlight text={m.text} q={hl} /></p>}
+    {m.contact ? (
+      <div data-testid="contact-card" className="flex items-center gap-2.5 py-1 min-w-[180px]">
+        <span className="h-9 w-9 rounded-full bg-white/15 grid place-items-center shrink-0"><UserRound className="h-4 w-4" /></span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold truncate">{m.contact.name}</span>
+          <span className="block text-xs opacity-80">{m.contact.phone}</span>
+        </span>
+      </div>
+    ) : m.text && <p className="text-sm whitespace-pre-wrap leading-relaxed break-words"><Highlight text={m.text} q={hl} /></p>}
   </>
 );
 

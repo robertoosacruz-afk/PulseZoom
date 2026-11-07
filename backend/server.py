@@ -36,7 +36,7 @@ from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
-from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_state as set_wa_state
+from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_contact, enqueue_command, set_state as set_wa_state
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
@@ -525,8 +525,32 @@ async def get_presence(conv_id: str, user=Depends(approved_user)):
     return [{"user_id": d["user_id"], "name": d["name"], "state": d["state"]} for d in docs]
 
 
+class ContactCardBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(min_length=6, max_length=40)
+
+
+@api.post("/conversations/{conv_id}/contact-card")
+async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(approved_user)):
+    conv = await get_conv_or_404(conv_id)
+    digits = re.sub(r"\D", "", body.phone).lstrip("0")
+    if len(digits) in (10, 11):
+        digits = "55" + digits
+    if len(digits) < 8:
+        raise HTTPException(400, "Telefone do contato inválido")
+    card = {"name": body.name.strip(), "phone": "+" + digits}
+    text = f"[Contato] {card['name']} · {card['phone']}"
+    if not conv.get("customer_jid"):
+        return await record_outbound(conv, user, text, "attendant", delivery="local", contact=card)
+    if not await wa_paired():
+        return await record_outbound(conv, user, text, "attendant", delivery="failed", contact=card)
+    msg = await record_outbound(conv, user, text, "attendant", delivery="queued", contact=card)
+    await enqueue_contact(conv_id, msg["id"], conv["customer_jid"], card["name"], digits)
+    return msg
+
+
 async def record_outbound(conv: dict, user: dict, text: str, author: str, attachment: dict | None = None,
-                          delivery: str = "local") -> dict:
+                          delivery: str = "local", contact: dict | None = None) -> dict:
     created = now_iso()
     doc = {
         "_id": new_id(),
@@ -536,6 +560,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
         "author_name": user.get("name") or user.get("email"),
         "text": text,
         "attachment": attachment,
+        "contact": contact,
         "delivery": delivery,
         "created_at": created,
     }

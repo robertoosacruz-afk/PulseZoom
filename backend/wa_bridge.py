@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -45,6 +46,12 @@ async def enqueue_file(conv_id: str, message_id: str, jid: str, attachment: dict
     await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
                                    "jid": jid, "attachment": attachment, "caption": caption, "status": "queued",
                                    "voice": voice, "seconds": seconds, "created_at": now_iso()})
+
+
+async def enqueue_contact(conv_id: str, message_id: str, jid: str, name: str, phone: str) -> None:
+    await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
+                                   "jid": jid, "contact": {"name": name, "phone": phone}, "status": "queued",
+                                   "created_at": now_iso()})
 
 
 async def enqueue_command(cmd: str, **extra) -> None:
@@ -327,7 +334,9 @@ class WhatsAppBridge:
             delivery = "failed"
             try:
                 if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
-                    if job.get("attachment"):
+                    if job.get("contact"):
+                        delivery = "sent" if await self.send_contact_card(job["jid"], job["contact"]) else "failed"
+                    elif job.get("attachment"):
                         delivery = await self._send_stored_file(job)
                     else:
                         delivery = "sent" if await self.send_text(job["jid"], job["text"]) else "failed"
@@ -354,6 +363,12 @@ class WhatsAppBridge:
             else:
                 ok = await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
         return "sent" if ok else "failed"
+
+    async def send_contact_card(self, jid: str, contact: dict) -> str | None:
+        if not (self.client and self.connected):
+            return None
+        resp = await self.client.send_contact(make_jid(jid), contact["name"], contact["phone"])
+        return getattr(resp, "ID", None) or "sent"
 
     async def send_voice(self, jid: str, data: bytes, seconds: int) -> str | None:
         """Ogg/Opus voice note (PTT) built by hand: neonize's send_audio needs ffprobe, which the server lacks."""
@@ -472,6 +487,10 @@ class WhatsAppBridge:
         try:
             m = ev.Message
             text = m.conversation or m.extendedTextMessage.text or ""
+            if m.HasField("contactMessage"):
+                cm = m.contactMessage
+                tel = re.search(r"TEL[^:]*:([^\n]+)", cm.vcard or "")
+                text = f"[Contato] {cm.displayName}" + (f" · {tel.group(1).strip()}" if tel else "")
             attachment = None
             media = extract_media(m)
             if media:
