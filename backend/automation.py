@@ -17,7 +17,7 @@ DEFAULT_SETTINGS = {
     },
     "calls": {
         "block": True,
-        "message": "Olá! Este número não recebe ligações. Por favor, envie sua dúvida por mensagem que nossa equipe responde por aqui.",
+        "message": "Olá! Não atendemos ligações por aqui. Por favor, envie sua dúvida por mensagem que respondemos em instantes.",
     },
 }
 
