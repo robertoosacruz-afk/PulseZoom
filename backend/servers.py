@@ -9,6 +9,8 @@ router = APIRouter(prefix="/servers")
 class ServerIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     panel_url: str = Field("", max_length=500)
+    login: str = Field("", max_length=200)
+    password: str = Field("", max_length=200)
     dns1: str = Field("", max_length=500)
     dns2: str = Field("", max_length=500)
     apk_url: str = Field("", max_length=500)

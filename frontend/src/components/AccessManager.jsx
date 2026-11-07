@@ -33,11 +33,11 @@ function UserRow({ u, me, onChange, onEdit }) {
       <Button size="icon" variant="ghost" data-testid={`edit-${u.email}`} onClick={() => onEdit(u)} className="h-8 w-8 text-slate-400 hover:text-slate-100" title="Editar">
         <Pencil className="h-3.5 w-3.5" />
       </Button>
-      {u.invited && (
-        <Button size="icon" variant="ghost" data-testid={`delete-invite-${u.email}`} title="Excluir cadastro"
+      {!self && (
+        <Button size="icon" variant="ghost" data-testid={`delete-user-${u.email}`} title="Excluir atendente"
           onClick={async () => {
-            if (!window.confirm(`Excluir o cadastro de ${u.name || u.email}?`)) return;
-            try { await api.delete(`/admin/users/${u.id}`); toast("Cadastro excluído"); onChange(); }
+            if (!window.confirm(`Excluir ${u.name || u.email}? As conversas abertas dele ficarão em "Não atribuídos".`)) return;
+            try { await api.delete(`/admin/users/${u.id}`); toast("Atendente excluído"); onChange(); }
             catch (e) { toast.error(e.response?.data?.detail || "Não foi possível excluir"); }
           }}
           className="h-8 w-8 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10">

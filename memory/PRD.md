@@ -79,3 +79,6 @@
 - P2: Richer metrics (response time per attendant, volume by tag, pendências count card)
 - Rebrand to Pulse Zoom: logo (/frontend/public/pulse-zoom-logo.jpg) on login, sidebar and pending screen; Clerk app_name "Pulse Zoom"; Clerk UI localized pt-BR (src/components/auth/localization.js fills gaps); English UI labels translated.
 - Password 8–10 chars: Clerk min 8 (cannot go lower); max 10 enforced via maxLength on password inputs (src/lib/usePasswordLimit.js) + hint under form.
+- Clerk instance enforces password min 15 (not configurable via provisioning); 10-char cap removed, hints say "mínimo 15". User still undecided on custom login (min 8).
+- Equipe: admins can delete any user except self (last-admin guard 409); open conversations become unassigned; deleted user re-signing in becomes pending.
+- Servidores: added Login and Senha fields (after Link do Painel), shown in plain text with copy buttons.

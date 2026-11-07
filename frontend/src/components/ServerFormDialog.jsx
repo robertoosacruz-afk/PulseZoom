@@ -9,6 +9,8 @@ import { toast } from "sonner";
 export const SERVER_FIELDS = [
   { key: "name", label: "Nome do servidor", placeholder: "Ex.: Servidor Alpha" },
   { key: "panel_url", label: "Link do Painel", placeholder: "https://painel..." },
+  { key: "login", label: "Login", placeholder: "Usuário do painel" },
+  { key: "password", label: "Senha", placeholder: "Senha do painel" },
   { key: "dns1", label: "DNS 1", placeholder: "http://dns1..." },
   { key: "dns2", label: "DNS 2", placeholder: "http://dns2..." },
   { key: "apk_url", label: "Link do APK", placeholder: "https://..." },

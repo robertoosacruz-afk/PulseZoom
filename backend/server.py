@@ -269,10 +269,19 @@ async def admin_edit_user(user_id: str, body: UserEdit, admin=Depends(admin_user
 
 
 @api.delete("/admin/users/{user_id}")
-async def admin_delete_invite(user_id: str, admin=Depends(admin_user)):
-    res = await db.users.delete_one({"_id": user_id, "invited": True})
-    if not res.deleted_count:
-        raise HTTPException(404, "Só é possível excluir cadastros que ainda não fizeram o primeiro acesso")
+async def admin_delete_user(user_id: str, admin=Depends(admin_user)):
+    if user_id == admin["_id"]:
+        raise HTTPException(400, "Você não pode excluir o seu próprio cadastro")
+    target = await db.users.find_one({"_id": user_id, **IN_ENV})
+    if not target:
+        raise HTTPException(404, "Usuário não encontrado")
+    if (effective_role(target.get("role")) == "admin" and effective_status(target) == "approved" and not target.get("invited")
+            and await _admin_count() <= 1):
+        raise HTTPException(409, "É preciso manter pelo menos um administrador")
+    await db.users.delete_one({"_id": user_id})
+    await db.conversations.update_many(
+        {"assigned_to": user_id, "status": {"$ne": "resolved"}},
+        {"$set": {"assigned_to": None, "assigned_to_name": None}})
     return {"ok": True}
 
 

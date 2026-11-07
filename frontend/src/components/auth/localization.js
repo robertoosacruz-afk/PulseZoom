@@ -10,7 +10,7 @@ const protectCheck = {
 // pt-BR from Clerk plus the strings it leaves untranslated on our sign-in/sign-up screens
 export const localization = {
   ...ptBR,
-  formFieldInputPlaceholder__signUpPassword: "Crie uma senha (8 a 10 caracteres)",
+  formFieldInputPlaceholder__signUpPassword: "Crie uma senha (mínimo 15 caracteres)",
   formFieldInputPlaceholder__password: "Digite sua senha",
   signIn: { ...ptBR.signIn, protectCheck },
   signUp: { ...ptBR.signUp, protectCheck },

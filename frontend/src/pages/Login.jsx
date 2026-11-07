@@ -1,10 +1,8 @@
 import { SignIn, SignUp } from "@clerk/react";
 import { Shield, Sparkles, Users, KeyRound } from "lucide-react";
-import { usePasswordLimit } from "@/lib/usePasswordLimit";
 import { motion } from "framer-motion";
 
 export default function Login({ mode = "sign-in" }) {
-  usePasswordLimit();
   return (
     <div className="min-h-screen w-full flex bg-[#0A0D14] text-slate-100">
       <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-grid flex-col justify-between p-12 border-r border-white/[0.06]">
@@ -31,7 +29,7 @@ export default function Login({ mode = "sign-in" }) {
           ? <SignUp routing="path" path="/sign-up" signInUrl="/sign-in" />
           : <SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp />}
         <p data-testid="password-rule-hint" className="flex items-center gap-2 text-xs text-slate-400">
-          <KeyRound className="h-3.5 w-3.5 text-emerald-400" /> A senha deve ter de 8 a 10 caracteres.
+          <KeyRound className="h-3.5 w-3.5 text-emerald-400" /> A senha deve ter no mínimo 15 caracteres.
         </p>
       </div>
     </div>
