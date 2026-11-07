@@ -41,7 +41,7 @@ export default function Contacts() {
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Clientes</h1>
             <p className="text-sm text-slate-400 mt-2"><span data-testid="contacts-total">{data.total}</span> clientes cadastrados</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <Button data-testid="open-import-btn" variant="outline" onClick={() => setImportOpen(true)} className="bg-transparent border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200">
               <Upload className="h-4 w-4 mr-2" /> Importar agenda
             </Button>

@@ -26,7 +26,7 @@ def phone_key(raw: str | None) -> str | None:
     digits = re.sub(r"\D", "", raw or "").lstrip("0")
     if len(digits) < 8:
         return None
-    if len(digits) in (10, 11) and not digits.startswith("55"):
+    if len(digits) in (10, 11):
         digits = "55" + digits
     if digits.startswith("55") and len(digits) == 13 and digits[4] == "9":
         digits = digits[:4] + digits[5:]

@@ -49,6 +49,11 @@ async def list_contacts(search: str = "", client_type: str = "", page: int = Que
         digits = re.sub(r"\D", "", search)
         if len(digits) >= 4:
             q["$or"].append({"phone_key": {"$regex": digits}})
+            norm = phone_key(digits)
+            if norm and norm != digits:
+                q["$or"].append({"phone_key": norm})
+            if len(digits) >= 9 and digits[-9] == "9":  # BR mobile typed with the 9th digit
+                q["$or"].append({"phone_key": {"$regex": digits[-8:] + "$"}})
     if client_type in ("P2P", "IPTV"):
         q["client_type"] = client_type
     total = await db.contacts.count_documents(q)
@@ -119,12 +124,25 @@ def _vcard_value(line: str) -> str:
     return value.replace("\\,", ",").replace("\\;", ";").strip()
 
 
+def _unfold_vcf(text: str) -> list[str]:
+    lines = re.sub(r"\r?\n[ \t]", "", text).splitlines()  # RFC folding
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        # quoted-printable soft breaks only on QP properties (base64 PHOTO may end with '=')
+        if "QUOTED-PRINTABLE" in line.split(":", 1)[0].upper():
+            while line.endswith("=") and i + 1 < len(lines):
+                i += 1
+                line = line[:-1] + lines[i]
+        out.append(line)
+        i += 1
+    return out
+
+
 def parse_vcf(text: str) -> list[tuple[str, str]]:
-    # unfold: soft line breaks of quoted-printable (=\n) and RFC folding (\n + space)
-    text = re.sub(r"=\r?\n", "", text)
-    text = re.sub(r"\r?\n[ \t]", "", text)
     out, name, phones = [], "", []
-    for line in text.splitlines():
+    for line in _unfold_vcf(text):
         up = line.upper()
         if up.startswith("BEGIN:VCARD"):
             name, phones = "", []

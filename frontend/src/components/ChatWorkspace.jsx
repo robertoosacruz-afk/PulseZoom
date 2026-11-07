@@ -151,7 +151,7 @@ export default function ChatWorkspace({ conversationId, onChange }) {
           <div className="min-w-0">
             <p className="font-semibold truncate">{conv.customer_name}</p>
             <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate"><Phone className="h-3 w-3" /> {conv.customer_phone}
-              {contact?.client_type && <span data-testid="chat-contact-type" className="ml-1 px-1.5 rounded bg-cyan-500/10 text-cyan-300 text-[10px]">{contact.client_type}</span>}
+              {contact?.client_type && <span data-testid="chat-contact-type" className={`ml-1 px-1.5 rounded text-[10px] ${contact.client_type === "IPTV" ? "bg-cyan-500/10 text-cyan-300" : "bg-fuchsia-500/10 text-fuchsia-300"}`}>{contact.client_type}</span>}
             </p>
           </div>
         </div>

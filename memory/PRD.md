@@ -30,6 +30,11 @@
 - Bloqueio de ligações: recusa e envia aviso (1x a cada 10 min por contato)
 - Página Configurações
 
+## Implementado — iteração 3
+- Cadastro de clientes (página Clientes + botão Cadastro/Cadastrar no chat): nome, telefone, Dispositivo, Aplicativo, MAC, Key, Tipo (P2P ou IPTV, um só), Possui ponto celular (Sim/Não)
+- Importar agenda: arquivo .vcf/.csv (até 10 mil números) ou puxar do WhatsApp conectado; não sobrescreve cadastros existentes
+- Telefones casados por chave normalizada (com/sem +55, 0, 9º dígito); nome do cadastro vira o nome da conversa
+
 ## Backlog
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis

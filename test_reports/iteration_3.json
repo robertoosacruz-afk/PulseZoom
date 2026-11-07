@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 3: tested the Contacts (Clientes) feature end to end. Backend: 17/17 pytest tests passed. They covered auth (401), .vcf import (2.1 QP UTF-8, 3.0 item1.TEL, multiple TEL), Google CSV with ':::', semicolon and headerless CSV, dedupe within a file and against existing contacts without overwriting, phone_key matching across 9th digit, +55 and leading 0, 413 above 10k, 422 for empty or unparseable files, 409 from import-whatsapp when not connected, CRUD (MAC uppercased, 409 duplicate, 422 bad client_type, 404 PUT on a missing id, delete then by-phone null), search by MAC, key and digits, the type filter, pagination, conversation rename on save and on import, and inbound simulate using the contact name. Frontend: everything requested passed (import dialog with result, WhatsApp import error toast, new and edit forms with P2P/IPTV single choice and Sim/Não, search, filters, duplicate toast, delete with confirm, pagination 50+7, chat Cadastrar -> Cadastro with IPTV chip and renamed conversation, form kept typed values through 11s of polling). Regression checks passed: send message, Configurações page and Conexão page. Ad-hoc parser and phone_key checks found 2 backend edge-case bugs, listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/contacts/import (parse_vcf)", "issue": "The global quoted-printable soft-break removal re.sub(r'=\\r?\\n','',text) runs on every line. A base64 PHOTO line ending in '=' padding (common in iPhone/vCard 3.0 exports with photos) gets joined to the next line, e.g. 'END:VCARD'. The card is never closed and the contact is silently dropped. Reproduced: a card with TEL and then PHOTO ending in '==' followed by END:VCARD -> the contact is missing from the output. Fix: unfold '=\\n' only for lines whose property has ENCODING=QUOTED-PRINTABLE, or skip PHOTO/base64 properties."},
+      {"endpoint": "core.phone_key", "issue": "Numbers with DDD 55 (Rio Grande do Sul, e.g. Santa Maria) written without the country code are not given the 55 prefix, because the code checks digits.startswith('55'). '(55) 99123-4567' -> '55991234567' but '+55 55 99123-4567' -> '555591234567', so they do not match and duplicates get created. Same problem for the 10-digit '55 9123-4567'. Fix: for len 10/11 always add 55 (a 10/11-digit number cannot already include the country code)."},
+      {"endpoint": "GET /api/contacts?search=", "issue": "A digit search that includes the BR 9th digit (e.g. '912345678') does not match on phone_key, because the stored key has the 9 removed. It only matches if the raw phone string has the same formatting. Consider also matching on phone_key(search) or a digits-only copy of the phone."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Clientes (mobile 390px)", "issues": ["The header button row (Importar agenda + Novo cliente) overflows horizontally and 'Novo cliente' is cut off on the right. Add flex-wrap or full-width buttons on small screens."]},
+      {"screen": "Chat header", "issues": ["The chat-contact-type chip is always cyan, while the Clientes table uses fuchsia for P2P and cyan for IPTV. Use the same colors in both places."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration3_contacts.py", "/app/test_reports/pytest/pytest_iter3.xml"],
+  "action_items": [
+    "Fix parse_vcf so base64 PHOTO lines ending in '=' don't swallow END:VCARD (only unfold QP soft breaks on QUOTED-PRINTABLE properties)",
+    "Fix phone_key for DDD 55 numbers without the country code (always add 55 for 10/11-digit numbers)",
+    "Optional: digit search should match the normalized phone_key of the query",
+    "Mobile: wrap the Clientes header buttons",
+    "Optional: match the chat chip color to the client type"
+  ],
+  "critical_code_review_comments": [
+    "contacts.py: DELETE returns ok even when the id doesn't exist (no 404). Acceptable but inconsistent with PUT.",
+    "Contacts.jsx: load() and remove() have no try/catch or error toast. A failed request gives an unhandled promise rejection and no user feedback.",
+    "import_entries: the bulk upsert on the unique phone_key index can raise BulkWriteError (duplicate key) if two imports run at the same time. Catch it and count those as existing.",
+    "sync_conversation_names runs one update per conversation. For 10k imports use bulk_write UpdateMany grouped by phone_key."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration3_contacts.py"],
+  "success_rate": {"backend": "100% (17/17 pytest); 2 edge-case parser/normalization bugs found ad hoc", "frontend": "100% of requested flows"},
+  "seed_data_creation": "At the main agent's request, deleted the 5 manually imported fixture contacts (João Silva x2, Maria Teste, Carlos Souza x2). Deleted all contacts and TEST_ conversations/messages created during testing. The contacts collection is now empty. No seed data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest tests/test_iteration3_contacts.py -p no:xdist -o addopts=''. It deletes the fixture phone_keys at start and end. Auth cookie session_token=test-token. Note that Ana in test.csv (11912345678) has the same phone_key as João in test.vcf. WhatsApp is not connected (import-whatsapp returns 409). The status endpoint is /api/whatsapp/connection, not /status."
+}
