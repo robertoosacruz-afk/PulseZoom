@@ -487,10 +487,12 @@ class WhatsAppBridge:
         try:
             m = ev.Message
             text = m.conversation or m.extendedTextMessage.text or ""
+            contact = None
             if m.HasField("contactMessage"):
                 cm = m.contactMessage
                 tel = re.search(r"TEL[^:]*:([^\n]+)", cm.vcard or "")
-                text = f"[Contato] {cm.displayName}" + (f" · {tel.group(1).strip()}" if tel else "")
+                contact = {"name": cm.displayName or "Contato", "phone": tel.group(1).strip() if tel else ""}
+                text = f"[Contato] {contact['name']}" + (f" · {contact['phone']}" if contact["phone"] else "")
             attachment = None
             media = extract_media(m)
             if media:
@@ -508,7 +510,7 @@ class WhatsAppBridge:
             if src.IsGroup:
                 sender = src.SenderAlt if src.SenderAlt.Server == "s.whatsapp.net" else src.Sender
                 await ingest_customer_message(
-                    text=text, jid=jid_str(chat), attachment=attachment, wa_id=ev.Info.ID,
+                    text=text, jid=jid_str(chat), attachment=attachment, wa_id=ev.Info.ID, contact=contact,
                     group_name=await self._group_name(c, chat),
                     sender_name=ev.Info.Pushname or (f"+{sender.User}" if sender.User else "Participante"),
                 )
@@ -517,7 +519,7 @@ class WhatsAppBridge:
                 f"+{src.SenderAlt.User}" if src.SenderAlt.Server == "s.whatsapp.net" else "")
             conv_id, auto_reply = await ingest_customer_message(
                 text=text, name=ev.Info.Pushname or phone, phone=phone, jid=jid_str(chat),
-                attachment=attachment, wa_id=ev.Info.ID,
+                attachment=attachment, wa_id=ev.Info.ID, contact=contact,
             )
             if conv_id and auto_reply:
                 await self._send_auto(conv_id, jid_str(chat), auto_reply)

@@ -107,3 +107,8 @@
 ## 2026-06 — Busca no histórico + aviso de colega
 - Lupa no topo do chat: busca sem acento/maiúsculas, destaca termos, setas pulam entre resultados ("1 de N").
 - Presença: barra mostra colegas com a conversa aberta, digitando ou gravando áudio (POST/GET /api/conversations/{id}/presence, coleção `presence` com TTL).
+
+## 2026-06 — Documento e contato no chat
+- Botão "Documento" (só PDF/Office/etc.) e botão "Contato" (agenda do sistema ou agenda do celular via Contact Picker, Chrome Android). No celular ficam no menu do clipe.
+- POST /api/conversations/{id}/contact-card {name, phone} → cartão vCard via neonize send_contact (outbox `contact`). Cartões recebidos viram bolha de contato.
+- Login produção: e-mails convidados sem conta Clerk precisam usar "Cadastre-se" primeiro; Google não está habilitado na instância live.

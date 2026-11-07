@@ -533,9 +533,14 @@ class ContactCardBody(BaseModel):
 @api.post("/conversations/{conv_id}/contact-card")
 async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
-    digits = re.sub(r"\D", "", body.phone).lstrip("0")
-    if len(digits) in (10, 11):
-        digits = "55" + digits
+    raw = body.phone.strip()
+    digits = re.sub(r"\D", "", raw)
+    if raw.startswith("00"):
+        digits = digits[2:]
+    elif not raw.startswith("+"):
+        digits = digits.lstrip("0")
+        if len(digits) in (10, 11):
+            digits = "55" + digits
     if len(digits) < 8:
         raise HTTPException(400, "Telefone do contato inválido")
     card = {"name": body.name.strip(), "phone": "+" + digits}

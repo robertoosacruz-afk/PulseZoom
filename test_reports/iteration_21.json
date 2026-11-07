@@ -1,0 +1,37 @@
+{
+  "summary": "Tested sending documents and contact cards in the chat, on both backend and frontend. Backend: 20 pytest tests (11 new + 9 from iteration 20); 19 passed. The one failure is real: a foreign number typed with '+' and 11 digits (e.g. +1 415 555 2671) wrongly gets the 55 prefix. Frontend (desktop Chromium): every requested flow works. Document button + PDF upload: 'Arquivo enviado' toast and a document bubble. Contact picker: search, empty state, pick, dialog closes, 'Contato enviado' toast, card bubble with name and +55 phone. Phone-book button is disabled and the 'unsupported' hint shows. Both buttons are disabled in 'Nota interna' mode. Chat search finds the contact message (1 de 1). At 390px nothing scrolls sideways, but the composer text box shrinks to 46px wide, which makes typing very hard on phones.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/contact-card", "issue": "Phone normalization always prefixes 55 when there are 10 or 11 digits, even when the user typed an explicit '+' country code. '+1 415 555 2671' is stored as '+5514155552671', so the WhatsApp card would point to the wrong number. Fix: only add 55 when the raw input does not start with '+' (or 00)."},
+      {"endpoint": "POST /api/conversations/{id}/contact-card", "issue": "Short phones that pass the Pydantic min_length=6 check but have fewer than 8 digits (e.g. '123456', 'abcdefg') return 400, not 422. Only fewer than 6 characters gives 422. Not consistent with the spec, but acceptable."},
+      {"endpoint": "wa_bridge._on_message (inbound contactMessage)", "issue": "Incoming contact cards are saved only as text '[Contato] Nome · tel'. The structured 'contact' field is not set, so they show as a plain text bubble instead of the contact-card bubble used for outgoing cards. vCard parsing only picks up the first TEL line."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ChatWorkspace composer (mobile 390px)", "issue": "With attach, document, contact and mic buttons plus the 64px nav rail, the composer textarea is only 46px wide (placeholder wraps as 'M / en'). Typing is barely possible on phones. Suggest hiding the document and contact buttons behind the paperclip menu (or a '+' popover) below sm, or putting the composer buttons on a second row.", "selector": "[data-testid='composer-input']", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat header mobile 390px", "issues": ["The header buttons (Cadastrar, status, Atribuído) wrap onto 3 rows and take about 190px of vertical space (seen in screenshot, not caused by this change)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration21_contact_card_document.py", "/app/test_reports/pytest/pytest_iter21.xml"],
+  "action_items": [
+    "Composer on mobile (<640px): stop the textarea shrinking to about 46px. Move the document and contact buttons into a menu or onto a separate row.",
+    "contact-card: do not add the 55 prefix when the input starts with '+' (a foreign number with an explicit country code).",
+    "Optional: on inbound contactMessage, also store contact={name, phone} so incoming cards render as contact-card bubbles."
+  ],
+  "critical_code_review_comments": [
+    "server.py send_contact_card: digits.lstrip('0') then adding 55 for 10 or 11 digits ignores an explicit '+' country code.",
+    "ChatWorkspace.jsx is large (>440 lines) and keeps growing. Consider extracting the Composer into its own component.",
+    "ContactPickerDialog: the system contacts list skips contacts without a phone (fine). The API error path has no catch, so a failed /contacts call leaves the list empty with no error toast."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration21_contact_card_document.py"],
+  "success_rate": {"backend": "95% (19/20)", "frontend": "95% (all flows pass; mobile composer usability issue)"},
+  "seed_data_creation": "Created TEST_Cartao Teste / TEST_Cartao Teste UI conversations and the contact TEST_Zeferino Agenda; all deleted by id afterwards. A pre-existing 'Cartao Teste' conversation (15cd2278-5f2b-40bd-81f5-500f55c2d6ac), probably created by E1, was left untouched; E1 should clean it up.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Tokens: run the seed script and parse its stdout into /tmp/qa_tokens.env (ADMIN_TOKEN/ADMIN_TICKET/MEMBER_*). The script does not update that file itself. Tickets are single-use: log in with the in-page window.Clerk.client.signIn.create({strategy:'ticket'}) after waiting for Clerk.loaded. Retest: composer width at 390px and the +1 normalization case in test_iteration21."
+}

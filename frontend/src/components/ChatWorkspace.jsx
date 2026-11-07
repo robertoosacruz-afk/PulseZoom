@@ -402,20 +402,35 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={uploadFile} />
           <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
             onClick={() => fileRef.current?.click()} title="Enviar foto, vídeo, áudio ou documento"
-            className="h-11 w-11 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+            className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
             {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
           </Button>
+          {!voiceActive && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button data-testid="attach-menu-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
+                className="sm:hidden h-11 w-9 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+                {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <DropdownMenuItem data-testid="attach-menu-media" onClick={() => fileRef.current?.click()}><Paperclip className="h-4 w-4 mr-2" /> Foto, vídeo ou arquivo</DropdownMenuItem>
+              <DropdownMenuItem data-testid="attach-menu-document" onClick={() => docRef.current?.click()}><FileText className="h-4 w-4 mr-2" /> Documento</DropdownMenuItem>
+              <DropdownMenuItem data-testid="attach-menu-contact" onClick={() => setPickerOpen(true)}><Contact className="h-4 w-4 mr-2" /> Contato</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          )}
           {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
           <input ref={docRef} type="file" className="hidden" data-testid="document-input" accept={DOC_ACCEPT} onChange={uploadFile} />
           {!voiceActive && (<>
           <Button data-testid="document-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
             onClick={() => docRef.current?.click()} title="Enviar documento (PDF, Word, Excel…)"
-            className="h-11 w-11 shrink-0 text-slate-300 hover:text-sky-300 hover:bg-sky-500/10">
+            className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-sky-300 hover:bg-sky-500/10">
             <FileText className="h-4 w-4" />
           </Button>
           <Button data-testid="contact-share-btn" type="button" variant="ghost" size="icon" disabled={kind === "note"}
             onClick={() => setPickerOpen(true)} title="Enviar contato da agenda"
-            className="h-11 w-11 shrink-0 text-slate-300 hover:text-violet-300 hover:bg-violet-500/10">
+            className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-violet-300 hover:bg-violet-500/10">
             <Contact className="h-4 w-4" />
           </Button>
           </>)}

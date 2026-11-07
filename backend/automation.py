@@ -86,6 +86,7 @@ async def ingest_customer_message(
     *, text: str, name: str | None = None, phone: str | None = None, jid: str | None = None,
     conversation_id: str | None = None, attachment: dict | None = None, wa_id: str | None = None,
     allow_auto_reply: bool = True, group_name: str | None = None, sender_name: str | None = None,
+    contact: dict | None = None,
 ) -> tuple[str, str | None]:
     """Stores an inbound customer message. Returns (conversation_id, auto_reply_text_or_None).
     group_name marks a WhatsApp group: no auto-reply, no auto-assignment, sender shown per message."""
@@ -125,7 +126,7 @@ async def ingest_customer_message(
     await db.messages.insert_one({
         "_id": new_id(), "conversation_id": conv["_id"], "author": "customer", "author_id": None,
         "author_name": (sender_name or "Participante") if is_group else conv["customer_name"], "text": text or "",
-        "attachment": attachment, "wa_id": wa_id, "created_at": created,
+        "attachment": attachment, "contact": contact, "wa_id": wa_id, "created_at": created,
     })
     preview = text or (ATTACHMENT_LABELS[attachment["kind"]] + (f" {attachment['filename']}" if attachment["kind"] == "document" else "") if attachment else "")
     if is_group and sender_name:
