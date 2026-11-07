@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { BarChart2, Clock, CheckCircle2, Inbox, TrendingUp } from "lucide-react";
+import { BarChart2, Clock, CheckCircle2, Inbox, TrendingUp, ClipboardList, ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
 export default function Metrics() {
@@ -12,6 +13,7 @@ export default function Metrics() {
     { label: "Total de Atendimentos", value: data.total, icon: Inbox, color: "text-cyan-400" },
     { label: "Tempo Médio 1ª Resposta", value: `${data.avg_first_response_min} min`, icon: Clock, color: "text-amber-400" },
     { label: "Em Atendimento", value: data.in_progress, icon: TrendingUp, color: "text-fuchsia-400" },
+    { label: "Pendências", value: data.pending, icon: ClipboardList, color: "text-orange-400" },
     { label: "Taxa de Resolução", value: `${data.resolution_rate}%`, icon: CheckCircle2, color: "text-emerald-400" },
   ];
 
@@ -22,7 +24,7 @@ export default function Metrics() {
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Métricas e desempenho</h1>
         <p className="text-sm text-slate-400 mt-2">Visão geral da operação de atendimento da sua equipe.</p>
 
-        <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="mt-8 grid grid-cols-2 lg:grid-cols-5 gap-4">
           {cards.map((c) => (
             <div key={c.label} data-testid={`metric-${c.label}`} className="bg-[#111622]/90 border border-white/[0.08] rounded-xl p-5">
               <div className="flex items-center justify-between">
@@ -74,6 +76,30 @@ export default function Metrics() {
             </div>
           </div>
         </div>
+
+        <PendingByAgent total={data.pending} rows={data.pending_by_agent || []} />
+      </div>
+    </div>
+  );
+}
+
+function PendingByAgent({ total, rows }) {
+  return (
+    <div data-testid="pending-by-agent" className="mt-6 bg-[#111622]/90 border border-orange-500/20 rounded-xl p-6">
+      <div className="flex items-center justify-between mb-5">
+        <h3 className="font-semibold flex items-center gap-2"><ClipboardList className="h-4 w-4 text-orange-400" /> Pendências em aberto por atendente</h3>
+        <span data-testid="pending-total" className="text-xs font-semibold text-orange-300 bg-orange-500/10 border border-orange-500/30 rounded-full px-2.5 py-0.5">{total} no total</span>
+      </div>
+      {rows.length === 0 && <p data-testid="pending-empty" className="text-xs text-slate-500">Nenhuma pendência em aberto.</p>}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {rows.map((r) => (
+          <Link key={r.id} data-testid={`pending-agent-${r.id}`}
+            to={`/?status=pending&assigned=${encodeURIComponent(r.id)}&name=${encodeURIComponent(r.name)}`}
+            className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#0A0D14]/60 px-4 py-3 hover:border-orange-500/40 hover:bg-orange-500/5 transition-colors">
+            <span className={`text-sm truncate ${r.id === "unassigned" ? "text-slate-400 italic" : "text-slate-200"}`}>{r.name}</span>
+            <span className="flex items-center gap-1.5 text-orange-300 font-mono font-bold">{r.count}<ChevronRight className="h-3.5 w-3.5 text-slate-500" /></span>
+          </Link>
+        ))}
       </div>
     </div>
   );

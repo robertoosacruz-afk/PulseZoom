@@ -424,6 +424,8 @@ async def list_conversations(
         q["assigned_to"] = str(user["_id"])
     elif assigned == "unassigned":
         q["assigned_to"] = None
+    elif assigned and assigned != "all":
+        q["assigned_to"] = assigned
     if search:
         q["$or"] = [
             {"customer_name": {"$regex": re.escape(search), "$options": "i"}},
@@ -788,6 +790,13 @@ async def metrics(user=Depends(approved_user)):
         name = c.get("assigned_to_name") or "Não atribuído"
         by_agent[name] = by_agent.get(name, 0) + 1
 
+    pending_by_agent: dict = {}
+    for c in convs:
+        if c.get("status") == "pending":
+            key = c.get("assigned_to") or "unassigned"
+            row = pending_by_agent.setdefault(key, {"id": key, "name": c.get("assigned_to_name") or "Sem responsável", "count": 0})
+            row["count"] += 1
+
     # Avg first response (mocked from first attendant msg vs first customer msg)
     first_response_seconds: List[float] = []
     for c in convs:
@@ -822,6 +831,7 @@ async def metrics(user=Depends(approved_user)):
         "resolution_rate": resolution_rate,
         "avg_first_response_min": avg_first,
         "by_agent": [{"name": k, "count": v} for k, v in by_agent.items()],
+        "pending_by_agent": sorted(pending_by_agent.values(), key=lambda r: -r["count"]),
         "peak_hours": peak,
     }
 

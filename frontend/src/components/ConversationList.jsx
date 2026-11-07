@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -25,10 +26,13 @@ const STATUS_STYLES = {
 };
 
 export default function ConversationList({ activeId, onSelect, refreshKey, onSimulate }) {
+  const [params, setParams] = useSearchParams();
   const [convs, setConvs] = useState([]);
-  const [tab, setTab] = useState("all");
-  const [status, setStatus] = useState("all");
+  const [tab, setTab] = useState(params.get("assigned") || "all");
+  const [status, setStatus] = useState(params.get("status") || "all");
   const [search, setSearch] = useState("");
+  const filterName = !TABS.some((t) => t.key === tab) ? params.get("name") : null;
+  const clearFilter = () => { setTab("all"); setStatus("all"); setParams({}); };
 
   const load = async () => {
     const r = await api.get("/conversations", { params: { status, assigned: tab, search: search || undefined } });
@@ -73,6 +77,12 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
             </button>
           ))}
         </div>
+        {filterName && (
+          <div data-testid="agent-filter-banner" className="flex items-center justify-between gap-2 text-[11px] rounded-md border border-orange-500/30 bg-orange-500/10 text-orange-200 px-2.5 py-1.5">
+            <span className="truncate">Mostrando: {filterName}</span>
+            <button data-testid="agent-filter-clear" onClick={clearFilter} className="underline shrink-0 hover:text-white">Limpar filtro</button>
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">

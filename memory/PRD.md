@@ -82,3 +82,4 @@
 - Clerk instance enforces password min 15 (not configurable via provisioning); 10-char cap removed, hints say "mínimo 15". User still undecided on custom login (min 8).
 - Equipe: admins can delete any user except self (last-admin guard 409); open conversations become unassigned; deleted user re-signing in becomes pending.
 - Servidores: added Login and Senha fields (after Link do Painel), shown in plain text with copy buttons.
+- Métricas: "Pendências" card + "Pendências em aberto por atendente" panel (incl. Sem responsável); each row links to /?status=pending&assigned=<id>&name=<n>; ConversationList reads these URL params and shows a "Mostrando: X · Limpar filtro" banner for a specific attendant. API: /metrics/overview returns pending_by_agent; /conversations?assigned=<user_id> filters by assignee.
