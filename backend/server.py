@@ -55,6 +55,7 @@ class UserOut(BaseModel):
     available: bool = True
     role: str = "member"
     status: str = "approved"
+    invited: bool = False
 
 
 class SessionIn(BaseModel):
@@ -134,6 +135,7 @@ def user_public(u: dict) -> UserOut:
         available=u.get("available", True) is not False,
         role=effective_role(u.get("role")),
         status=effective_status(u),
+        invited=bool(u.get("invited")),
     )
 
 
@@ -187,21 +189,31 @@ async def create_session(body: SessionIn, response: Response):
     if not token or not email:
         raise HTTPException(status_code=401, detail="Identidade incompleta")
 
+    invite = await db.users.find_one({"email": email, "invited": True, "_id": {"$ne": external_id}})
+    if invite and not await db.users.find_one({"_id": external_id}):
+        # pre-registered by an admin: the real account inherits name, profile and approval
+        await db.users.insert_one({
+            "_id": external_id, "email": email, "name": invite.get("name"), "role": invite.get("role", "member"),
+            "status": invite.get("status", "approved"), "available": True, "created_at": invite.get("created_at", now_iso()),
+            "invited_by": invite.get("invited_by"),
+        })
+        await db.users.delete_one({"_id": invite["_id"]})
     await db.users.update_one(
         {"_id": external_id},
         {
             "$set": {
                 "email": email,
-                "name": identity.get("name"),
                 "picture": identity.get("picture"),
                 "presence": "online",
                 "updated_at": now_iso(),
             },
-            "$setOnInsert": {"created_at": now_iso(), "status": "pending"},
+            "$setOnInsert": {"created_at": now_iso(), "status": "pending", "name": identity.get("name")},
         },
         upsert=True,
     )
     existing = await db.users.find_one({"_id": external_id})
+    if not existing.get("name") and identity.get("name"):
+        await db.users.update_one({"_id": external_id}, {"$set": {"name": identity.get("name")}})
     if not existing.get("role"):  # first sign-in (or user from before roles existed)
         is_admin = email in admin_emails()
         patch = {"role": "admin" if is_admin else "member"}
@@ -242,7 +254,7 @@ async def logout(response: Response, session_token: Optional[str] = Cookie(defau
 
 @api.get("/team", response_model=List[UserOut])
 async def team(user=Depends(approved_user)):
-    users = await db.users.find({"status": {"$nin": ["pending", "blocked"]}}).to_list(500)
+    users = await db.users.find({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}}).to_list(500)
     return [user_public(u) for u in users]
 
 
@@ -256,7 +268,46 @@ class RoleChange(BaseModel):
 
 
 async def _admin_count() -> int:
-    return await db.users.count_documents({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+    return await db.users.count_documents(
+        {"role": "admin", "status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}})
+
+
+class InviteIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    role: Literal["admin", "member"] = "member"
+
+
+class UserEdit(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+
+
+@api.post("/admin/users", response_model=UserOut)
+async def admin_invite_user(body: InviteIn, admin=Depends(admin_user)):
+    email = body.email.strip().lower()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(409, "Já existe um cadastro com esse e-mail")
+    doc = {"_id": "invite-" + new_id(), "email": email, "name": body.name.strip(), "role": body.role,
+           "status": "approved", "invited": True, "invited_by": admin["_id"], "available": True, "created_at": now_iso()}
+    await db.users.insert_one(doc)
+    return user_public(doc)
+
+
+@api.put("/admin/users/{user_id}", response_model=UserOut)
+async def admin_edit_user(user_id: str, body: UserEdit, admin=Depends(admin_user)):
+    res = await db.users.update_one({"_id": user_id}, {"$set": {"name": body.name.strip()}})
+    if not res.matched_count:
+        raise HTTPException(404, "Usuário não encontrado")
+    await db.conversations.update_many({"assigned_to": user_id}, {"$set": {"assigned_to_name": body.name.strip()}})
+    return user_public(await db.users.find_one({"_id": user_id}))
+
+
+@api.delete("/admin/users/{user_id}")
+async def admin_delete_invite(user_id: str, admin=Depends(admin_user)):
+    res = await db.users.delete_one({"_id": user_id, "invited": True})
+    if not res.deleted_count:
+        raise HTTPException(404, "Só é possível excluir cadastros que ainda não fizeram o primeiro acesso")
+    return {"ok": True}
 
 
 @api.get("/admin/users", response_model=List[UserOut])
@@ -525,7 +576,7 @@ async def assign(conv_id: str, body: AssignBody, user=Depends(approved_user)):
     name = None
     if body.user_id:
         target_user = await db.users.find_one({"_id": body.user_id})
-        if not target_user or effective_status(target_user) != "approved":
+        if not target_user or effective_status(target_user) != "approved" or target_user.get("invited"):
             raise HTTPException(404, "Atendente não encontrado")
         target = body.user_id
         name = target_user.get("name") or target_user.get("email")

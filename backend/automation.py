@@ -52,7 +52,7 @@ def is_open_now(bh: dict, at: datetime | None = None) -> bool:
 
 
 async def pick_attendant(mode: str) -> dict | None:
-    users = await db.users.find({"available": {"$ne": False}, "status": {"$nin": ["pending", "blocked"]}}).sort("created_at", 1).to_list(200)
+    users = await db.users.find({"available": {"$ne": False}, "status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}}).sort("created_at", 1).to_list(200)
     if not users:
         return None
     if mode == "round_robin":

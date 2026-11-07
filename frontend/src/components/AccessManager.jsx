@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Check, Ban, ShieldCheck, ShieldOff, RotateCcw, UserCheck } from "lucide-react";
+import { Check, Ban, ShieldCheck, ShieldOff, RotateCcw, UserCheck, UserPlus, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
+import { AttendantFormDialog } from "@/components/AttendantFormDialog";
 
 const STATUS = { pending: ["Aguardando", "border-amber-500/40 text-amber-300"], blocked: ["Bloqueado", "border-rose-500/40 text-rose-300"], approved: ["Liberado", "border-emerald-500/40 text-emerald-300"] };
 
-function UserRow({ u, me, onChange }) {
+function UserRow({ u, me, onChange, onEdit }) {
   const call = async (path, body, msg) => {
     try {
       await api.post(`/admin/users/${u.id}/${path}`, body);
@@ -27,8 +28,23 @@ function UserRow({ u, me, onChange }) {
         <p className="text-xs text-slate-400 truncate">{u.email}</p>
       </div>
       <Badge variant="outline" data-testid={`access-status-${u.email}`} className={cls}>{label}</Badge>
+      {u.invited && <Badge variant="outline" data-testid={`access-invited-${u.email}`} className="border-slate-500/40 text-slate-300">Aguardando 1º acesso</Badge>}
       {u.role === "admin" && <Badge variant="outline" className="border-cyan-500/40 text-cyan-300">Admin</Badge>}
-      {!self && (
+      <Button size="icon" variant="ghost" data-testid={`edit-${u.email}`} onClick={() => onEdit(u)} className="h-8 w-8 text-slate-400 hover:text-slate-100" title="Editar">
+        <Pencil className="h-3.5 w-3.5" />
+      </Button>
+      {u.invited && (
+        <Button size="icon" variant="ghost" data-testid={`delete-invite-${u.email}`} title="Excluir cadastro"
+          onClick={async () => {
+            if (!window.confirm(`Excluir o cadastro de ${u.name || u.email}?`)) return;
+            try { await api.delete(`/admin/users/${u.id}`); toast("Cadastro excluído"); onChange(); }
+            catch (e) { toast.error(e.response?.data?.detail || "Não foi possível excluir"); }
+          }}
+          className="h-8 w-8 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10">
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      )}
+      {!self && !u.invited && (
         <div className="flex gap-1.5">
           {u.status !== "approved" && (
             <Button size="sm" data-testid={`approve-${u.email}`} onClick={() => call("status", { status: "approved" }, "Acesso liberado")}
@@ -60,6 +76,7 @@ function UserRow({ u, me, onChange }) {
 export function AccessManager({ onChange }) {
   const { user } = useAuth();
   const [users, setUsers] = useState([]);
+  const [form, setForm] = useState(null); // null closed, {} new, user edit
   const load = async () => {
     try {
       setUsers((await api.get("/admin/users")).data);
@@ -77,9 +94,13 @@ export function AccessManager({ onChange }) {
         <UserCheck className="h-4 w-4 text-emerald-400" />
         <h2 className="font-semibold">Controle de acesso</h2>
         {pending.length > 0 && <span data-testid="pending-count" className="ml-1 text-[11px] bg-amber-500 text-amber-950 font-bold rounded-full px-2">{pending.length} aguardando</span>}
-        <span className="ml-auto text-xs text-slate-500">Só administradores veem esta área</span>
+        <span className="ml-auto text-xs text-slate-500 hidden sm:inline">Só administradores veem esta área</span>
+        <Button size="sm" data-testid="new-attendant-btn" onClick={() => setForm({})} className="h-8 ml-auto sm:ml-2 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
+          <UserPlus className="h-3.5 w-3.5 mr-1" /> Cadastrar atendente
+        </Button>
       </div>
-      {[...pending, ...users.filter((u) => u.status !== "pending")].map((u) => <UserRow key={u.id} u={u} me={user} onChange={load} />)}
+      {[...pending, ...users.filter((u) => u.status !== "pending")].map((u) => <UserRow key={u.id} u={u} me={user} onChange={load} onEdit={setForm} />)}
+      <AttendantFormDialog open={form !== null} onOpenChange={(v) => !v && setForm(null)} user={form?.id ? form : null} onSaved={load} />
     </section>
   );
 }
