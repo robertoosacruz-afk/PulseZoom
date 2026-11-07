@@ -63,7 +63,8 @@ export default function AppShell({ children }) {
             <Switch data-testid="availability-toggle" checked={user?.available !== false} onCheckedChange={toggleAvailable} className="scale-90" />
           </label>
           <div className="flex items-center gap-2 px-2 py-2 rounded-lg">
-            <button onClick={() => setSigOpen(true)} title="Editar nome no WhatsApp" className="shrink-0 rounded-full">
+            <button onClick={() => setSigOpen(true)} title="Editar nome no WhatsApp" className="relative shrink-0 rounded-full">
+            <PenLine className="md:hidden absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 p-0.5 rounded-full bg-emerald-500 text-emerald-950 z-10" />
             <Avatar className="h-8 w-8">
               <AvatarImage src={user?.picture} />
               <AvatarFallback className="bg-emerald-500/20 text-emerald-300 text-xs">

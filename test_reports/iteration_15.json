@@ -1,0 +1,32 @@
+{
+  "summary": "Frontend-only test of iteration-15 features (admin logged in with a Clerk ticket, 1920x1080 and 390x844). Every requested flow passed. Signature: the sidebar label and avatar both open signature-dialog, the preview updates live as you type and falls back to the first name when the field is empty, saving updates the label and survives a reload, and the composer placeholder shows 'assinada como TEST_Beto | PulseZoom'. Equipe: attendant-signature appears only in edit mode, and the value persists after reopening and after a reload. Chat scroll: two TEST conversations with 32 messages each, switched A->B->A->B->A; every open landed at the bottom (gap 0, last message visible). After scrolling up and waiting 35s the position stayed put (scrollTop 200); a new customer message then scrolled the chat to it. Lists: 'Todos status' shows no Resolvido badges (13 items), status-resolved shows only resolved ones, and search finds a resolved customer under Todos status. Meus with each status filter shows only conversations assigned to QA Admin, and Meus/all leaves out resolved. Realtime: a new message showed in the chat in 0.41s and in the list in under 0.2s, both before and after waiting 25s; /api/events reconnects about every 8.0-8.1s; a closed conversation's list item updated in 0.2s. Regression: the Pendências flow works (dialog, banner, 'Retomar atendimento'), /servidores and /metricas load, there are no JS page errors, and at 390px neither the inbox nor the chat overflows sideways.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Mobile chat composer (390px)", "issues": ["The long placeholder 'Mensagem para o cliente (assinada como X | PulseZoom)' wraps in the 2-row textarea and its third line is cut in half. Consider a shorter placeholder on mobile, e.g. 'Assinada como X'."]},
+      {"screen": "Mobile sidebar (390px)", "issues": ["edit-signature-btn is hidden below md; only the avatar opens the dialog, and nothing hints that it can be clicked. It works, but users may not find it."]},
+      {"screen": "Inbox list", "issues": ["A resolved conversation still shows a green unread badge ('1') in Meus > Resolvido. Consider clearing unread on resolve or hiding the badge for resolved conversations."]},
+      {"screen": "Sign-in page", "issues": ["Clerk shows a 'Continuar com Google' button, but test_credentials.md says sign-in is email + password only (no Google). Check that the Clerk dashboard config matches."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/iter16_setup.py", "/app/backend/tests/test_iteration15_signature_resolved_sse.py"],
+  "action_items": [
+    "Optional: shorten the composer placeholder on mobile",
+    "Optional: hide or clear the unread badge on resolved conversations",
+    "Optional: check whether Google sign-in should be offered"
+  ],
+  "critical_code_review_comments": [
+    "ChatWorkspace scroll fix holds up: when two conversations have the same message count, the messages[0].conversation_id guard plus the scrolledConv ref open each one at the bottom.",
+    "ChatWorkspace forces a smooth scroll to the bottom whenever the message count grows, even if the agent has scrolled up to read history. That matches the spec here, but a 'new message' pill when the user is far from the bottom would be friendlier.",
+    "ChatWorkspace.jsx is about 360 lines and growing; the header, composer and message list could be split into their own components.",
+    "realtime.js: the 'reconnected' event fires only after a failed connection. Normal 8s reconnects rely on ?since= replay, which worked in testing."
+  ],
+  "updated_files": ["/app/tests/iter16_setup.py"],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Created 6 TEST_ conversations (TEST_ScrollA/B with 32 messages each, TEST_Meus_open/in_progress/pending/resolved) and deleted them by id afterwards, along with their messages. QA Admin signature_name was restored to '' and QA Member signature_name was unset, as originally.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Clerk tickets are single-use: rerun `python /app/tests/iter16_setup.py` (without --convs) before each browser session to refresh admin_token/ticket in /tmp/iter16.json. Use --convs to also create the TEST conversations. Never use networkidle."
+}
