@@ -18,7 +18,8 @@ TOK = dotenv_values("/tmp/qa_tokens.env")
 FAKE_JID = "5500000000016@s.whatsapp.net"
 CREATED_CONVS = []
 # Minimal Ogg page header bytes (content does not need to decode for the API)
-OGG = b"OggS\x00\x02" + b"\x00" * 20 + b"OpusHead" + b"\x01\x01" + b"\x00" * 64
+# Iteration 19: voice uploads are decoded/converted server-side, so use a real 2s webm/opus tone
+OGG = Path("/app/memory/tone.webm").read_bytes()
 
 
 def now():
@@ -67,12 +68,12 @@ class TestLocalVoice:
         m = r.json()
         assert m["attachment"]["kind"] == "audio"
         assert m["delivery"] == "local"
-        assert m["attachment"]["filename"] == "audio-1.ogg"
+        assert m["attachment"]["filename"].endswith(".ogg")
         assert mdb.wa_outbox.count_documents({"conversation_id": cid}) == 0
         g = s.get(f"{API}/media/{m['attachment']['file_id']}")
         assert g.status_code == 200
         assert g.headers["content-type"].startswith("audio/ogg")
-        assert g.content == OGG
+        assert g.content[:4] == b"OggS"
         assert "inline" in g.headers.get("content-disposition", "")
         # appears in conversation messages
         res = s.get(f"{API}/conversations/{cid}/messages").json()
@@ -110,12 +111,12 @@ class TestPairedOutbox:
         assert r.status_code == 200
         assert r.json()["delivery"] == "queued"
         assert job is not None
-        assert job["voice"] is True and job["seconds"] == 3
+        assert job["voice"] is True and job["seconds"] == 2  # server-computed duration
         assert job["status"] in ("queued", "failed", "sending")
         assert job["jid"] == FAKE_JID
         assert job["attachment"]["kind"] == "audio"
 
-    @pytest.mark.parametrize("sent,expected", [("99999", 3600), ("-5", 0)])
+    @pytest.mark.parametrize("sent,expected", [("99999", 2), ("-5", 2)])  # client seconds ignored now
     def test_seconds_clamped(self, s, sent, expected):
         cid = make_conv(FAKE_JID)
         mdb.wa_connection.update_one({"_id": "singleton"}, {"$set": {"paired": True}})
@@ -159,7 +160,6 @@ class TestVoiceNonAudio:
         finally:
             mdb.wa_connection.update_one({"_id": "singleton"}, {"$set": {"paired": False}})
             mdb.wa_outbox.delete_many({"conversation_id": cid})
-        assert r.status_code == 200, r.text
-        assert r.json()["attachment"]["kind"] != "audio"
-        assert job is not None
-        assert job["voice"] is False
+        # Iteration 19: voice=true now means "decode as audio" -> non-audio file is rejected
+        assert r.status_code == 422, r.text
+        assert job is None

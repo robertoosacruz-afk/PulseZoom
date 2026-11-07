@@ -1,0 +1,33 @@
+{
+  "summary": "I tested the voice-note silent-audio fix on the backend and in the UI. This time the checks decode the actual audio to confirm it has sound. BACKEND (17 pytest tests, all pass): /app/memory/tone.webm with voice=true returns 200 with content_type audio/ogg, filename audio-<ts>.ogg and kind audio. The file downloaded from /api/media decodes with PyAV as format ogg, codec opus, mono, 48 kHz, 2.0s, peak 0.31 (the source peak is 0.31, so nothing is lost). A silent webm generated with PyAV returns 422 with the 'sem som' message and no message is stored. Garbage bytes and an empty file return 422 'Não foi possível ler o áudio gravado'. A non-voice upload is stored byte-for-byte unchanged. A Safari-style audio/mp4 (AAC) file converts to audible Ogg/Opus. With paired temporarily set to true, the outbox job has voice=True, seconds=2 (the server's value; the client sent 99) and attachment content_type audio/ogg. FRONTEND (Playwright, desktop 1920 and mobile 390): I faked the mic with a getUserMedia stub that plays a 440 Hz tone. I could not use Chromium's fake-device flags: the automation tool cannot pass browser launch flags and Playwright is not installed locally. Chromium picked audio/webm;codecs=opus and the requested constraints were echoCancellation, noiseSuppression and autoGainControl. Recording ~3s: the timer showed 0:03, the send button was hidden while recording, and the mic tracks were ended after stop. The voice-preview blob decoded in the page with peak 0.51 and duration 3.24s, so it is not silent. Sending showed the toast 'Áudio enviado' and one new attachment-audio bubble. The stored /api/media file decoded in the browser with peak 0.51, duration 3.24s, mono; in the DB its content_type is audio/ogg. With a silent stream (gain 0) the backend returned 422, the toast showed the full 'sem som' message, the preview stayed, and discard returned to idle with the send button back. Switching conversation while recording removed the panel and ended the mic tracks. The mic is disabled in Nota interna. On mobile 390px the send button is inside the viewport (x=337, w=32) and sending works. All TEST data was deleted and paired=false was confirmed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/attachments", "issue": "Behaviour change: voice=true with a non-audio file (e.g. a PDF) now returns 422 'Não foi possível ler o áudio gravado'. In iteration 17 it was stored with voice forced to false. The UI only sends voice=true for recordings, so this is acceptable. I updated the old regression test to match."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Voice preview", "issues": ["The preview duration label is the wall-clock time rounded. A 2.2s silent clip showed 0:03 because of the click delay. Cosmetic only; the server computes the real duration for WhatsApp."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration19_voice_audible.py", "/app/backend/tests/test_iteration16_voice_notes.py", "/app/test_reports/pytest/pytest_iter19.xml"],
+  "action_items": [
+    "Optional: detect silence on the client (e.g. an AnalyserNode level meter while recording) so the user sees a 'sem som' warning before sending, not only after the 422.",
+    "Optional: test on a real Android Chrome or Safari device, since automated tests can only fake the mic."
+  ],
+  "critical_code_review_comments": [
+    "voice.py is correct: it decodes any container, resamples to s16 mono 48k, encodes libopus at 32 kbps in Ogg, detects silence by peak (< 0.003, about -50 dBFS) and computes the duration from the sample count. The server duration overrides the client's seconds value, which is good.",
+    "In voice.py the peak is not measured on the frames flushed by resampler.resample(None). This is negligible.",
+    "server.py send_attachment reads up to 50 MB into memory and converts in asyncio.to_thread, so the event loop is not blocked. A 10-minute limit at about 32 kbps is far below 50 MB.",
+    "Test cleanup removes the db.files docs but not the stored objects (same pattern as earlier iterations)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration19_voice_audible.py", "/app/backend/tests/test_iteration16_voice_notes.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "I created TEST conversations (TEST_Voice19 in pytest; TEST_VoiceUI_A and TEST_VoiceUI_B for the UI) and deleted them by id with their messages, files docs and outbox jobs. wa_connection.paired was restored to false.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Parse the TOKEN/TICKET output of seed_test_session.py into /tmp/qa_tokens.env as ADMIN_TOKEN, ADMIN_TICKET, MEMBER_TOKEN, MEMBER_TICKET. Each ticket can be used only once, so re-run the seed for every new browser login. Run pytest with -n 0. Voice uploads must now be real decodable audio; use /app/memory/tone.webm. To fake the mic in the UI, stub getUserMedia in an init script with AudioContext, an OscillatorNode and a MediaStreamDestination (gain 0 gives a silent stream). Decode in the page with AudioContext.decodeAudioData; for /api/media add a Bearer token from Clerk.session.getToken()."
+}
