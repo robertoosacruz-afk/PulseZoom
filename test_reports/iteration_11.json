@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration 11. All 7 requested items work. (1) Single-owner lease (tests/wa_lease_check.py, 9 of 9 checks): when wa_lease was overwritten with pod='other-pod' and expiry +5min, the log showed 'lost WhatsApp ownership' within 10s. POST /api/whatsapp/start then left its command 'queued' for 25s, wa_connection was not changed by the bridge, and the foreign lease was not overwritten. After expires_at was set in the past, the log showed 'now owns the WhatsApp connection', the same POD got the lease back, and the queued command ran (status done with this pod), which led to waiting_qr. (2) GET /whatsapp/connection, computed from the DB: paired with a fresh heartbeat gives 'connected' with qr_image null. Paired with a stale (120s) or missing heartbeat gives 'reconnecting' with no QR. Unpaired with a stale (3 min) waiting_qr or connecting status gives 'disconnected' with no QR. Unpaired with a fresh waiting_qr still shows the QR. qr_code, backup_path and install_id are not exposed. UI /conexao: 'WhatsApp Conectado', then 'WhatsApp conectado — reconectando…', with 0 generate-qr-btn and 0 QR images. After restore the generate button is back. (3) Outbox: text and attachment on a conversation with customer_jid return delivery 'queued' and create a wa_outbox job (jid, text, or attachment.file_id and caption) linked by message_id. A conversation without a jid returns 'local' with no job, and a note creates no job. A job with created_at 11 min old was marked failed and its message delivery 'failed' within one tick, while a fresh job stayed queued. UI shows 'Enviando…' (delivery-queued) on the queued bubble at all 5 widths. (4) Layout: at 390, 768 and 900 one pane opens with chat-back-btn and the list hidden. At 1280 and 1920 there are two panes. No horizontal overflow. Composer width is 140/342/474/470/1110px. At 390 the toolbar wraps: ai-suggest-btn (x=76) can be clicked, the tone select was changed to Empático, and a real AI suggestion came back. Back returns to the list. (5) pending+status=resolved returns no resolved conversations. pending+open and pending+in_progress filter correctly. (6) Equipe: QA Tester and robertoosacruz show as 'Administrador' first, then roberto1706 as 'Atendente'. Sorting is done on the client, and the /api/team order is not sorted. (7) Hot reload: after touch server.py, the old process shut down (state disconnected, lease released), the new process started and 'now owns' was logged about 1.2s after shutdown, with a new POD id in wa_lease.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "wa_bridge._drain_outbox / _expire_outbox", "issue": "A job is set to 'sending' before the send. If the owner pod crashes or restarts mid-send, the job stays 'sending' forever: _expire_outbox only matches status 'queued', so the message shows 'Enviando…' forever. Also expire 'sending' jobs older than OUTBOX_MAX_AGE, or re-queue them."},
+      {"endpoint": "POST /api/conversations/{id}/messages|attachments", "issue": "A message is queued even when WhatsApp is not paired or connected. The attendant sees 'Enviando…' for up to 10 min, then 'failed'. Consider failing at once, or warning, when wa_connection.paired is false."},
+      {"endpoint": "wa_commands / wa_outbox collections", "issue": "Done, sent and failed docs are never cleaned up, so they grow without limit. Consider a TTL index."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/conexao (connected/reconnecting)", "issues": ["The header still says 'Escaneie o QR Code…' while connected.", "The help text says the backup runs 'a cada 2 minutos', but the code uses 60s (BACKUP_INTERVAL and watchdog) (cosmetic)."]},
+      {"screen": "Chat 390px", "issues": ["The composer textarea is only 140px wide and the placeholder 'Mensagem para o cliente (Enter para enviar)' is clipped. Use an icon-only Enviar button below sm.", "The chat header takes 3 rows (about 140px)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration11_lease_outbox.py", "/app/backend/tests/wa_lease_check.py", "/app/test_reports/pytest/iteration11.xml"],
+  "action_items": [
+    "Recover or expire wa_outbox jobs stuck in 'sending' after a pod crash.",
+    "(Optional) Do not queue outbound messages when WhatsApp is not paired, or warn the user.",
+    "(Optional) Add TTL cleanup for wa_commands and wa_outbox, and fix the /conexao header and the '2 minutos' text."
+  ],
+  "critical_code_review_comments": [
+    "_expire_outbox ignores 'sending' jobs (see minor issue).",
+    "On taking ownership the local session file is deleted and restored from the shared backup. If the old owner's final backup failed (15s timeout), a newer session is lost. This is acceptable, but log a warning when backup_at is old.",
+    "Lease expiry compares ISO strings. This works only because every writer uses UTC isoformat with +00:00. Keep it consistent, or store BSON dates.",
+    "server.py is about 1000 lines; consider splitting it into routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration11_lease_outbox.py", "/app/backend/tests/wa_lease_check.py", "/app/frontend/src/components/ChatWorkspace.jsx (added data-testid='tone-select' to the tone SelectTrigger)"],
+  "success_rate": {"backend": "100% (14/14 pytest + 9/9 lease checks)", "frontend": "100%"},
+  "seed_data_creation": "None kept. The TEST_ conversations, messages, wa_outbox jobs and file records were deleted by id. The test wa_commands doc was deleted. Final state: wa_connection paired=false and disconnected (restored), wa_lease owned by the current backend process, 0 queued commands, 0 outbox jobs, no TEST_ conversations.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "wa_lease_check.py simulates a 2nd replica (it takes about 60s and refuses to run if paired). It ends with the bridge in waiting_qr because the queued 'start' runs. Afterwards, touch /app/backend/server.py to hot-reload, which resets the state to disconnected and re-acquires the lease. The UI tests used helper scripts in /tmp/it11 (setup.py, wa_toggle.py, cleanup.py). The browser cookie session_token is the QA token. Run pytest with -n 0."
+}

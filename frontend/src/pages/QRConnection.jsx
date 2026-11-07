@@ -53,8 +53,9 @@ export default function QRConnection() {
             <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Integração WhatsApp</p>
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Conectar número da empresa</h1>
             <p className="text-sm text-slate-400 mt-2 max-w-xl">
-              Escaneie o QR Code com o WhatsApp do número oficial da empresa. Após conectado, todas as conversas
-              chegam no inbox compartilhado da sua equipe.
+              {state.status === "connected" || state.status === "reconnecting"
+                ? "O número da empresa está conectado. Todas as conversas chegam no inbox compartilhado da sua equipe."
+                : "Escaneie o QR Code com o WhatsApp do número oficial da empresa. Após conectado, todas as conversas chegam no inbox compartilhado da sua equipe."}
             </p>
           </div>
           <Badge variant="outline" className="bg-amber-500/10 border-amber-500/30 text-amber-300 py-1.5 px-3 rounded-full">
@@ -143,7 +144,7 @@ export default function QRConnection() {
             <div className="mt-6 text-xs text-slate-500 leading-relaxed border-t border-white/[0.06] pt-4">
               A conexão funciona como o WhatsApp Web: o celular precisa ter internet de vez em quando.
               Por ser uma conexão não oficial, envios em massa podem levar o WhatsApp a bloquear o número.
-              Uma cópia da conexão é salva na nuvem a cada 2 minutos, então ela volta sozinha se o sistema reiniciar
+              Uma cópia da conexão é salva na nuvem a cada minuto, então ela volta sozinha se o sistema reiniciar
               ou for publicado de novo. Só é preciso escanear outra vez se você desconectar aqui ou pelo celular.
             </div>
           </aside>

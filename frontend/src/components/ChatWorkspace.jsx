@@ -286,7 +286,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             </DropdownMenu>
 
             <Select value={tone} onValueChange={setTone}>
-              <SelectTrigger className="h-8 w-[130px] text-xs bg-transparent border-white/[0.08]"><SelectValue /></SelectTrigger>
+              <SelectTrigger data-testid="tone-select" className="h-8 w-[130px] text-xs bg-transparent border-white/[0.08]"><SelectValue /></SelectTrigger>
               <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100">
                 {["Profissional", "Empático", "Direto e Objetivo", "Foco em Vendas"].map((t) => (
                   <SelectItem key={t} value={t}>{t}</SelectItem>
@@ -313,11 +313,11 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           <Textarea data-testid="composer-input" value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             rows={2}
-            placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : "Mensagem para o cliente (Enter para enviar)"}
+            placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : "Mensagem para o cliente"}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
           <Button data-testid="send-btn" onClick={send}
-            className={`h-11 px-4 font-semibold ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>
-            <Send className="h-4 w-4 mr-1.5" /> Enviar
+            className={`h-11 px-3 sm:px-4 font-semibold shrink-0 ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>
+            <Send className="h-4 w-4 sm:mr-1.5" /><span className="hidden sm:inline">Enviar</span>
           </Button>
         </div>
       </div>

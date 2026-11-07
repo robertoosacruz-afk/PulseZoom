@@ -216,7 +216,7 @@ class WhatsAppBridge:
     async def _run_commands(self) -> None:
         while True:
             cmd = await db.wa_commands.find_one_and_update(
-                {"status": "queued"}, {"$set": {"status": "done", "done_at": now_iso(), "pod": POD_ID}},
+                {"status": "queued"}, {"$set": {"status": "done", "done_at": now_iso(), "finished_at": datetime.now(timezone.utc), "pod": POD_ID}},
                 sort=[("created_at", 1)])
             if not cmd:
                 return
@@ -229,8 +229,8 @@ class WhatsAppBridge:
 
     async def _expire_outbox(self) -> None:
         cutoff = (datetime.now(timezone.utc) - OUTBOX_MAX_AGE).isoformat()
-        async for job in db.wa_outbox.find({"status": "queued", "created_at": {"$lt": cutoff}}, {"message_id": 1}):
-            await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": "failed"}})
+        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1}):
+            await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": "failed", "finished_at": datetime.now(timezone.utc)}})
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": "failed"}})
 
     async def _outbox_loop(self) -> None:
@@ -257,7 +257,7 @@ class WhatsAppBridge:
                         delivery = "sent" if await self.send_text(job["jid"], job["text"]) else "failed"
             except Exception:
                 log.exception("outbox send failed")
-            await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso()}})
+            await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso(), "finished_at": datetime.now(timezone.utc)}})
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": delivery}})
 
     async def _send_stored_file(self, job: dict) -> str:

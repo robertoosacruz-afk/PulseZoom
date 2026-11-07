@@ -519,6 +519,10 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
     return msg_out(doc)
 
 
+async def wa_paired() -> bool:
+    return bool((await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}).get("paired"))
+
+
 async def get_conv_or_404(conv_id: str) -> dict:
     conv = await db.conversations.find_one({"_id": conv_id})
     if not conv:
@@ -532,6 +536,8 @@ async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_
     if body.kind == "note":
         return await record_outbound(conv, user, body.text, "note")
     if conv.get("customer_jid"):
+        if not await wa_paired():
+            return await record_outbound(conv, user, body.text, "attendant", delivery="failed")
         msg = await record_outbound(conv, user, body.text, "attendant", delivery="queued")
         await enqueue_text(conv_id, msg["id"], conv["customer_jid"], body.text)
         return msg
@@ -550,6 +556,8 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
     filename = file.filename or "arquivo"
     attachment = await save_file(file.file, filename, file.content_type, uploaded_by=str(user["_id"]))
     if conv.get("customer_jid"):
+        if not await wa_paired():
+            return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")
         msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued")
         await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, caption)
         return msg
@@ -932,6 +940,9 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("name", ASCENDING)], name="name"),
         IndexModel([("client_type", ASCENDING)], name="client_type"),
     ],
+    # finished queue items are removed after 7 days (TTL on a BSON date field)
+    "wa_outbox": [IndexModel([("finished_at", ASCENDING)], name="finished_ttl", expireAfterSeconds=7 * 86400)],
+    "wa_commands": [IndexModel([("finished_at", ASCENDING)], name="finished_ttl", expireAfterSeconds=7 * 86400)],
 }
 
 
