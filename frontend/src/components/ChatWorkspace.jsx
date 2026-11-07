@@ -68,14 +68,15 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
     api.get("/team").then((r) => setTeam(r.data));
     api.get("/quick-replies").then((r) => setQuick(r.data));
   }, []);
-  const stickBottom = useRef(true);
-  useEffect(() => { stickBottom.current = true; }, [conversationId]);
+  const scrolledConv = useRef(null);
+  const prevLen = useRef(0);
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !messages.length) return;
-    if (stickBottom.current) { el.scrollTop = el.scrollHeight; stickBottom.current = false; }
-    else el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [messages.length, conversationId]);
+    if (!el || !messages.length || messages[0].conversation_id !== conversationId) return;
+    if (scrolledConv.current !== conversationId) { el.scrollTop = el.scrollHeight; scrolledConv.current = conversationId; }
+    else if (messages.length > prevLen.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    prevLen.current = messages.length;
+  }, [messages, conversationId]);
   // media that finishes loading after the first paint must not leave the chat above the last message
   const onMediaLoad = () => {
     const el = scrollRef.current;
