@@ -20,9 +20,13 @@ export default function AppShell({ children }) {
   const navigate = useNavigate();
   const onLogout = async () => { await logout(); navigate("/login"); };
   const toggleAvailable = async (available) => {
-    const r = await api.post("/me/availability", { available });
-    setUser(r.data);
-    toast(available ? "Você está disponível para novas conversas" : "Você não receberá novas conversas automáticas");
+    try {
+      const r = await api.post("/me/availability", { available });
+      setUser(r.data);
+      toast(available ? "Você está disponível para novas conversas" : "Você não receberá novas conversas automáticas");
+    } catch {
+      toast.error("Não foi possível mudar sua disponibilidade");
+    }
   };
 
   return (

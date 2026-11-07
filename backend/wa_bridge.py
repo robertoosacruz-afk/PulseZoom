@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -81,9 +82,17 @@ class WhatsAppBridge:
                 await c.disconnect()
             except Exception as e:
                 log.warning("disconnect error: %s", e)
+            task = getattr(c, "connect_task", None)
+            if task and not task.done():
+                task.cancel()  # signals the Go core to stop so the worker thread can exit
+                try:
+                    await asyncio.wait_for(task, 5)
+                except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                    pass
         if logout and os.path.exists(SESSION_PATH):
             os.remove(SESSION_PATH)
-        await set_state(status="disconnected", qr_code=None)
+        extra = {"paired": False, "phone": None, "device": None} if logout else {}
+        await set_state(status="disconnected", qr_code=None, **extra)
 
     # ---------- events ----------
     async def _on_qr(self, _c, data: bytes) -> None:
@@ -94,7 +103,7 @@ class WhatsAppBridge:
 
     async def _on_connected(self, c, _ev) -> None:
         self.connected = True
-        fields = {"status": "connected", "qr_code": None, "connected_at": now_iso()}
+        fields = {"status": "connected", "qr_code": None, "connected_at": now_iso(), "paired": True}
         try:
             me = await c.get_me()
             fields["phone"] = f"+{me.JID.User}"
@@ -120,10 +129,13 @@ class WhatsAppBridge:
             if media:
                 kind, filename, mime, caption = media
                 text = text or caption or ""
-                data = await c.download_any(m)
-                if data:
-                    attachment = await save_file(data, filename, mime)
-                    attachment["kind"] = kind
+                suffix = "." + filename.rsplit(".", 1)[-1]
+                with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+                    await c.download_any(m, path=tmp.name)
+                    with open(tmp.name, "rb") as fh:
+                        if os.fstat(fh.fileno()).st_size:
+                            attachment = await save_file(fh, filename, mime)
+                            attachment["kind"] = kind
             if not text and not attachment:
                 return
             chat = src.Chat
@@ -152,7 +164,8 @@ class WhatsAppBridge:
         conv = await db.conversations.find_one({"customer_jid": jid})
         if not conv:
             conv_id, _ = await ingest_customer_message(
-                text="[Ligação recebida]", phone=f"+{caller.User}" if caller.Server == "s.whatsapp.net" else "", jid=jid)
+                text="[Ligação recebida]", phone=f"+{caller.User}" if caller.Server == "s.whatsapp.net" else "", jid=jid,
+                allow_auto_reply=False)
         else:
             conv_id = conv["_id"]
         await store_system_message(conv_id, "Ligação recusada automaticamente.", author="system")

@@ -36,9 +36,13 @@ export default function QRConnection() {
   };
 
   const disconnect = async () => {
-    await api.post("/whatsapp/logout");
-    await refresh();
-    toast("Número desconectado");
+    try {
+      await api.post("/whatsapp/logout");
+      await refresh();
+      toast("Número desconectado");
+    } catch {
+      toast.error("Não foi possível desconectar");
+    }
   };
 
   return (

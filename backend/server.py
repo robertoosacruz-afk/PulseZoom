@@ -19,7 +19,8 @@ from fastapi import FastAPI, APIRouter, Cookie, Response, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ASCENDING, DESCENDING, IndexModel
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+from zoneinfo import ZoneInfo
 
 from core import client, db, now_iso, new_id
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
@@ -199,9 +200,10 @@ async def set_availability(body: AvailabilityBody, user=Depends(current_user)):
 async def whatsapp_status(user=Depends(current_user)):
     doc = await db.wa_connection.find_one({"_id": "singleton"}) or {"status": "disconnected"}
     doc.pop("_id", None)
+    qr = doc.pop("qr_code", None)
+    doc.pop("battery", None)
     if doc.get("status") == "connected" and not bridge.connected:
         doc["status"] = "connecting" if bridge.client else "disconnected"
-    qr = doc.get("qr_code")
     doc["qr_image"] = segno.make(qr, error="l").png_data_uri(scale=8, border=2) if qr else None
     return doc
 
@@ -389,6 +391,7 @@ async def get_media(file_id: str, user=Depends(current_user)):
 
 @api.post("/conversations/{conv_id}/assign")
 async def assign(conv_id: str, body: AssignBody, user=Depends(current_user)):
+    await get_conv_or_404(conv_id)
     target = None
     name = None
     if body.user_id:
@@ -406,6 +409,7 @@ async def assign(conv_id: str, body: AssignBody, user=Depends(current_user)):
 
 @api.post("/conversations/{conv_id}/status")
 async def set_status(conv_id: str, body: StatusBody, user=Depends(current_user)):
+    await get_conv_or_404(conv_id)
     patch = {"status": body.status}
     if body.status == "resolved":
         patch["resolved_at"] = now_iso()
@@ -415,12 +419,14 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(current_user))
 
 @api.post("/conversations/{conv_id}/tags")
 async def add_tag(conv_id: str, body: TagBody, user=Depends(current_user)):
+    await get_conv_or_404(conv_id)
     await db.conversations.update_one({"_id": conv_id}, {"$addToSet": {"tags": body.tag}})
     return {"ok": True}
 
 
 @api.delete("/conversations/{conv_id}/tags/{tag}")
 async def remove_tag(conv_id: str, tag: str, user=Depends(current_user)):
+    await get_conv_or_404(conv_id)
     await db.conversations.update_one({"_id": conv_id}, {"$pull": {"tags": tag}})
     return {"ok": True}
 
@@ -462,6 +468,24 @@ class BusinessHours(BaseModel):
     timezone: str = "America/Sao_Paulo"
     days: List[DaySchedule]
     message: str = Field(min_length=1)
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_tz(cls, v: str) -> str:
+        try:
+            ZoneInfo(v)
+        except Exception:
+            raise ValueError("Fuso horário inválido")
+        return v
+
+    @field_validator("days")
+    @classmethod
+    def valid_days(cls, v: List[DaySchedule]) -> List[DaySchedule]:
+        if sorted(d.day for d in v) != list(range(7)):
+            raise ValueError("Informe os 7 dias da semana")
+        if any(d.open and d.start >= d.end for d in v):
+            raise ValueError("O início precisa ser antes do fim")
+        return v
 
 
 class CallSettings(BaseModel):
@@ -728,7 +752,8 @@ async def init_storage_bg():
 
 
 async def autostart_whatsapp():
-    if os.path.exists(os.environ["WA_SESSION_DB"]):
+    state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
+    if state.get("paired") and os.path.exists(os.environ["WA_SESSION_DB"]):
         try:
             await bridge.start()
         except Exception:

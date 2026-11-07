@@ -3,16 +3,26 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { Shuffle, Clock, PhoneOff, Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 const DAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
+const TIMES = [...Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`), "23:59"];
+
+const TimeSelect = ({ value, onChange, testId }) => (
+  <Select value={value} onValueChange={onChange}>
+    <SelectTrigger data-testid={testId} className="h-8 w-24 bg-[#111622] border-white/[0.08] text-xs"><SelectValue /></SelectTrigger>
+    <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100 max-h-64">
+      {(TIMES.includes(value) ? TIMES : [value, ...TIMES]).map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+    </SelectContent>
+  </Select>
+);
 
 const Card = ({ icon: Icon, title, desc, toggle, children, testId }) => (
-  <section data-testid={testId} className="bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-6">
+  <section data-testid={testId} className="bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-4 sm:p-6">
     <div className="flex items-start justify-between gap-4">
       <div className="flex gap-3">
         <div className="h-9 w-9 rounded-lg bg-emerald-500/10 grid place-items-center shrink-0"><Icon className="h-4 w-4 text-emerald-400" /></div>
@@ -55,14 +65,14 @@ function HoursCard({ value, onChange }) {
       toggle={<Switch data-testid="hours-toggle" checked={value.enabled} onCheckedChange={(v) => onChange({ ...value, enabled: v })} />}>
       <div className="space-y-2">
         {value.days.map((d) => (
-          <div key={d.day} data-testid={`day-row-${d.day}`} className="flex flex-wrap items-center gap-3 rounded-lg bg-[#0A0D14]/60 border border-white/[0.05] px-3 py-2">
+          <div key={d.day} data-testid={`day-row-${d.day}`} className="flex flex-wrap items-center gap-2 sm:gap-3 rounded-lg bg-[#0A0D14]/60 border border-white/[0.05] px-2 sm:px-3 py-2">
             <Switch data-testid={`day-open-${d.day}`} checked={d.open} onCheckedChange={(v) => setDay(d.day, { open: v })} />
             <span className="w-20 text-sm">{DAY_NAMES[d.day]}</span>
             {d.open ? (
               <div className="flex items-center gap-2 text-xs text-slate-400">
-                <Input data-testid={`day-start-${d.day}`} type="time" value={d.start} onChange={(e) => setDay(d.day, { start: e.target.value })} className="h-8 w-28 bg-[#111622] border-white/[0.08]" />
+                <TimeSelect testId={`day-start-${d.day}`} value={d.start} onChange={(v) => setDay(d.day, { start: v })} />
                 até
-                <Input data-testid={`day-end-${d.day}`} type="time" value={d.end} onChange={(e) => setDay(d.day, { end: e.target.value })} className="h-8 w-28 bg-[#111622] border-white/[0.08]" />
+                <TimeSelect testId={`day-end-${d.day}`} value={d.end} onChange={(v) => setDay(d.day, { end: v })} />
               </div>
             ) : <span className="text-xs text-slate-500">Fechado</span>}
           </div>
@@ -88,8 +98,10 @@ function CallsCard({ value, onChange }) {
 
 export default function Settings() {
   const [s, setS] = useState(null);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { api.get("/settings").then((r) => setS(r.data)); }, []);
+  const load = () => { setLoadError(false); api.get("/settings").then((r) => setS(r.data)).catch(() => setLoadError(true)); };
+  useEffect(load, []);
 
   const save = async () => {
     if (!s.business_hours.message.trim() || !s.calls.message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
@@ -99,13 +111,24 @@ export default function Settings() {
       const r = await api.put("/settings", s);
       setS(r.data);
       toast.success("Configurações salvas");
-    } catch { toast.error("Não foi possível salvar"); } finally { setSaving(false); }
+    } catch (e) {
+      const d = e.response?.data?.detail;
+      toast.error(Array.isArray(d) ? d[0]?.msg?.replace("Value error, ", "") : "Não foi possível salvar");
+    } finally { setSaving(false); }
   };
+
+  if (loadError)
+    return (
+      <div className="p-10 text-sm text-slate-400" data-testid="settings-load-error">
+        Não foi possível carregar as configurações.{" "}
+        <button onClick={load} className="text-emerald-400 underline">Tentar de novo</button>
+      </div>
+    );
 
   if (!s) return <div className="p-10 text-slate-400 text-sm">Carregando…</div>;
   return (
     <div className="h-full overflow-y-auto">
-      <div className="max-w-4xl mx-auto px-6 sm:px-10 py-10">
+      <div className="max-w-4xl mx-auto px-3 sm:px-10 py-10">
         <div className="flex items-end justify-between flex-wrap gap-4">
           <div>
             <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Automação</p>

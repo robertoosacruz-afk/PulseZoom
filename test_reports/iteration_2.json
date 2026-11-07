@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 2 tested the backend and frontend of the new features. Backend: 21 of 22 pytest cases pass (/app/backend/tests/test_iteration2_automation.py, run with -n 0 because it changes global settings). These pass: the real neonize QR flow (start -> waiting_qr with a qr_image PNG data URI; logout -> disconnected -> start again -> new QR), settings defaults, PUT validation and persistence, the availability toggle (shown in /auth/me and /team), auto-distribution (round_robin cycles in created_at order, least_busy always picks a user with the minimum load, unavailable users are never picked, distribution disabled leaves conversations unassigned), business hours (closed -> bot auto reply stored and sent only once per 12h; open -> no reply), attachments for image/video/audio/pdf (correct kind, size and delivery 'local'; /api/media returns the exact bytes and content type, 401 without the cookie, 404 for an unknown id), text and note messages, simulate into a conversation with customer_jid -> 400, and regression (quick replies, tags, status, assign, metrics, AI suggest via the real LLM). The one failure: PUT /api/settings accepts an invalid timezone, and after that every inbound message returns 500. Frontend: everything requested works. The Conexão page shows the real QR image and status text and the regenerate button works. In Configurações all toggles, radios, day switches, time inputs and messages work, the 'Configurações salvas' toast appears, values persist after reload, and the client-side checks for empty messages and start>=end work. The availability toggle switches the label between Disponível and Indisponível. In the Inbox, 'Simular msg' shows the toast with the assignee name plus the out-of-hours toast, the bot bubble shows 'Mensagem automática', the image preview loads (naturalWidth 120), the PDF card shows, a text send works, and the quick reply and AI suggestion features still work.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/settings", "issue": "business_hours.timezone is not validated. Saving 'Not/AZone' returns 200, and then POST /api/conversations/simulate (and the real WhatsApp ingest) fails with 500 ZoneInfoNotFoundError in automation.is_open_now. The customer message and conversation are inserted before the crash. Fix: validate the timezone with ZoneInfo in a Pydantic validator, or fall back safely in is_open_now."},
+      {"endpoint": "PUT /api/settings", "issue": "business_hours.days is not checked for exactly 7 unique days 0..6, and start<end is not enforced on the server (only in the UI)."},
+      {"endpoint": "wa_bridge._on_call", "issue": "For a call from an unknown number, ingest_customer_message('[Ligação recebida]') can trigger an out-of-hours auto reply. The reply text is thrown away (returned as `_`) but last_auto_reply_at is still set, so the customer's real message within the next 12h gets no out-of-hours reply."},
+      {"endpoint": "GET /api/whatsapp/connection", "issue": "Returns the raw qr_code string plus old fields left over from the previous mock in the wa_connection doc (battery: 94, device: 'iPhone 15 Pro', phone '+55 (11) 98765-4321'). These could show as phone/device after connecting if get_me fails. Clear the leftover mock fields once."},
+      {"endpoint": "wa_bridge._on_message", "issue": "download_any loads the whole media into memory. Large videos or documents (up to 2GB) could exhaust memory."},
+      {"endpoint": "POST /conversations/{id}/assign|status|tags", "issue": "Return 200 for a conversation id that does not exist (no 404)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Configurações", "issues": ["The day start/end fields use the browser's native <input type=time>, which shows a 12h AM/PM format (e.g. '06:00 PM') in a PT-BR app. Use a 24h picker or HH:MM select.", "The page has no error state if GET /settings fails; it stays on 'Carregando…' forever."]},
+      {"screen": "Inbox chat header", "issues": ["Sonner toasts at top-right cover the status/assign buttons in the chat header for a few seconds."]},
+      {"screen": "AppShell / Conexão", "issues": ["The availability toggle and the disconnect button have no try/catch, so they fail silently on an API error."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration2_automation.py", "/app/test_reports/pytest/pytest_results_iter2.xml"],
+  "action_items": [
+    "Validate business_hours.timezone (ZoneInfo) in SettingsIn and/or make is_open_now tolerant of a bad timezone.",
+    "Validate days (7 unique days 0..6, start<end) on the server.",
+    "In _on_call, don't consume the out-of-hours cooldown when the auto reply isn't sent (or send it).",
+    "Remove the leftover mock fields (battery/device/phone) from wa_connection; consider not returning raw qr_code.",
+    "Optional: show the Settings times in 24h format, and add an error state for loading settings."
+  ],
+  "critical_code_review_comments": [
+    "automation.pick_attendant counts load with one count_documents call per user (N+1). This is fine for small teams; use an aggregate if the team grows.",
+    "Round robin uses a non-atomic read-then-write on rr_state, so concurrent inbound messages can assign to the same user.",
+    "server.py is 766 lines (over 700). Consider splitting the routes into modules.",
+    "Pairing, real inbound WhatsApp messages and call rejection were reviewed in the code only; they cannot be tested without a phone. The logic looks sound (filters groups, own messages and broadcasts; dedupes by wa_id; rejects the call, then sends the message with a 10 min cooldown)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration2_automation.py", "/app/backend/tests/__init__.py"],
+  "success_rate": {"backend": "95% (21/22)", "frontend": "100% of requested flows"},
+  "test_credentials": "Cookie session_token=test-token (user test-user). Reseed: python /app/scripts/seed_test_session.py",
+  "seed_data_creation": "TEST_ users were inserted into Mongo for the distribution tests and deleted afterwards. All TEST_ conversations, messages and file records I created were deleted. Settings were restored to the defaults (an rr_state doc remains). Objects uploaded to object storage stay there (there is no delete API). The TEST_Bia and TEST_Doc conversations already existed (created by the main agent) and were left untouched. Some TEST_ conversations were temporarily auto-assigned to the real user Roberto Cruz through distribution and then deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the pytest file serially: pytest tests/test_iteration2_automation.py -n 0. It saves and restores the settings. The WhatsApp bridge is left in waiting_qr after the test. ffmpeg is missing, so native video/audio sending falls back to sending as a document."
+}

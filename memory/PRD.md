@@ -22,7 +22,15 @@
 - CRUD respostas rápidas; Dashboard de métricas; Página de equipe
 - Dados demo: 5 conversas + 4 respostas rápidas
 
+## Implementado — iteração 2
+- WhatsApp REAL via QR (neonize/whatsmeow dentro do FastAPI, sessão em /app/backend/data, reconecta sozinho se pareado)
+- Recebe/envia texto, fotos, vídeos, áudios e documentos (Object Storage, limite 2 GB = limite do WhatsApp). Sem ffmpeg: vídeo/áudio enviados viram documento se o envio nativo falhar
+- Distribuição automática (menos conversas abertas OU rodízio) entre atendentes "Disponíveis" (toggle na barra lateral)
+- Horário de atendimento editável com resposta automática (1x a cada 12h por conversa)
+- Bloqueio de ligações: recusa e envia aviso (1x a cada 10 min por contato)
+- Página Configurações
+
 ## Backlog
-- P0: Bridge real WhatsApp (whatsapp-web.js/Baileys) em Node chamando /api/conversations/simulate e enviando mensagens de saída
-- P1: Envio de mídia/anexos; tempo real via WebSocket; painel de detalhes do cliente
-- P2: Distribuição automática (round-robin), horário de atendimento, pesquisa de satisfação
+- P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
+- P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis
+- Observação: em produção o disco pode ser recriado a cada publicação → pode ser preciso escanear o QR de novo

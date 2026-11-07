@@ -39,7 +39,11 @@ async def save_settings(data: dict) -> dict:
 
 
 def is_open_now(bh: dict, at: datetime | None = None) -> bool:
-    local = (at or datetime.now(timezone.utc)).astimezone(ZoneInfo(bh.get("timezone") or "America/Sao_Paulo"))
+    try:
+        tz = ZoneInfo(bh.get("timezone") or "America/Sao_Paulo")
+    except Exception:
+        tz = ZoneInfo("America/Sao_Paulo")
+    local = (at or datetime.now(timezone.utc)).astimezone(tz)
     day = next((d for d in bh["days"] if d["day"] == local.weekday()), None)
     if not day or not day.get("open"):
         return False
@@ -80,6 +84,7 @@ async def auto_assign(conv_id: str, settings: dict) -> None:
 async def ingest_customer_message(
     *, text: str, name: str | None = None, phone: str | None = None, jid: str | None = None,
     conversation_id: str | None = None, attachment: dict | None = None, wa_id: str | None = None,
+    allow_auto_reply: bool = True,
 ) -> tuple[str, str | None]:
     """Stores an inbound customer message. Returns (conversation_id, auto_reply_text_or_None)."""
     if wa_id and await db.messages.find_one({"wa_id": wa_id}):
@@ -125,7 +130,7 @@ async def ingest_customer_message(
 
     auto_reply = None
     bh = settings["business_hours"]
-    if bh.get("enabled") and not is_open_now(bh):
+    if allow_auto_reply and bh.get("enabled") and not is_open_now(bh):
         last = conv.get("last_auto_reply_at")
         if not last or datetime.fromisoformat(last) < datetime.now(timezone.utc) - AUTO_REPLY_COOLDOWN:
             auto_reply = bh["message"]
