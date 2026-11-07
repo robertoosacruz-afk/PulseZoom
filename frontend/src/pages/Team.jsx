@@ -2,10 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Users } from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { AccessManager } from "@/components/AccessManager";
 
 export default function Team() {
+  const { user } = useAuth();
   const [members, setMembers] = useState([]);
-  useEffect(() => { api.get("/team").then((r) => setMembers(r.data)); }, []);
+  const loadTeam = () => api.get("/team").then((r) => setMembers(r.data));
+  useEffect(() => { loadTeam(); }, []);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -13,6 +17,8 @@ export default function Team() {
         <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Operação</p>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Equipe de atendimento</h1>
         <p className="text-sm text-slate-400 mt-2">Atendentes com acesso ao número compartilhado da empresa.</p>
+
+        {user?.role === "admin" && <AccessManager onChange={loadTeam} />}
 
         <div className="mt-8 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {members.map((m) => (
@@ -31,7 +37,7 @@ export default function Team() {
                 <span className={`h-2 w-2 rounded-full ${m.available ? "bg-emerald-500 pulse-dot" : "bg-slate-600"}`} title={m.available ? "Disponível" : "Indisponível"} />
               </div>
               <div className="mt-4 text-[10px] uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <Users className="h-3 w-3" /> Atendente · <span data-testid={`team-availability-${m.email}`} className={m.available ? "text-emerald-400" : ""}>{m.available ? "Disponível" : "Indisponível"}</span>
+                <Users className="h-3 w-3" /> {m.role === "admin" ? "Administrador" : "Atendente"} · <span data-testid={`team-availability-${m.email}`} className={m.available ? "text-emerald-400" : ""}>{m.available ? "Disponível" : "Indisponível"}</span>
               </div>
             </div>
           ))}

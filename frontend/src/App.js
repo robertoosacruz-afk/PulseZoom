@@ -12,6 +12,7 @@ import Metrics from "@/pages/Metrics";
 import Team from "@/pages/Team";
 import Settings from "@/pages/Settings";
 import Contacts from "@/pages/Contacts";
+import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
 
 function Protected({ children }) {
@@ -23,6 +24,7 @@ function Protected({ children }) {
       </div>
     );
   if (!user) return <Navigate to="/login" replace />;
+  if (user.status === "pending" || user.status === "blocked") return <PendingApproval />;
   return <AppShell>{children}</AppShell>;
 }
 

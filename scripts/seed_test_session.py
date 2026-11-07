@@ -18,7 +18,8 @@ async def main():
     await db.sessions.delete_many({"user_id": "test-user"})
     await db.users.update_one(
         {"_id": "test-user"},
-        {"$set": {"email": "qa@zapflow.test", "name": "QA Tester", "presence": "online", "updated_at": now.isoformat()},
+        {"$set": {"email": "qa@zapflow.test", "name": "QA Tester", "presence": "online", "updated_at": now.isoformat(),
+                  "role": "admin", "status": "approved"},
          "$setOnInsert": {"created_at": now.isoformat()}},
         upsert=True,
     )

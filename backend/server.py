@@ -53,6 +53,8 @@ class UserOut(BaseModel):
     picture: Optional[str] = None
     presence: str = "online"
     available: bool = True
+    role: str = "member"
+    status: str = "approved"
 
 
 class SessionIn(BaseModel):
@@ -130,7 +132,42 @@ def user_public(u: dict) -> UserOut:
         picture=u.get("picture"),
         presence=u.get("presence", "online"),
         available=u.get("available", True) is not False,
+        role=effective_role(u.get("role")),
+        status=effective_status(u),
     )
+
+
+# ---- access control: roles and approval live on the app's own user records ----
+ROLES = ["admin", "member"]
+STATUSES = ["approved", "pending", "blocked"]
+
+
+def effective_role(role) -> str:
+    return role if role in ROLES else "member"
+
+
+def effective_status(u: dict) -> str:
+    # users created before approval existed have no status: they stay approved (owner's choice)
+    return u.get("status") if u.get("status") in STATUSES else "approved"
+
+
+def admin_emails() -> set[str]:
+    return {e.strip().lower() for e in os.environ.get("ADMIN_EMAIL", "").split(",") if e.strip()}
+
+
+async def approved_user(user: dict = Depends(current_user)) -> dict:
+    status = effective_status(user)
+    if status == "pending":
+        raise HTTPException(status_code=403, detail="Cadastro aguardando aprovação do administrador")
+    if status == "blocked":
+        raise HTTPException(status_code=403, detail="Acesso bloqueado pelo administrador")
+    return user
+
+
+async def admin_user(user: dict = Depends(approved_user)) -> dict:
+    if effective_role(user.get("role")) != "admin":
+        raise HTTPException(status_code=403, detail="Apenas administradores")
+    return user
 
 
 @api.post("/auth/session", response_model=UserOut)
@@ -160,10 +197,17 @@ async def create_session(body: SessionIn, response: Response):
                 "presence": "online",
                 "updated_at": now_iso(),
             },
-            "$setOnInsert": {"created_at": now_iso()},
+            "$setOnInsert": {"created_at": now_iso(), "status": "pending"},
         },
         upsert=True,
     )
+    existing = await db.users.find_one({"_id": external_id})
+    if not existing.get("role"):  # first sign-in (or user from before roles existed)
+        is_admin = email in admin_emails()
+        patch = {"role": "admin" if is_admin else "member"}
+        if is_admin:
+            patch["status"] = "approved"
+        await db.users.update_one({"_id": external_id}, {"$set": patch})
     await db.sessions.replace_one(
         {"token": token},
         {"token": token, "user_id": external_id, "created_at": now_iso(),
@@ -197,9 +241,60 @@ async def logout(response: Response, session_token: Optional[str] = Cookie(defau
 
 
 @api.get("/team", response_model=List[UserOut])
-async def team(user=Depends(current_user)):
-    users = await db.users.find({}).to_list(100)
+async def team(user=Depends(approved_user)):
+    users = await db.users.find({"status": {"$nin": ["pending", "blocked"]}}).to_list(500)
     return [user_public(u) for u in users]
+
+
+# --------------------------- Admin: approve team members ----------------------
+class StatusChange(BaseModel):
+    status: Literal["approved", "pending", "blocked"]
+
+
+class RoleChange(BaseModel):
+    role: Literal["admin", "member"]
+
+
+async def _admin_count() -> int:
+    return await db.users.count_documents({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+
+
+@api.get("/admin/users", response_model=List[UserOut])
+async def admin_list_users(admin=Depends(admin_user)):
+    users = await db.users.find({}).sort("created_at", -1).to_list(1000)
+    return [user_public(u) for u in users]
+
+
+@api.post("/admin/users/{user_id}/status", response_model=UserOut)
+async def admin_set_status(user_id: str, body: StatusChange, admin=Depends(admin_user)):
+    if user_id == admin["_id"]:
+        raise HTTPException(400, "Você não pode alterar o seu próprio acesso")
+    target = await db.users.find_one({"_id": user_id})
+    if not target:
+        raise HTTPException(404, "Usuário não encontrado")
+    if effective_role(target.get("role")) == "admin" and body.status != "approved" and await _admin_count() <= 1:
+        raise HTTPException(409, "É preciso manter pelo menos um administrador")
+    await db.users.update_one({"_id": user_id}, {"$set": {"status": body.status, "status_by": admin["_id"], "status_at": now_iso()}})
+    if body.status != "approved":
+        await db.sessions.delete_many({"user_id": user_id})
+        await db.conversations.update_many(
+            {"assigned_to": user_id, "status": {"$ne": "resolved"}},
+            {"$set": {"assigned_to": None, "assigned_to_name": None}})
+    return user_public(await db.users.find_one({"_id": user_id}))
+
+
+@api.post("/admin/users/{user_id}/role", response_model=UserOut)
+async def admin_set_role(user_id: str, body: RoleChange, admin=Depends(admin_user)):
+    target = await db.users.find_one({"_id": user_id})
+    if not target:
+        raise HTTPException(404, "Usuário não encontrado")
+    if effective_role(target.get("role")) == "admin" and body.role != "admin" and await _admin_count() <= 1:
+        raise HTTPException(409, "É preciso manter pelo menos um administrador")
+    patch = {"role": body.role}
+    if body.role == "admin":
+        patch["status"] = "approved"
+    await db.users.update_one({"_id": user_id}, {"$set": patch})
+    return user_public(await db.users.find_one({"_id": user_id}))
 
 
 class AvailabilityBody(BaseModel):
@@ -207,14 +302,14 @@ class AvailabilityBody(BaseModel):
 
 
 @api.post("/me/availability", response_model=UserOut)
-async def set_availability(body: AvailabilityBody, user=Depends(current_user)):
+async def set_availability(body: AvailabilityBody, user=Depends(approved_user)):
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"available": body.available}})
     return user_public(await db.users.find_one({"_id": user["_id"]}))
 
 
 # --------------------------- WhatsApp Connection (real, via QR) --------------
 @api.get("/whatsapp/connection")
-async def whatsapp_status(user=Depends(current_user)):
+async def whatsapp_status(user=Depends(approved_user)):
     doc = await db.wa_connection.find_one({"_id": "singleton"}) or {"status": "disconnected"}
     doc.pop("_id", None)
     qr = doc.pop("qr_code", None)
@@ -228,7 +323,7 @@ async def whatsapp_status(user=Depends(current_user)):
 
 
 @api.post("/whatsapp/start")
-async def whatsapp_start(user=Depends(current_user)):
+async def whatsapp_start(user=Depends(approved_user)):
     if bridge.client and not bridge.connected:
         await bridge.stop()
     await bridge.start()
@@ -236,7 +331,7 @@ async def whatsapp_start(user=Depends(current_user)):
 
 
 @api.post("/whatsapp/logout")
-async def whatsapp_logout(user=Depends(current_user)):
+async def whatsapp_logout(user=Depends(approved_user)):
     await bridge.stop(logout=True)
     return {"ok": True}
 
@@ -283,7 +378,7 @@ async def list_conversations(
     status: Optional[str] = None,
     assigned: Optional[str] = None,
     search: Optional[str] = None,
-    user=Depends(current_user),
+    user=Depends(approved_user),
 ):
     q: dict = {}
     if status and status != "all":
@@ -303,7 +398,7 @@ async def list_conversations(
 
 
 @api.get("/conversations/{conv_id}")
-async def get_conversation(conv_id: str, user=Depends(current_user)):
+async def get_conversation(conv_id: str, user=Depends(approved_user)):
     doc = await db.conversations.find_one({"_id": conv_id})
     if not doc:
         raise HTTPException(404, "Conversa não encontrada")
@@ -313,7 +408,7 @@ async def get_conversation(conv_id: str, user=Depends(current_user)):
 
 
 @api.get("/conversations/{conv_id}/messages")
-async def get_messages(conv_id: str, user=Depends(current_user)):
+async def get_messages(conv_id: str, user=Depends(approved_user)):
     docs = await db.messages.find({"conversation_id": conv_id}).sort("created_at", 1).to_list(500)
     return [msg_out(d) for d in docs]
 
@@ -361,7 +456,7 @@ async def deliver(coro) -> str:
 
 
 @api.post("/conversations/{conv_id}/messages")
-async def send_message(conv_id: str, body: MessageCreate, user=Depends(current_user)):
+async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
     if body.kind == "note":
         return await record_outbound(conv, user, body.text, "note")
@@ -373,7 +468,7 @@ async def send_message(conv_id: str, body: MessageCreate, user=Depends(current_u
 
 @api.post("/conversations/{conv_id}/attachments")
 async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: str = Form(""),
-                          user=Depends(current_user)):
+                          user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
     file.file.seek(0, 2)
     size = file.file.tell()
@@ -398,7 +493,7 @@ INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "app
 
 
 @api.get("/media/{file_id}")
-async def get_media(file_id: str, user=Depends(current_user)):
+async def get_media(file_id: str, user=Depends(approved_user)):
     record = await db.files.find_one({"_id": file_id, "is_deleted": False})
     if not record:
         raise HTTPException(404, "Arquivo não encontrado")
@@ -422,13 +517,13 @@ async def get_media(file_id: str, user=Depends(current_user)):
 
 
 @api.post("/conversations/{conv_id}/assign")
-async def assign(conv_id: str, body: AssignBody, user=Depends(current_user)):
+async def assign(conv_id: str, body: AssignBody, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
     target = None
     name = None
     if body.user_id:
         target_user = await db.users.find_one({"_id": body.user_id})
-        if not target_user:
+        if not target_user or effective_status(target_user) != "approved":
             raise HTTPException(404, "Atendente não encontrado")
         target = body.user_id
         name = target_user.get("name") or target_user.get("email")
@@ -440,7 +535,7 @@ async def assign(conv_id: str, body: AssignBody, user=Depends(current_user)):
 
 
 @api.post("/conversations/{conv_id}/status")
-async def set_status(conv_id: str, body: StatusBody, user=Depends(current_user)):
+async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
     patch = {"status": body.status}
     if body.status == "resolved":
@@ -450,21 +545,21 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(current_user))
 
 
 @api.post("/conversations/{conv_id}/tags")
-async def add_tag(conv_id: str, body: TagBody, user=Depends(current_user)):
+async def add_tag(conv_id: str, body: TagBody, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
     await db.conversations.update_one({"_id": conv_id}, {"$addToSet": {"tags": body.tag}})
     return {"ok": True}
 
 
 @api.delete("/conversations/{conv_id}/tags/{tag}")
-async def remove_tag(conv_id: str, tag: str, user=Depends(current_user)):
+async def remove_tag(conv_id: str, tag: str, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
     await db.conversations.update_one({"_id": conv_id}, {"$pull": {"tags": tag}})
     return {"ok": True}
 
 
 @api.post("/conversations/simulate")
-async def simulate_incoming(body: SimulateBody, user=Depends(current_user)):
+async def simulate_incoming(body: SimulateBody, user=Depends(approved_user)):
     """Test helper: inject a customer message as if it came from WhatsApp (runs the same automations)."""
     if body.conversation_id:
         conv = await get_conv_or_404(body.conversation_id)
@@ -532,12 +627,12 @@ class SettingsIn(BaseModel):
 
 
 @api.get("/settings")
-async def read_settings(user=Depends(current_user)):
+async def read_settings(user=Depends(approved_user)):
     return await get_settings()
 
 
 @api.put("/settings")
-async def update_settings(body: SettingsIn, user=Depends(current_user)):
+async def update_settings(body: SettingsIn, user=Depends(approved_user)):
     return await save_settings(body.model_dump())
 
 
@@ -550,13 +645,13 @@ class QuickReplyIn(BaseModel):
 
 
 @api.get("/quick-replies")
-async def list_quick(user=Depends(current_user)):
+async def list_quick(user=Depends(approved_user)):
     docs = await db.quick_replies.find({}).sort("shortcut", 1).to_list(200)
     return [{**d, "id": d.pop("_id")} for d in docs]
 
 
 @api.post("/quick-replies")
-async def create_quick(body: QuickReplyIn, user=Depends(current_user)):
+async def create_quick(body: QuickReplyIn, user=Depends(approved_user)):
     qid = new_id()
     doc = {"_id": qid, **body.model_dump(), "created_at": now_iso()}
     await db.quick_replies.insert_one(doc)
@@ -564,7 +659,7 @@ async def create_quick(body: QuickReplyIn, user=Depends(current_user)):
 
 
 @api.delete("/quick-replies/{qid}")
-async def delete_quick(qid: str, user=Depends(current_user)):
+async def delete_quick(qid: str, user=Depends(approved_user)):
     await db.quick_replies.delete_one({"_id": qid})
     return {"ok": True}
 
@@ -576,7 +671,7 @@ class SuggestBody(BaseModel):
 
 
 @api.post("/ai/suggest")
-async def ai_suggest(body: SuggestBody, user=Depends(current_user)):
+async def ai_suggest(body: SuggestBody, user=Depends(approved_user)):
     if not EMERGENT_LLM_KEY:
         raise HTTPException(500, "EMERGENT_LLM_KEY não configurada")
 
@@ -636,7 +731,7 @@ async def ai_suggest(body: SuggestBody, user=Depends(current_user)):
 
 # --------------------------- Metrics -----------------------------------------
 @api.get("/metrics/overview")
-async def metrics(user=Depends(current_user)):
+async def metrics(user=Depends(approved_user)):
     convs = await db.conversations.find({}).to_list(1000)
     total = len(convs)
     resolved = sum(1 for c in convs if c.get("status") == "resolved")
@@ -821,7 +916,7 @@ async def root():
 
 
 app.include_router(api)
-app.include_router(contacts_router, prefix="/api", dependencies=[Depends(current_user)])
+app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
 
 app.add_middleware(
     CORSMiddleware,
