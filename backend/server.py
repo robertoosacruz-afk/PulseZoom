@@ -56,6 +56,7 @@ class UserOut(BaseModel):
     role: str = "member"
     status: str = "approved"
     invited: bool = False
+    signature_name: str = ""
 
 
 class Conversation(BaseModel):
@@ -158,6 +159,23 @@ async def current_user(auth: dict = Depends(require_user)) -> dict:
     return user
 
 
+def signature_name(u: dict) -> str:
+    """Name shown to the customer on WhatsApp: the custom one, else the first name."""
+    custom = (u.get("signature_name") or "").strip()
+    if custom:
+        return custom
+    base = (u.get("name") or u.get("email", "").split("@")[0] or "Atendente").strip()
+    return base.split()[0] if base else "Atendente"
+
+
+COMPANY_SIGNATURE = "PulseZoom"
+
+
+def signed(user: dict, text: str) -> str:
+    sig = f"*{signature_name(user)} | {COMPANY_SIGNATURE}:*"
+    return f"{sig}\n{text}" if text else sig
+
+
 def user_public(u: dict) -> UserOut:
     return UserOut(
         id=str(u["_id"]),
@@ -169,6 +187,7 @@ def user_public(u: dict) -> UserOut:
         role=effective_role(u.get("role")),
         status=effective_status(u),
         invited=bool(u.get("invited")),
+        signature_name=signature_name(u),
     )
 
 
@@ -246,8 +265,13 @@ class InviteIn(BaseModel):
 
 class UserEdit(BaseModel):
     name: str = Field(max_length=120)
+    signature_name: Optional[str] = Field(None, max_length=40)
 
     _clean = field_validator("name")(InviteIn.clean_name.__func__)
+
+
+class SignatureBody(BaseModel):
+    signature_name: str = Field(max_length=40)
 
 
 @api.post("/admin/users", response_model=UserOut)
@@ -263,7 +287,9 @@ async def admin_invite_user(body: InviteIn, admin=Depends(admin_user)):
 
 @api.put("/admin/users/{user_id}", response_model=UserOut)
 async def admin_edit_user(user_id: str, body: UserEdit, admin=Depends(admin_user)):
-    res = await db.users.update_one({"_id": user_id}, {"$set": {"name": body.name.strip()}})
+    res = await db.users.update_one({"_id": user_id}, {"$set": {"name": body.name.strip(),
+                                                                **({"signature_name": " ".join(body.signature_name.split())}
+                                                                   if body.signature_name is not None else {})}})
     if not res.matched_count:
         raise HTTPException(404, "Usuário não encontrado")
     await db.conversations.update_many({"assigned_to": user_id}, {"$set": {"assigned_to_name": body.name.strip()}})
@@ -333,6 +359,12 @@ class AvailabilityBody(BaseModel):
 @api.post("/me/availability", response_model=UserOut)
 async def set_availability(body: AvailabilityBody, user=Depends(approved_user)):
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"available": body.available}})
+    return user_public(await db.users.find_one({"_id": user["_id"]}))
+
+
+@api.put("/me/signature", response_model=UserOut)
+async def set_signature(body: SignatureBody, user=Depends(approved_user)):
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"signature_name": " ".join(body.signature_name.split())}})
     return user_public(await db.users.find_one({"_id": user["_id"]}))
 
 
@@ -505,7 +537,7 @@ async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_
         if not await wa_paired():
             return await record_outbound(conv, user, body.text, "attendant", delivery="failed")
         msg = await record_outbound(conv, user, body.text, "attendant", delivery="queued")
-        await enqueue_text(conv_id, msg["id"], conv["customer_jid"], body.text)
+        await enqueue_text(conv_id, msg["id"], conv["customer_jid"], signed(user, body.text))
         return msg
     return await record_outbound(conv, user, body.text, "attendant", delivery="local")
 
@@ -525,7 +557,7 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
         if not await wa_paired():
             return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")
         msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued")
-        await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, caption)
+        await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, signed(user, caption))
         return msg
     return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local")
 

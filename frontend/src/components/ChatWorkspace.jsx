@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { useLiveEvents } from "@/lib/realtime";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
   const [contact, setContact] = useState(null);
   const [contactOpen, setContactOpen] = useState(false);
   const scrollRef = useRef(null);
+  const { user: me } = useAuth();
   const fileRef = useRef(null);
 
   const load = async () => {
@@ -66,7 +68,19 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
     api.get("/team").then((r) => setTeam(r.data));
     api.get("/quick-replies").then((r) => setQuick(r.data));
   }, []);
-  useEffect(() => { scrollRef.current?.scrollTo({ top: 999999, behavior: "smooth" }); }, [messages.length]);
+  const stickBottom = useRef(true);
+  useEffect(() => { stickBottom.current = true; }, [conversationId]);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !messages.length) return;
+    if (stickBottom.current) { el.scrollTop = el.scrollHeight; stickBottom.current = false; }
+    else el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [messages.length, conversationId]);
+  // media that finishes loading after the first paint must not leave the chat above the last message
+  const onMediaLoad = () => {
+    const el = scrollRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 400) el.scrollTop = el.scrollHeight;
+  };
 
   if (!conversationId)
     return (
@@ -244,7 +258,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
       </div>
 
       {/* Messages */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
+      <div ref={scrollRef} onLoadCapture={onMediaLoad} data-testid="messages-scroll" className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
         <AnimatePresence initial={false}>
           {messages.map((m) => (
             <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
@@ -335,7 +349,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           <Textarea data-testid="composer-input" value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             rows={2}
-            placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : "Mensagem para o cliente"}
+            placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : `Mensagem para o cliente (assinada como ${me?.signature_name || ""} | PulseZoom)`}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
           <Button data-testid="send-btn" onClick={send}
             className={`h-11 px-3 sm:px-4 font-semibold shrink-0 ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>

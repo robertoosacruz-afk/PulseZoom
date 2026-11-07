@@ -1,5 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
-import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server } from "lucide-react";
+import { useState } from "react";
+import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine } from "lucide-react";
+import { SignatureDialog } from "@/components/SignatureDialog";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
@@ -20,6 +22,7 @@ const nav = [
 export default function AppShell({ children }) {
   const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
+  const [sigOpen, setSigOpen] = useState(false);
   const onLogout = async () => { await logout(); navigate("/sign-in"); };
   const toggleAvailable = async (available) => {
     try {
@@ -60,15 +63,20 @@ export default function AppShell({ children }) {
             <Switch data-testid="availability-toggle" checked={user?.available !== false} onCheckedChange={toggleAvailable} className="scale-90" />
           </label>
           <div className="flex items-center gap-2 px-2 py-2 rounded-lg">
+            <button onClick={() => setSigOpen(true)} title="Editar nome no WhatsApp" className="shrink-0 rounded-full">
             <Avatar className="h-8 w-8">
               <AvatarImage src={user?.picture} />
               <AvatarFallback className="bg-emerald-500/20 text-emerald-300 text-xs">
                 {(user?.name || user?.email || "?").slice(0, 2).toUpperCase()}
               </AvatarFallback>
             </Avatar>
+            </button>
             <div className="hidden md:block min-w-0 flex-1">
               <p className="text-xs font-semibold truncate">{user?.name || user?.email}</p>
-              <p className={`text-[10px] ${user?.available !== false ? "text-emerald-400" : "text-slate-500"}`}>{user?.available !== false ? "Disponível" : "Indisponível"}</p>
+              <button data-testid="edit-signature-btn" onClick={() => setSigOpen(true)} title="Editar o nome que o cliente vê no WhatsApp"
+                className="flex items-center gap-1 text-[10px] text-slate-400 hover:text-emerald-300 max-w-full">
+                <PenLine className="h-3 w-3 shrink-0" /><span className="truncate">WhatsApp: {user?.signature_name}</span>
+              </button>
             </div>
             <button data-testid="logout-btn" onClick={onLogout}
               className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10">
@@ -77,6 +85,7 @@ export default function AppShell({ children }) {
           </div>
         </div>
       </aside>
+      <SignatureDialog open={sigOpen} onOpenChange={setSigOpen} />
 
       <main className="flex-1 min-w-0 h-full overflow-hidden">{children}</main>
     </div>
