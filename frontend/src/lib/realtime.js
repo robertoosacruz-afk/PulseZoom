@@ -6,13 +6,16 @@ let running = false;
 
 async function connectLoop() {
   let delay = 1000;
+  let lastTs = null;
+  let failed = false;
   while (listeners.size > 0) {
     try {
       const token = await window.Clerk?.session?.getToken();
-      const res = await fetch(`${API}/events`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, credentials: "include" });
+      const qs = lastTs ? `?since=${lastTs}` : "";
+      const res = await fetch(`${API}/events${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, credentials: "include" });
       if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
       delay = 1000;
-      listeners.forEach((fn) => fn({ kind: "reconnected" }));
+      if (failed) { failed = false; listeners.forEach((fn) => fn({ kind: "reconnected" })); }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
@@ -25,10 +28,15 @@ async function connectLoop() {
         for (const p of parts) {
           const line = p.split("\n").find((l) => l.startsWith("data: "));
           if (!line) continue;
-          try { const ev = JSON.parse(line.slice(6)); listeners.forEach((fn) => fn(ev)); } catch {}
+          try {
+            const ev = JSON.parse(line.slice(6));
+            if (ev.ts) lastTs = Math.max(lastTs || 0, ev.ts);
+            if (ev.kind !== "hello") listeners.forEach((fn) => fn(ev));
+          } catch {}
         }
       }
     } catch {
+      failed = true;
       await new Promise((r) => setTimeout(r, delay));
       delay = Math.min(delay * 2, 15000);
     }

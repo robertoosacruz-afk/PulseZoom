@@ -11,6 +11,11 @@ subscribers: set[asyncio.Queue] = set()
 EVENT_TTL_SECONDS = 600
 POLL_SECONDS = 0.4
 WINDOW_SECONDS = 3  # tolerate clock skew between replicas
+STREAM_SECONDS = 8  # max life of one SSE response
+
+
+def event_out(d: dict) -> dict:
+    return {"conv_id": d["conv_id"], "kind": d["kind"], "author": d.get("author"), "ts": d["ts"]}
 
 
 async def notify(conv_id: str, kind: str = "update", author: str | None = None) -> None:
@@ -32,7 +37,7 @@ async def fanout_loop() -> None:
                     continue
                 seen[d["_id"]] = d["ts"]
                 last = max(last, d["ts"])
-                ev = {"conv_id": d["conv_id"], "kind": d["kind"], "author": d.get("author")}
+                ev = event_out(d)
                 for q in list(subscribers):
                     if not q.full():
                         q.put_nowait(ev)

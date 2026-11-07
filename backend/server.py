@@ -10,6 +10,7 @@ import logging
 import random
 import asyncio
 import json
+import time
 import requests
 from starlette.concurrency import run_in_threadpool
 import segno
@@ -29,7 +30,7 @@ from core import client, db, now_iso, new_id, phone_key
 from contacts import router as contacts_router
 from servers import router as servers_router
 from clerk_auth import clerk_router, require_user
-from realtime import notify, fanout_loop, subscribers
+from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_state as set_wa_state
@@ -456,6 +457,8 @@ async def list_conversations(
     q: dict = {}
     if status and status != "all":
         q["status"] = status
+    elif not search:
+        q["status"] = {"$ne": "resolved"}  # resolved ones only show under "Resolvido" (or when searching)
     if assigned == "me":
         q["assigned_to"] = str(user["_id"])
     elif assigned == "unassigned":
@@ -1012,17 +1015,26 @@ async def startup():
 
 
 @api.get("/events")
-async def live_events(request: Request, user=Depends(approved_user)):
+async def live_events(request: Request, since: Optional[float] = None, user=Depends(approved_user)):
+    # Streams are short-lived (client reconnects with ?since=) so a deploy/reload never waits on them.
     q: asyncio.Queue = asyncio.Queue(maxsize=500)
     subscribers.add(q)
 
     async def stream():
         try:
-            yield "retry: 2000\n\n"
+            yield "retry: 1000\n\n"
+            # server clock, so the client can resume with ?since= without missing events
+            yield f"data: {json.dumps({'kind': 'hello', 'ts': since or time.time() - 1})}\n\n"
+            if since:
+                async for d in db.events.find({"ts": {"$gt": since}}).sort("ts", 1).limit(500):
+                    yield f"data: {json.dumps(event_out(d))}\n\n"
+            deadline = asyncio.get_running_loop().time() + STREAM_SECONDS
             while not await request.is_disconnected():
+                left = deadline - asyncio.get_running_loop().time()
+                if left <= 0:
+                    break
                 try:
-                    ev = await asyncio.wait_for(q.get(), 15)
-                    yield f"data: {json.dumps(ev)}\n\n"
+                    yield f"data: {json.dumps(await asyncio.wait_for(q.get(), min(left, 15)))}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
         finally:
