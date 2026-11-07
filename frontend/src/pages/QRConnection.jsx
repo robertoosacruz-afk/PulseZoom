@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { QrCode, RefreshCw, CheckCircle2, Smartphone, Phone, Unplug, ShieldCheck, Loader2 } from "lucide-react";
+import { QrCode, RefreshCw, CheckCircle2, Smartphone, Phone, Unplug, ShieldCheck, Loader2, CloudCheck } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -77,6 +77,12 @@ export default function QRConnection() {
                     <InfoPill icon={<Phone className="h-3.5 w-3.5" />} label="Número" value={state.phone} />
                     <InfoPill icon={<Smartphone className="h-3.5 w-3.5" />} label="Nome no WhatsApp" value={state.device} />
                   </div>
+                  <p data-testid="wa-backup-status" className="mt-4 text-xs text-slate-400 flex items-center gap-1.5">
+                    <CloudCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    {state.backup_at
+                      ? `Conexão salva na nuvem às ${new Date(state.backup_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} — reconecta sozinha após reinício`
+                      : "Salvando cópia da conexão na nuvem…"}
+                  </p>
                   <Button data-testid="disconnect-btn" variant="outline" onClick={disconnect}
                     className="mt-7 border-rose-500/40 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200 bg-transparent">
                     <Unplug className="h-4 w-4 mr-2" /> Desconectar número
@@ -133,7 +139,8 @@ export default function QRConnection() {
             <div className="mt-6 text-xs text-slate-500 leading-relaxed border-t border-white/[0.06] pt-4">
               A conexão funciona como o WhatsApp Web: o celular precisa ter internet de vez em quando.
               Por ser uma conexão não oficial, envios em massa podem levar o WhatsApp a bloquear o número.
-              Se o sistema for reiniciado ou publicado de novo, pode ser preciso escanear o QR outra vez.
+              Uma cópia da conexão é salva na nuvem a cada 2 minutos, então ela volta sozinha se o sistema reiniciar
+              ou for publicado de novo. Só é preciso escanear outra vez se você desconectar aqui ou pelo celular.
             </div>
           </aside>
         </div>

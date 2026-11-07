@@ -219,6 +219,8 @@ async def whatsapp_status(user=Depends(current_user)):
     doc.pop("_id", None)
     qr = doc.pop("qr_code", None)
     doc.pop("battery", None)
+    doc.pop("backup_path", None)
+    doc.pop("install_id", None)
     if doc.get("status") == "connected" and not bridge.connected:
         doc["status"] = "connecting" if bridge.client else "disconnected"
     doc["qr_image"] = segno.make(qr, error="l").png_data_uri(scale=8, border=2) if qr else None
@@ -794,12 +796,8 @@ async def init_storage_bg():
 
 
 async def autostart_whatsapp():
-    state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
-    if state.get("paired") and os.path.exists(os.environ["WA_SESSION_DB"]):
-        try:
-            await bridge.start()
-        except Exception:
-            log.exception("WhatsApp autostart failed")
+    # the watchdog restores the session from storage if needed, reconnects and keeps backups fresh
+    bridge.start_watchdog()
 
 
 @app.on_event("startup")

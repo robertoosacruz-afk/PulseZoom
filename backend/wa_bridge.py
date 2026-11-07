@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import os
+import sqlite3
 import tempfile
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -11,11 +13,30 @@ from neonize.proto.Neonize_pb2 import JID
 
 from automation import get_settings, ingest_customer_message, store_system_message
 from core import db, now_iso
-from storage import save_file
+from storage import APP_NAME, _put, open_stream, save_file
 
 log = logging.getLogger("zapflow.wa")
 SESSION_PATH = os.environ["WA_SESSION_DB"]
 CALL_REPLY_COOLDOWN = timedelta(minutes=10)
+BACKUP_INTERVAL = 120  # seconds
+
+
+def _snapshot_sqlite() -> str:
+    """Consistent copy of the live sqlite session (safe while whatsmeow is writing)."""
+    dest = SESSION_PATH + ".snapshot"
+    src, dst = sqlite3.connect(SESSION_PATH), sqlite3.connect(dest)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return dest
+
+
+def _write_stream(resp, path: str) -> None:
+    with open(path, "wb") as fh:
+        for chunk in resp.iter_content(chunk_size=1024 * 256):
+            fh.write(chunk)
 
 
 def make_jid(jid: str) -> JID:
@@ -57,6 +78,69 @@ class WhatsAppBridge:
     def __init__(self):
         self.client: NewAClient | None = None
         self.connected = False
+        self._backup_lock = asyncio.Lock()
+        self._last_backup_mtime = 0.0
+        self._watchdog: asyncio.Task | None = None
+
+    # ---------- session backup (Emergent Object Storage) ----------
+    async def _backup_object(self) -> str:
+        state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
+        install_id = state.get("install_id")
+        if not install_id:  # unique per environment DB, so preview and production never share a session
+            install_id = uuid.uuid4().hex
+            await set_state(install_id=install_id)
+        return f"{APP_NAME}/wa-session/{install_id}.db"
+
+    async def backup_session(self, force: bool = False) -> None:
+        if not os.path.exists(SESSION_PATH):
+            return
+        async with self._backup_lock:
+            mtime = os.path.getmtime(SESSION_PATH)
+            if not force and mtime <= self._last_backup_mtime:
+                return
+            snap = await asyncio.to_thread(_snapshot_sqlite)
+            try:
+                with open(snap, "rb") as fh:
+                    res = await asyncio.to_thread(_put, await self._backup_object(), fh, "application/octet-stream")
+            finally:
+                os.remove(snap)
+            self._last_backup_mtime = mtime
+            await set_state(backup_path=res["path"], backup_at=now_iso())
+            log.info("WhatsApp session backed up")
+
+    async def restore_session(self) -> bool:
+        """Downloads the saved session if the local file is gone (redeploy/restart)."""
+        if os.path.exists(SESSION_PATH):
+            return True
+        state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
+        if not (state.get("paired") and state.get("backup_path")):
+            return False
+        Path(SESSION_PATH).parent.mkdir(parents=True, exist_ok=True)
+        resp = await asyncio.to_thread(open_stream, state["backup_path"])
+        tmp = SESSION_PATH + ".restore"
+        await asyncio.to_thread(_write_stream, resp, tmp)
+        os.replace(tmp, SESSION_PATH)
+        self._last_backup_mtime = os.path.getmtime(SESSION_PATH)
+        log.info("WhatsApp session restored from storage")
+        return True
+
+    def start_watchdog(self) -> None:
+        if not self._watchdog or self._watchdog.done():
+            self._watchdog = asyncio.create_task(self._watchdog_loop())
+
+    async def _watchdog_loop(self) -> None:
+        """Keeps the paired number connected and the backup fresh."""
+        while True:
+            try:
+                state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
+                if state.get("paired") and not self.client:
+                    if await self.restore_session():
+                        await self.start()
+                elif self.connected:
+                    await self.backup_session()
+            except Exception:
+                log.exception("WhatsApp watchdog error")
+            await asyncio.sleep(BACKUP_INTERVAL)
 
     async def start(self) -> None:
         if self.client:
@@ -74,6 +158,11 @@ class WhatsAppBridge:
         await c.connect()
 
     async def stop(self, logout: bool = False) -> None:
+        if self.connected and not logout:
+            try:
+                await asyncio.wait_for(self.backup_session(), 15)
+            except Exception as e:
+                log.warning("final session backup failed: %s", e)
         c, self.client, self.connected = self.client, None, False
         if c:
             try:
@@ -91,7 +180,7 @@ class WhatsAppBridge:
                     pass
         if logout and os.path.exists(SESSION_PATH):
             os.remove(SESSION_PATH)
-        extra = {"paired": False, "phone": None, "device": None} if logout else {}
+        extra = {"paired": False, "phone": None, "device": None, "backup_path": None, "backup_at": None} if logout else {}
         await set_state(status="disconnected", qr_code=None, **extra)
 
     # ---------- events ----------
@@ -112,6 +201,7 @@ class WhatsAppBridge:
             pass
         await set_state(**fields)
         log.info("WhatsApp connected")
+        asyncio.create_task(self.backup_session(force=True))
 
     async def _on_logged_out(self, _c, _ev) -> None:
         log.info("WhatsApp logged out from phone")
