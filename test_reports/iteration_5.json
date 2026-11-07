@@ -1,0 +1,19 @@
+{
+  "summary": "Checked the 3 follow-ups from iteration 4, then ran a quick regression. Backend: 52/52 passed (new test_iteration5_followups.py plus test_iteration4_security.py), and the iteration 2/3 regression passed 39/39. current_user: an expires_at of 'not-a-date', an integer or an empty string returns 401 and the session is deleted. An expires_at with no timezone is read as UTC: the future one returns 200, the past one returns 401 and is deleted. Media: a PDF is served inline with its real content type and nosniff, and has no CSP header. html/svg/js are sent as octet-stream attachments with the sandbox CSP. png/jpeg/webp/gif, mp4 and ogg are served inline with the CSP. Uploading svg, bmp or heic gives kind 'document', and png gives 'image'. UI (1920x1080): svg/bmp/heic show as attachment-doc-* download cards with no <img>. The png shows as attachment-image-* and loads (naturalWidth 1, no broken images). Uploading an svg through the chat file input shows a doc card and the 'Arquivo enviado' toast. Sending a text message works and shows the 'Mensagem enviada' toast. The old 'test-token' gets 401, the QA token works, and searching with regex characters returns 200.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iteration5_followups.py", "/app/backend/tests/test_iteration4_security.py", "/app/backend/tests/fixtures/it5_ui_setup.py", "/app/test_reports/pytest/iteration5.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "wa_bridge.py does not import media_kind directly. Inbound media goes through storage.save_file, which sets kind=media_kind(content_type), so svg, bmp and heic from WhatsApp become documents. The kind returned by extract_media is only used to build the filename. This behaves correctly.",
+    "PDFs are served inline with no CSP. They are same-origin, nosniff is set and the content type is application/pdf, and the browser's PDF viewer sandboxes PDF JavaScript, so this trade-off is acceptable.",
+    "Legacy data: 0 file or message records still have kind='image' with a content type that cannot be previewed, so no migration is needed.",
+    "A conversation named 'TEST_Sec' ([Documento], about 7 minutes old) was already in the DB and was not created by this run. It is probably left over from the main agent; the main agent may want to delete it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration5_followups.py", "/app/backend/tests/fixtures/it5_ui_setup.py"],
+  "success_rate": {"backend": "100% (52/52 security + 39/39 regression)", "frontend": "100%"},
+  "seed_data_creation": "None kept. The TEST_it5_*, TEST_media_*, TEST_ai_* and TEST_ui5_* conversations, their messages and files, and the TEST_* sessions were deleted by id after the run (checked: 0 left).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "QA token is in /app/memory/test_credentials.md. Run pytest from /app/backend: tests/test_iteration5_followups.py and test_iteration4_security.py cover sessions, media headers and kinds, and regex search. To set up UI test data, run 'python tests/fixtures/it5_ui_setup.py setup', which prints the conv id and file ids; remove it with 'cleanup <conv_id>'. Chat attachment upload input: [data-testid=attachment-input]. Do not call /api/whatsapp/logout."
+}

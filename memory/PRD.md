@@ -35,6 +35,11 @@
 - Importar agenda: arquivo .vcf/.csv (até 10 mil números) ou puxar do WhatsApp conectado; não sobrescreve cadastros existentes
 - Telefones casados por chave normalizada (com/sem +55, 0, 9º dígito); nome do cadastro vira o nome da conversa
 
+## Segurança (auditoria) — iteração 4/5
+- Removido token fixo de teste; sessões expiram (7 dias; QA 24h com token aleatório via /app/scripts/seed_test_session.py)
+- Mídia: só jpg/png/gif/webp/pdf/vídeo/áudio abrem no navegador; o resto baixa como arquivo, com nosniff + CSP sandbox
+- Busca com regex escapado; CORS sem curinga; cookie SameSite=Lax; tom da IA validado e histórico isolado no prompt
+
 ## Backlog
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis
