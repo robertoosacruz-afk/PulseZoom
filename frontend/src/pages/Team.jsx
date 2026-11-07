@@ -28,10 +28,10 @@ export default function Team() {
                   <p className="text-sm font-semibold truncate">{m.name || m.email}</p>
                   <p className="text-xs text-slate-400 truncate">{m.email}</p>
                 </div>
-                <span className="h-2 w-2 rounded-full bg-emerald-500 pulse-dot" title="Online" />
+                <span className={`h-2 w-2 rounded-full ${m.available ? "bg-emerald-500 pulse-dot" : "bg-slate-600"}`} title={m.available ? "Disponível" : "Indisponível"} />
               </div>
               <div className="mt-4 text-[10px] uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <Users className="h-3 w-3" /> Atendente
+                <Users className="h-3 w-3" /> Atendente · <span data-testid={`team-availability-${m.email}`} className={m.available ? "text-emerald-400" : ""}>{m.available ? "Disponível" : "Indisponível"}</span>
               </div>
             </div>
           ))}

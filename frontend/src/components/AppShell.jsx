@@ -1,7 +1,10 @@
 import { NavLink, useNavigate } from "react-router-dom";
-import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut } from "lucide-react";
+import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { Switch } from "@/components/ui/switch";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
 
 const nav = [
   { to: "/", label: "Inbox", icon: MessageSquare, testId: "nav-inbox" },
@@ -9,12 +12,18 @@ const nav = [
   { to: "/respostas", label: "Respostas", icon: Zap, testId: "nav-respostas" },
   { to: "/metricas", label: "Métricas", icon: BarChart2, testId: "nav-metricas" },
   { to: "/equipe", label: "Equipe", icon: Users, testId: "nav-equipe" },
+  { to: "/configuracoes", label: "Configurações", icon: Settings, testId: "nav-configuracoes" },
 ];
 
 export default function AppShell({ children }) {
-  const { user, logout } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
   const onLogout = async () => { await logout(); navigate("/login"); };
+  const toggleAvailable = async (available) => {
+    const r = await api.post("/me/availability", { available });
+    setUser(r.data);
+    toast(available ? "Você está disponível para novas conversas" : "Você não receberá novas conversas automáticas");
+  };
 
   return (
     <div className="h-screen w-screen flex bg-[#0A0D14] text-slate-100 overflow-hidden">
@@ -45,6 +54,10 @@ export default function AppShell({ children }) {
           ))}
         </nav>
         <div className="p-2 border-t border-white/[0.06]">
+          <label className="flex items-center justify-between gap-2 px-2 py-2 rounded-lg hover:bg-white/[0.03] cursor-pointer" title="Disponível para receber conversas novas">
+            <span className="hidden md:inline text-xs text-slate-400">Disponível</span>
+            <Switch data-testid="availability-toggle" checked={user?.available !== false} onCheckedChange={toggleAvailable} className="scale-90" />
+          </label>
           <div className="flex items-center gap-2 px-2 py-2 rounded-lg">
             <Avatar className="h-8 w-8">
               <AvatarImage src={user?.picture} />
@@ -54,7 +67,7 @@ export default function AppShell({ children }) {
             </Avatar>
             <div className="hidden md:block min-w-0 flex-1">
               <p className="text-xs font-semibold truncate">{user?.name || user?.email}</p>
-              <p className="text-[10px] text-emerald-400">Online</p>
+              <p className={`text-[10px] ${user?.available !== false ? "text-emerald-400" : "text-slate-500"}`}>{user?.available !== false ? "Disponível" : "Indisponível"}</p>
             </div>
             <button data-testid="logout-btn" onClick={onLogout}
               className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10">

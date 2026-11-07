@@ -2,33 +2,12 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { QrCode, RefreshCw, CheckCircle2, Smartphone, BatteryMedium, Phone, PlugZap, Unplug, ShieldCheck } from "lucide-react";
+import { QrCode, RefreshCw, CheckCircle2, Smartphone, Phone, Unplug, ShieldCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 
-function QrSvg({ data }) {
-  // Deterministic "QR-like" matrix from the string (purely visual mock)
-  const size = 29;
-  const cells = Array.from({ length: size * size }, (_, i) => {
-    const code = (data.charCodeAt(i % data.length) * (i + 7)) % 7;
-    return code < 3;
-  });
-  return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="w-56 h-56 sm:w-64 sm:h-64">
-      <rect width={size} height={size} fill="#F8FAFC" />
-      {cells.map((on, idx) =>
-        on ? <rect key={idx} x={idx % size} y={Math.floor(idx / size)} width="1" height="1" fill="#0A0D14" /> : null
-      )}
-      {/* finder patterns */}
-      {[[0, 0], [size - 7, 0], [0, size - 7]].map(([x, y], i) => (
-        <g key={i}>
-          <rect x={x} y={y} width="7" height="7" fill="#0A0D14" />
-          <rect x={x + 1} y={y + 1} width="5" height="5" fill="#F8FAFC" />
-          <rect x={x + 2} y={y + 2} width="3" height="3" fill="#10B981" />
-        </g>
-      ))}
-    </svg>
-  );
+function QrImage({ src }) {
+  return <img src={src} alt="QR Code do WhatsApp" data-testid="wa-qr-image" className="w-56 h-56 sm:w-64 sm:h-64 [image-rendering:pixelated]" />;
 }
 
 export default function QRConnection() {
@@ -39,26 +18,27 @@ export default function QRConnection() {
     const r = await api.get("/whatsapp/connection");
     setState(r.data);
   };
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    refresh();
+    const i = setInterval(refresh, 3000);
+    return () => clearInterval(i);
+  }, []);
 
   const generateQr = async () => {
     setLoading(true);
     try {
-      await api.post("/whatsapp/qr/generate");
-      await refresh();
-      toast.success("Novo QR Code gerado");
+      await api.post("/whatsapp/start");
+      toast.success("Gerando QR Code…");
+      setTimeout(refresh, 1500);
+    } catch {
+      toast.error("Não foi possível iniciar a conexão");
     } finally { setLoading(false); }
   };
 
-  const simulateConnect = async () => {
-    await api.post("/whatsapp/connect");
-    await refresh();
-    toast.success("WhatsApp conectado com sucesso!");
-  };
   const disconnect = async () => {
-    await api.post("/whatsapp/disconnect");
+    await api.post("/whatsapp/logout");
     await refresh();
-    toast("Conexão encerrada");
+    toast("Número desconectado");
   };
 
   return (
@@ -74,7 +54,7 @@ export default function QRConnection() {
             </p>
           </div>
           <Badge variant="outline" className="bg-amber-500/10 border-amber-500/30 text-amber-300 py-1.5 px-3 rounded-full">
-            <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Integração não oficial — configure o bridge manualmente
+            <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Conexão não oficial — evite envios em massa
           </Badge>
         </div>
 
@@ -89,10 +69,9 @@ export default function QRConnection() {
                   </div>
                   <h2 className="mt-5 text-2xl font-bold">WhatsApp Conectado</h2>
                   <p className="text-sm text-slate-400 mt-1">Todas as mensagens agora chegam no inbox da equipe.</p>
-                  <div className="mt-6 grid sm:grid-cols-3 gap-3 w-full max-w-lg">
+                  <div className="mt-6 grid sm:grid-cols-2 gap-3 w-full max-w-md">
                     <InfoPill icon={<Phone className="h-3.5 w-3.5" />} label="Número" value={state.phone} />
-                    <InfoPill icon={<Smartphone className="h-3.5 w-3.5" />} label="Aparelho" value={state.device} />
-                    <InfoPill icon={<BatteryMedium className="h-3.5 w-3.5" />} label="Bateria" value={`${state.battery}%`} />
+                    <InfoPill icon={<Smartphone className="h-3.5 w-3.5" />} label="Nome no WhatsApp" value={state.device} />
                   </div>
                   <Button data-testid="disconnect-btn" variant="outline" onClick={disconnect}
                     className="mt-7 border-rose-500/40 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200 bg-transparent">
@@ -103,29 +82,28 @@ export default function QRConnection() {
                 <motion.div key="qr" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                   className="flex flex-col items-center text-center py-2">
                   <div className="p-3 rounded-2xl bg-white shadow-xl">
-                    {state.qr_code ? (
-                      <QrSvg data={state.qr_code} />
+                    {state.qr_image ? (
+                      <QrImage src={state.qr_image} />
                     ) : (
                       <div className="w-56 h-56 sm:w-64 sm:h-64 grid place-items-center bg-slate-100 rounded-lg">
-                        <QrCode className="h-16 w-16 text-slate-300" />
+                        {state.status === "connecting"
+                          ? <Loader2 className="h-12 w-12 text-slate-400 animate-spin" />
+                          : <QrCode className="h-16 w-16 text-slate-300" />}
                       </div>
                     )}
                   </div>
-                  <p className="mt-5 text-sm text-slate-300">
-                    {state.status === "waiting_qr" ? "Aguardando leitura do QR Code…" : "Clique em “Gerar QR Code” para iniciar."}
+                  <p data-testid="wa-status-text" className="mt-5 text-sm text-slate-300">
+                    {{
+                      waiting_qr: "Aguardando leitura do QR Code… (ele se renova sozinho)",
+                      connecting: "Conectando ao WhatsApp…",
+                    }[state.status] || "Clique em “Gerar QR Code” para iniciar."}
                   </p>
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                     <Button data-testid="generate-qr-btn" onClick={generateQr} disabled={loading}
                       className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
                       <RefreshCw className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`} />
-                      {state.qr_code ? "Gerar novo QR" : "Gerar QR Code"}
+                      {state.status === "disconnected" ? "Gerar QR Code" : "Gerar novo QR"}
                     </Button>
-                    {state.qr_code && (
-                      <Button data-testid="simulate-connect-btn" variant="outline" onClick={simulateConnect}
-                        className="bg-transparent border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200">
-                        <PlugZap className="h-4 w-4 mr-2" /> Simular leitura (demo)
-                      </Button>
-                    )}
                   </div>
                 </motion.div>
               )}
@@ -149,8 +127,9 @@ export default function QRConnection() {
               ))}
             </ol>
             <div className="mt-6 text-xs text-slate-500 leading-relaxed border-t border-white/[0.06] pt-4">
-              Esta é a interface e o backend de atendimento. Para capturar o QR e as mensagens reais do WhatsApp,
-              conecte um bridge compatível (ex.: whatsapp-web.js ou Baileys) aos endpoints <code className="text-emerald-300">/api/whatsapp/*</code> e <code className="text-emerald-300">/api/conversations/simulate</code>.
+              A conexão funciona como o WhatsApp Web: o celular precisa ter internet de vez em quando.
+              Por ser uma conexão não oficial, envios em massa podem levar o WhatsApp a bloquear o número.
+              Se o sistema for reiniciado ou publicado de novo, pode ser preciso escanear o QR outra vez.
             </div>
           </aside>
         </div>

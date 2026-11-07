@@ -19,13 +19,16 @@ export default function Inbox() {
 
   const simulate = async () => {
     if (!sim.text) return toast.error("Digite a mensagem recebida");
-    const r = await api.post("/conversations/simulate", {
-      ...sim,
-      conversation_id: activeId || undefined,
-    });
+    let r;
+    try {
+      r = await api.post("/conversations/simulate", { ...sim, conversation_id: sim.customer_name ? undefined : activeId || undefined });
+    } catch (e) {
+      return toast.error(e.response?.data?.detail || "Falha ao simular");
+    }
     setSimOpen(false);
     setSim({ customer_name: "", customer_phone: "", text: "" });
-    toast.success("Mensagem simulada recebida");
+    toast.success(r.data.assigned_to_name ? `Mensagem recebida · atribuída a ${r.data.assigned_to_name}` : "Mensagem simulada recebida");
+    if (r.data.auto_reply) toast("Fora do horário: resposta automática enviada");
     setActiveId(r.data.conversation_id);
     refresh();
   };
@@ -41,7 +44,7 @@ export default function Inbox() {
           <p className="text-xs text-slate-400 -mt-2">Útil para testar o fluxo enquanto o bridge do WhatsApp não está conectado.</p>
           <div className="space-y-3">
             <div>
-              <Label>Nome do cliente {activeId ? "(ignorado, usará conversa ativa)" : ""}</Label>
+              <Label>Nome do cliente {activeId ? "(deixe vazio para usar a conversa aberta)" : ""}</Label>
               <Input data-testid="sim-name" value={sim.customer_name} onChange={(e) => setSim({ ...sim, customer_name: e.target.value })}
                 placeholder="ex: Marina Souza" className="bg-[#1A2130] border-white/[0.08] mt-1" />
             </div>

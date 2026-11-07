@@ -1,0 +1,202 @@
+import asyncio
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from neonize.aioze.client import NewAClient
+from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv
+from neonize.proto.Neonize_pb2 import JID
+
+from automation import get_settings, ingest_customer_message, store_system_message
+from core import db, now_iso
+from storage import save_file
+
+log = logging.getLogger("zapflow.wa")
+SESSION_PATH = os.environ["WA_SESSION_DB"]
+CALL_REPLY_COOLDOWN = timedelta(minutes=10)
+
+
+def make_jid(jid: str) -> JID:
+    user, server = jid.split("@", 1)
+    return JID(User=user, Server=server, RawAgent=0, Device=0, Integrator=0, IsEmpty=False)
+
+
+def jid_str(j) -> str:
+    return f"{j.User}@{j.Server}"
+
+
+async def set_state(**fields) -> None:
+    await db.wa_connection.update_one({"_id": "singleton"}, {"$set": {**fields, "updated_at": now_iso()}}, upsert=True)
+
+
+def extract_media(m):
+    """Returns (proto_field, kind, filename, mimetype, caption) or None."""
+    if m.HasField("documentWithCaptionMessage"):
+        m = m.documentWithCaptionMessage.message
+    if m.HasField("imageMessage"):
+        x = m.imageMessage
+        return "image", "foto.jpg", x.mimetype or "image/jpeg", x.caption
+    if m.HasField("videoMessage"):
+        x = m.videoMessage
+        return "video", "video.mp4", x.mimetype or "video/mp4", x.caption
+    if m.HasField("audioMessage"):
+        x = m.audioMessage
+        mime = (x.mimetype or "audio/ogg").split(";")[0]
+        return "audio", "audio.ogg", mime, ""
+    if m.HasField("documentMessage"):
+        x = m.documentMessage
+        return "document", x.fileName or x.title or "arquivo", x.mimetype or "application/octet-stream", x.caption
+    if m.HasField("stickerMessage"):
+        return "image", "figurinha.webp", "image/webp", ""
+    return None
+
+
+class WhatsAppBridge:
+    def __init__(self):
+        self.client: NewAClient | None = None
+        self.connected = False
+
+    async def start(self) -> None:
+        if self.client:
+            return
+        Path(SESSION_PATH).parent.mkdir(parents=True, exist_ok=True)
+        c = NewAClient(SESSION_PATH, uuid="zapflow")
+        c.event.qr(self._on_qr)
+        c.event(ConnectedEv)(self._on_connected)
+        c.event(PairStatusEv)(self._on_paired)
+        c.event(LoggedOutEv)(self._on_logged_out)
+        c.event(MessageEv)(self._on_message)
+        c.event(CallOfferEv)(self._on_call)
+        self.client = c
+        await set_state(status="connecting", qr_code=None)
+        await c.connect()
+
+    async def stop(self, logout: bool = False) -> None:
+        c, self.client, self.connected = self.client, None, False
+        if c:
+            try:
+                if logout:
+                    await c.logout()
+                await c.disconnect()
+            except Exception as e:
+                log.warning("disconnect error: %s", e)
+        if logout and os.path.exists(SESSION_PATH):
+            os.remove(SESSION_PATH)
+        await set_state(status="disconnected", qr_code=None)
+
+    # ---------- events ----------
+    async def _on_qr(self, _c, data: bytes) -> None:
+        await set_state(status="waiting_qr", qr_code=data.decode() if isinstance(data, bytes) else str(data))
+
+    async def _on_paired(self, _c, ev: PairStatusEv) -> None:
+        await set_state(phone=f"+{ev.ID.User}")
+
+    async def _on_connected(self, c, _ev) -> None:
+        self.connected = True
+        fields = {"status": "connected", "qr_code": None, "connected_at": now_iso()}
+        try:
+            me = await c.get_me()
+            fields["phone"] = f"+{me.JID.User}"
+            fields["device"] = me.PushName or "WhatsApp"
+        except Exception:
+            pass
+        await set_state(**fields)
+        log.info("WhatsApp connected")
+
+    async def _on_logged_out(self, _c, _ev) -> None:
+        log.info("WhatsApp logged out from phone")
+        asyncio.create_task(self.stop(logout=True))
+
+    async def _on_message(self, c, ev: MessageEv) -> None:
+        src = ev.Info.MessageSource
+        if src.IsGroup or src.IsFromMe or src.Chat.Server in ("broadcast", "newsletter"):
+            return
+        try:
+            m = ev.Message
+            text = m.conversation or m.extendedTextMessage.text or ""
+            attachment = None
+            media = extract_media(m)
+            if media:
+                kind, filename, mime, caption = media
+                text = text or caption or ""
+                data = await c.download_any(m)
+                if data:
+                    attachment = await save_file(data, filename, mime)
+                    attachment["kind"] = kind
+            if not text and not attachment:
+                return
+            chat = src.Chat
+            phone = f"+{chat.User}" if chat.Server == "s.whatsapp.net" else (
+                f"+{src.SenderAlt.User}" if src.SenderAlt.Server == "s.whatsapp.net" else "")
+            conv_id, auto_reply = await ingest_customer_message(
+                text=text, name=ev.Info.Pushname or phone, phone=phone, jid=jid_str(chat),
+                attachment=attachment, wa_id=ev.Info.ID,
+            )
+            if conv_id and auto_reply:
+                await self._send_auto(conv_id, jid_str(chat), auto_reply)
+        except Exception:
+            log.exception("failed to ingest WhatsApp message")
+
+    async def _on_call(self, c, ev: CallOfferEv) -> None:
+        settings = await get_settings()
+        if not settings["calls"].get("block"):
+            return
+        meta = ev.basicCallMeta
+        caller = getattr(meta, "from")
+        try:
+            await c.reject_call(caller, meta.callID)
+        except Exception as e:
+            log.warning("reject_call failed: %s", e)
+        jid = jid_str(caller)
+        conv = await db.conversations.find_one({"customer_jid": jid})
+        if not conv:
+            conv_id, _ = await ingest_customer_message(
+                text="[Ligação recebida]", phone=f"+{caller.User}" if caller.Server == "s.whatsapp.net" else "", jid=jid)
+        else:
+            conv_id = conv["_id"]
+        await store_system_message(conv_id, "Ligação recusada automaticamente.", author="system")
+        last = (conv or {}).get("last_call_reply_at")
+        if last and datetime.fromisoformat(last) > datetime.now(timezone.utc) - CALL_REPLY_COOLDOWN:
+            return
+        await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_call_reply_at": now_iso()}})
+        await self._send_auto(conv_id, jid, settings["calls"]["message"])
+
+    async def _send_auto(self, conv_id: str, jid: str, text: str) -> None:
+        try:
+            wa_id = await self.send_text(jid, text)
+            delivery = "sent" if wa_id else "failed"
+        except Exception:
+            delivery = "failed"
+        await store_system_message(conv_id, text, author="bot", delivery=delivery)
+
+    # ---------- outbound ----------
+    async def send_text(self, jid: str, text: str) -> str | None:
+        if not (self.client and self.connected):
+            return None
+        resp = await self.client.send_message(make_jid(jid), text)
+        return getattr(resp, "ID", None) or "sent"
+
+    async def send_file(self, jid: str, path: str, kind: str, filename: str, mime: str, caption: str) -> str | None:
+        if not (self.client and self.connected):
+            return None
+        to = make_jid(jid)
+        cap = caption or None
+        try:
+            if kind == "image":
+                resp = await self.client.send_image(to, path, caption=cap)
+            elif kind == "video":
+                resp = await self.client.send_video(to, path, caption=cap)
+            elif kind == "audio":
+                resp = await self.client.send_audio(to, path)
+            else:
+                resp = await self.client.send_document(to, path, caption=cap, filename=filename, mimetype=mime)
+        except Exception as e:
+            if kind == "document":
+                raise
+            log.warning("native %s send failed (%s); sending as document", kind, e)
+            resp = await self.client.send_document(to, path, caption=cap, filename=filename, mimetype=mime)
+        return getattr(resp, "ID", None) or "sent"
+
+
+bridge = WhatsAppBridge()

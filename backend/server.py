@@ -8,23 +8,24 @@ import uuid
 import logging
 import random
 import asyncio
+import tempfile
+import shutil
 import httpx
-from pathlib import Path
+import segno
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Literal
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, APIRouter, Cookie, Response, HTTPException, Depends, Query
+from fastapi import FastAPI, APIRouter, Cookie, Response, HTTPException, Depends, UploadFile, File, Form
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from pydantic import BaseModel, Field, ConfigDict
 
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / ".env")
+from core import client, db, now_iso, new_id
+from automation import get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
+from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
+from wa_bridge import bridge
 
-MONGO_URL = os.environ["MONGO_URL"]
-DB_NAME = os.environ["DB_NAME"]
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
 SESSION_DATA_URL = os.environ.get(
     "EMERGENT_SESSION_DATA_URL",
@@ -32,23 +33,11 @@ SESSION_DATA_URL = os.environ.get(
 )
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[DB_NAME]
-
 app = FastAPI(title="ZapFlow API")
 api = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("zapflow")
-
-
-# ----------------------------- Helpers ---------------------------------------
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def new_id() -> str:
-    return str(uuid.uuid4())
 
 
 # ----------------------------- Models ----------------------------------------
@@ -59,6 +48,7 @@ class UserOut(BaseModel):
     name: Optional[str] = None
     picture: Optional[str] = None
     presence: str = "online"
+    available: bool = True
 
 
 class SessionIn(BaseModel):
@@ -85,7 +75,7 @@ class Message(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str
     conversation_id: str
-    author: Literal["customer", "attendant", "note"]
+    author: Literal["customer", "attendant", "note", "bot", "system"]
     author_id: Optional[str] = None
     author_name: Optional[str] = None
     text: str
@@ -122,6 +112,7 @@ def user_public(u: dict) -> UserOut:
         name=u.get("name"),
         picture=u.get("picture"),
         presence=u.get("presence", "online"),
+        available=u.get("available", True) is not False,
     )
 
 
@@ -193,68 +184,39 @@ async def team(user=Depends(current_user)):
     return [user_public(u) for u in users]
 
 
-# --------------------------- WhatsApp Mock Connection ------------------------
-class WaConnection(BaseModel):
-    status: Literal["disconnected", "waiting_qr", "connected"] = "disconnected"
-    qr_code: Optional[str] = None
-    phone: Optional[str] = None
-    battery: Optional[int] = None
-    device: Optional[str] = None
-    updated_at: str = Field(default_factory=now_iso)
+class AvailabilityBody(BaseModel):
+    available: bool
 
 
-async def get_connection() -> dict:
-    doc = await db.wa_connection.find_one({"_id": "singleton"})
-    if not doc:
-        doc = {"_id": "singleton", "status": "disconnected", "updated_at": now_iso()}
-        await db.wa_connection.insert_one(doc)
-    return doc
+@api.post("/me/availability", response_model=UserOut)
+async def set_availability(body: AvailabilityBody, user=Depends(current_user)):
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"available": body.available}})
+    return user_public(await db.users.find_one({"_id": user["_id"]}))
 
 
+# --------------------------- WhatsApp Connection (real, via QR) --------------
 @api.get("/whatsapp/connection")
 async def whatsapp_status(user=Depends(current_user)):
-    doc = await get_connection()
+    doc = await db.wa_connection.find_one({"_id": "singleton"}) or {"status": "disconnected"}
     doc.pop("_id", None)
+    if doc.get("status") == "connected" and not bridge.connected:
+        doc["status"] = "connecting" if bridge.client else "disconnected"
+    qr = doc.get("qr_code")
+    doc["qr_image"] = segno.make(qr, error="l").png_data_uri(scale=8, border=2) if qr else None
     return doc
 
 
-@api.post("/whatsapp/qr/generate")
-async def whatsapp_qr(user=Depends(current_user)):
-    # Simulated QR string — in a real integration this comes from Baileys/whatsapp-web.js
-    qr_payload = f"2@{uuid.uuid4().hex[:32]},{uuid.uuid4().hex[:20]},zapflow"
-    await db.wa_connection.update_one(
-        {"_id": "singleton"},
-        {"$set": {"status": "waiting_qr", "qr_code": qr_payload, "updated_at": now_iso()}},
-        upsert=True,
-    )
-    return {"qr_code": qr_payload, "status": "waiting_qr"}
-
-
-@api.post("/whatsapp/connect")
-async def whatsapp_connect(user=Depends(current_user)):
-    await db.wa_connection.update_one(
-        {"_id": "singleton"},
-        {
-            "$set": {
-                "status": "connected",
-                "qr_code": None,
-                "phone": "+55 (11) 98765-4321",
-                "battery": random.randint(72, 99),
-                "device": "iPhone 15 Pro",
-                "updated_at": now_iso(),
-            }
-        },
-        upsert=True,
-    )
+@api.post("/whatsapp/start")
+async def whatsapp_start(user=Depends(current_user)):
+    if bridge.client and not bridge.connected:
+        await bridge.stop()
+    await bridge.start()
     return {"ok": True}
 
 
-@api.post("/whatsapp/disconnect")
-async def whatsapp_disconnect(user=Depends(current_user)):
-    await db.wa_connection.update_one(
-        {"_id": "singleton"},
-        {"$set": {"status": "disconnected", "qr_code": None, "updated_at": now_iso()}},
-    )
+@api.post("/whatsapp/logout")
+async def whatsapp_logout(user=Depends(current_user)):
+    await bridge.stop(logout=True)
     return {"ok": True}
 
 
@@ -335,34 +297,94 @@ async def get_messages(conv_id: str, user=Depends(current_user)):
     return [msg_out(d) for d in docs]
 
 
-@api.post("/conversations/{conv_id}/messages")
-async def send_message(conv_id: str, body: MessageCreate, user=Depends(current_user)):
-    conv = await db.conversations.find_one({"_id": conv_id})
-    if not conv:
-        raise HTTPException(404, "Conversa não encontrada")
-    author = "note" if body.kind == "note" else "attendant"
-    mid = new_id()
+async def record_outbound(conv: dict, user: dict, text: str, author: str, attachment: dict | None = None,
+                          delivery: str = "local") -> dict:
     created = now_iso()
     doc = {
-        "_id": mid,
-        "conversation_id": conv_id,
+        "_id": new_id(),
+        "conversation_id": conv["_id"],
         "author": author,
         "author_id": str(user["_id"]),
         "author_name": user.get("name") or user.get("email"),
-        "text": body.text,
+        "text": text,
+        "attachment": attachment,
+        "delivery": delivery,
         "created_at": created,
     }
     await db.messages.insert_one(doc)
     update = {"last_message_at": created}
     if author == "attendant":
-        update["last_message"] = body.text
+        update["last_message"] = text or (ATTACHMENT_LABELS[attachment["kind"]] if attachment else "")
         if conv.get("status") == "open":
             update["status"] = "in_progress"
         if not conv.get("assigned_to"):
             update["assigned_to"] = str(user["_id"])
             update["assigned_to_name"] = user.get("name") or user.get("email")
-    await db.conversations.update_one({"_id": conv_id}, {"$set": update})
+    await db.conversations.update_one({"_id": conv["_id"]}, {"$set": update})
     return msg_out(doc)
+
+
+async def get_conv_or_404(conv_id: str) -> dict:
+    conv = await db.conversations.find_one({"_id": conv_id})
+    if not conv:
+        raise HTTPException(404, "Conversa não encontrada")
+    return conv
+
+
+async def deliver(coro) -> str:
+    try:
+        return "sent" if await coro else "failed"
+    except Exception:
+        log.exception("WhatsApp send failed")
+        return "failed"
+
+
+@api.post("/conversations/{conv_id}/messages")
+async def send_message(conv_id: str, body: MessageCreate, user=Depends(current_user)):
+    conv = await get_conv_or_404(conv_id)
+    if body.kind == "note":
+        return await record_outbound(conv, user, body.text, "note")
+    delivery = "local"
+    if conv.get("customer_jid"):
+        delivery = await deliver(bridge.send_text(conv["customer_jid"], body.text))
+    return await record_outbound(conv, user, body.text, "attendant", delivery=delivery)
+
+
+@api.post("/conversations/{conv_id}/attachments")
+async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: str = Form(""),
+                          user=Depends(current_user)):
+    conv = await get_conv_or_404(conv_id)
+    file.file.seek(0, 2)
+    size = file.file.tell()
+    file.file.seek(0)
+    if size > MAX_FILE_BYTES:
+        raise HTTPException(413, "Arquivo maior que 2 GB (limite do WhatsApp)")
+    filename = file.filename or "arquivo"
+    attachment = await save_file(file.file, filename, file.content_type, uploaded_by=str(user["_id"]))
+    delivery = "local"
+    if conv.get("customer_jid"):
+        suffix = "." + filename.rsplit(".", 1)[-1] if "." in filename else ""
+        with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+            file.file.seek(0)
+            await asyncio.to_thread(shutil.copyfileobj, file.file, tmp, 1024 * 1024)
+            tmp.flush()
+            delivery = await deliver(bridge.send_file(
+                conv["customer_jid"], tmp.name, attachment["kind"], filename, attachment["content_type"], caption))
+    return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery=delivery)
+
+
+@api.get("/media/{file_id}")
+async def get_media(file_id: str, user=Depends(current_user)):
+    record = await db.files.find_one({"_id": file_id, "is_deleted": False})
+    if not record:
+        raise HTTPException(404, "Arquivo não encontrado")
+    resp = await asyncio.to_thread(open_stream, record["storage_path"])
+    safe_name = record["filename"].replace('"', "")
+    return StreamingResponse(
+        resp.iter_content(chunk_size=1024 * 256),
+        media_type=record["content_type"],
+        headers={"Content-Disposition": f'inline; filename="{safe_name}"', "Cache-Control": "private, max-age=86400"},
+    )
 
 
 @api.post("/conversations/{conv_id}/assign")
@@ -405,44 +427,62 @@ async def remove_tag(conv_id: str, tag: str, user=Depends(current_user)):
 
 @api.post("/conversations/simulate")
 async def simulate_incoming(body: SimulateBody, user=Depends(current_user)):
-    """Dev helper: simulate a customer message coming in via WhatsApp."""
+    """Test helper: inject a customer message as if it came from WhatsApp (runs the same automations)."""
     if body.conversation_id:
-        conv = await db.conversations.find_one({"_id": body.conversation_id})
-        if not conv:
-            raise HTTPException(404, "Conversa não encontrada")
-    else:
-        conv = {
-            "_id": new_id(),
-            "customer_name": body.customer_name or "Novo Contato",
-            "customer_phone": body.customer_phone or f"+55 11 9{random.randint(1000,9999)}-{random.randint(1000,9999)}",
-            "customer_avatar": f"https://api.dicebear.com/7.x/avataaars/svg?seed={new_id()}",
-            "status": "open",
-            "assigned_to": None,
-            "assigned_to_name": None,
-            "tags": [],
-            "unread": 0,
-            "created_at": now_iso(),
-            "last_message": "",
-            "last_message_at": now_iso(),
-        }
-        await db.conversations.insert_one(conv)
-    created = now_iso()
-    mid = new_id()
-    await db.messages.insert_one({
-        "_id": mid,
-        "conversation_id": conv["_id"],
-        "author": "customer",
-        "author_id": None,
-        "author_name": conv["customer_name"],
-        "text": body.text,
-        "created_at": created,
-    })
-    await db.conversations.update_one(
-        {"_id": conv["_id"]},
-        {"$set": {"last_message": body.text, "last_message_at": created},
-         "$inc": {"unread": 1}},
+        conv = await get_conv_or_404(body.conversation_id)
+        if conv.get("customer_jid"):
+            raise HTTPException(400, "Não é possível simular em conversa real do WhatsApp")
+    conv_id, auto_reply = await ingest_customer_message(
+        text=body.text,
+        name=body.customer_name or "Novo Contato",
+        phone=body.customer_phone or f"+55 11 9{random.randint(1000,9999)}-{random.randint(1000,9999)}",
+        conversation_id=body.conversation_id,
     )
-    return {"conversation_id": conv["_id"], "message_id": mid}
+    if auto_reply:
+        await store_system_message(conv_id, auto_reply, author="bot", delivery="local")
+    conv = await db.conversations.find_one({"_id": conv_id})
+    return {"conversation_id": conv_id, "auto_reply": auto_reply, "assigned_to_name": conv.get("assigned_to_name")}
+
+
+# --------------------------- Settings ----------------------------------------
+class DistributionSettings(BaseModel):
+    enabled: bool
+    mode: Literal["least_busy", "round_robin"]
+
+
+class DaySchedule(BaseModel):
+    day: int = Field(ge=0, le=6)
+    open: bool
+    start: str = Field(pattern=r"^\d{2}:\d{2}$")
+    end: str = Field(pattern=r"^\d{2}:\d{2}$")
+
+
+class BusinessHours(BaseModel):
+    enabled: bool
+    timezone: str = "America/Sao_Paulo"
+    days: List[DaySchedule]
+    message: str = Field(min_length=1)
+
+
+class CallSettings(BaseModel):
+    block: bool
+    message: str = Field(min_length=1)
+
+
+class SettingsIn(BaseModel):
+    distribution: DistributionSettings
+    business_hours: BusinessHours
+    calls: CallSettings
+
+
+@api.get("/settings")
+async def read_settings(user=Depends(current_user)):
+    return await get_settings()
+
+
+@api.put("/settings")
+async def update_settings(body: SettingsIn, user=Depends(current_user)):
+    return await save_settings(body.model_dump())
 
 
 # --------------------------- Quick Replies -----------------------------------
@@ -492,7 +532,7 @@ async def ai_suggest(body: SuggestBody, user=Depends(current_user)):
     transcript_lines = []
     for m in msgs:
         role = "Cliente" if m["author"] == "customer" else ("Nota" if m["author"] == "note" else "Atendente")
-        if m["author"] == "note":
+        if m["author"] in ("note", "system"):
             continue
         transcript_lines.append(f"{role}: {m['text']}")
     transcript = "\n".join(transcript_lines[-20:]) or "(sem mensagens ainda)"
@@ -658,9 +698,14 @@ async def seed_demo():
 INDEXES: dict[str, list[IndexModel]] = {
     "sessions": [IndexModel([("token", ASCENDING)], unique=True, name="token_unique")],
     "users": [IndexModel([("email", ASCENDING)], name="email_idx")],
-    "conversations": [IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc")],
+    "conversations": [
+        IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc"),
+        IndexModel([("customer_jid", ASCENDING)], name="customer_jid"),
+        IndexModel([("assigned_to", ASCENDING), ("status", ASCENDING)], name="assignee_status"),
+    ],
     "messages": [
         IndexModel([("conversation_id", ASCENDING), ("created_at", ASCENDING)], name="conv_time"),
+        IndexModel([("wa_id", ASCENDING)], name="wa_id", sparse=True),
     ],
 }
 
@@ -674,14 +719,33 @@ async def ensure_indexes():
                 log.error("index %s.%s: %s", col, m.document.get("name"), e)
 
 
+async def init_storage_bg():
+    try:
+        await asyncio.to_thread(init_storage)
+        log.info("Storage initialized")
+    except Exception as e:
+        log.error("Storage init failed: %s", e)
+
+
+async def autostart_whatsapp():
+    if os.path.exists(os.environ["WA_SESSION_DB"]):
+        try:
+            await bridge.start()
+        except Exception:
+            log.exception("WhatsApp autostart failed")
+
+
 @app.on_event("startup")
 async def startup():
     asyncio.create_task(ensure_indexes())
+    asyncio.create_task(init_storage_bg())
     await seed_demo()
+    asyncio.create_task(autostart_whatsapp())
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    await bridge.stop()
     client.close()
 
 

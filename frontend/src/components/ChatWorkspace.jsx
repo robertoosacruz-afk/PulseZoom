@@ -6,10 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X } from "lucide-react";
+import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X, Paperclip, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
-import dayjs from "dayjs";
+import { MessageBubble } from "@/components/MessageBubble";
+
+const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", resolved: "Resolvido" };
 
@@ -24,7 +26,9 @@ export default function ChatWorkspace({ conversationId, onChange }) {
   const [tone, setTone] = useState("Profissional");
   const [loadingAi, setLoadingAi] = useState(false);
   const [tagInput, setTagInput] = useState("");
+  const [uploadPct, setUploadPct] = useState(null);
   const scrollRef = useRef(null);
+  const fileRef = useRef(null);
 
   const load = async () => {
     if (!conversationId) return;
@@ -61,9 +65,10 @@ export default function ChatWorkspace({ conversationId, onChange }) {
   const send = async () => {
     const t = text.trim();
     if (!t) return;
-    await api.post(`/conversations/${conversationId}/messages`, { text: t, kind });
+    const r = await api.post(`/conversations/${conversationId}/messages`, { text: t, kind });
     setText("");
-    toast.success(kind === "note" ? "Nota interna salva" : "Mensagem enviada");
+    if (r.data.delivery === "failed") toast.error("Mensagem salva, mas não foi entregue no WhatsApp");
+    else toast.success(kind === "note" ? "Nota interna salva" : "Mensagem enviada");
     await load();
     onChange?.();
   };
@@ -89,6 +94,28 @@ export default function ChatWorkspace({ conversationId, onChange }) {
   };
 
   const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); };
+
+  const uploadFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) return toast.error("Arquivo maior que 2 GB, o limite do WhatsApp.");
+    const form = new FormData();
+    form.append("file", file);
+    form.append("caption", text.trim());
+    setUploadPct(0);
+    try {
+      const r = await api.post(`/conversations/${conversationId}/attachments`, form, {
+        onUploadProgress: (p) => p.total && setUploadPct(Math.round((p.loaded / p.total) * 100)),
+      });
+      setText("");
+      if (r.data.delivery === "failed") toast.error("Arquivo salvo, mas não foi entregue no WhatsApp");
+      else toast.success("Arquivo enviado");
+      await load(); onChange?.();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Falha ao enviar arquivo");
+    } finally { setUploadPct(null); }
+  };
 
   const generateSuggestions = async () => {
     setLoadingAi(true);
@@ -179,30 +206,7 @@ export default function ChatWorkspace({ conversationId, onChange }) {
         <AnimatePresence initial={false}>
           {messages.map((m) => (
             <motion.div key={m.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
-              {m.author === "note" ? (
-                <div className="mx-auto max-w-[80%] bg-amber-950/40 border border-amber-500/30 text-amber-200 rounded-xl p-3 text-xs shadow-inner">
-                  <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-amber-400 mb-1">
-                    <StickyNote className="h-3 w-3" /> Nota interna · {m.author_name}
-                  </div>
-                  <p className="leading-relaxed whitespace-pre-wrap">{m.text}</p>
-                  <p className="text-[9px] text-amber-500/70 mt-1 text-right">{dayjs(m.created_at).format("HH:mm")}</p>
-                </div>
-              ) : m.author === "customer" ? (
-                <div className="flex justify-start">
-                  <div className="bg-[#1A2130] text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm">
-                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{m.text}</p>
-                    <p className="text-[10px] text-slate-500 mt-1">{dayjs(m.created_at).format("HH:mm")}</p>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex justify-end">
-                  <div className="bg-emerald-600/90 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] shadow-md">
-                    <p className="text-[10px] opacity-75 mb-0.5">{m.author_name}</p>
-                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{m.text}</p>
-                    <p className="text-[10px] text-emerald-100/80 mt-1 text-right">{dayjs(m.created_at).format("HH:mm")}</p>
-                  </div>
-                </div>
-              )}
+              <MessageBubble m={m} />
             </motion.div>
           ))}
         </AnimatePresence>
@@ -278,6 +282,14 @@ export default function ChatWorkspace({ conversationId, onChange }) {
         </div>
 
         <div className="flex items-end gap-2">
+          <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input"
+            accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={uploadFile} />
+          <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
+            onClick={() => fileRef.current?.click()} title="Enviar foto, vídeo, áudio ou documento"
+            className="h-11 w-11 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+            {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+          </Button>
+          {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
           <Textarea data-testid="composer-input" value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             rows={2}
