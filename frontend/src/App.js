@@ -44,7 +44,7 @@ export default function App() {
     <BrowserRouter>
       <ClerkAuthProvider>
       <AuthProvider>
-        <Toaster theme="dark" position="bottom-right" richColors />
+        <Toaster theme="dark" position="top-center" richColors />
         <Routes>
           <Route path="/sign-in/*" element={<PublicOnly><Login mode="sign-in" /></PublicOnly>} />
           <Route path="/sign-up/*" element={<PublicOnly><Login mode="sign-up" /></PublicOnly>} />

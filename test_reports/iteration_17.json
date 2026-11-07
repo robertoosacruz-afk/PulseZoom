@@ -1,0 +1,23 @@
+{
+  "summary": "Retested the iteration_16 voice-note fixes. All passed. Backend: 9/9 pytest pass, including a new test: on a paired WhatsApp conversation, a PDF sent with voice=true creates an outbox job with voice=False. Frontend (fake oscillator mic): BUG1 fixed. On mobile 390px the preview panel is x=128..378 (250px). Discard (137), audio (152px wide) and send (337..369) all sit inside the viewport and pass the elementFromPoint hit-test. scrollWidth=390, so nothing overflows horizontally. Tapping send shows the 'Áudio enviado' toast and a new audio bubble. BUG2 fixed: no pageerror, console error or dev overlay after discard from preview, discard while recording, send, two sends in a row, or record+discard twice on mobile. BUG3 fixed: recording in A then clicking B removes the voice-panel; B shows composer-input, send-btn and mic; all 5 fake mic tracks are 'ended'; nothing was sent to A or B (DB check: A has only the 4 intended audios, B has 0). The mobile back-button switch also drops the recording. Desktop regression passes: record, preview (2.62s playable), send, discard, mic disabled in 'Nota interna' and enabled in 'Mensagem', text send clears the input.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat composer (desktop + mobile)", "issues": ["Still open from iteration 16: Sonner bottom-right toasts cover send-btn and voice-record-btn. On mobile 390px the toast covers almost the whole composer row. While the pointer hovers the toast it never closes, because sonner pauses on hover, so the mic button below it can't be clicked. Consider position='top-center' or an offset above the composer."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration16_voice_notes.py", "/app/tests/iter17b_voice_setup.py", "/app/tests/iter17b_ticket.py", "/app/test_reports/pytest/pytest_iter17.xml"],
+  "action_items": ["Optional: move or offset the sonner toasts so they don't cover the composer buttons, especially on mobile"],
+  "critical_code_review_comments": [
+    "VoiceRecorder.start: if r.start() rejects (permission denied), the new Recorder is never closed. Minor leak; consider r.close?.() in the catch.",
+    "VoiceRecorder unmount cleanup: it replaces ondataavailable before stop(), so no clip reaches onSend after a conversation switch. Confirmed by test."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration16_voice_notes.py", "/app/tests/iter17b_voice_setup.py", "/app/tests/iter17b_ticket.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% (all retest + regression checks passed)"},
+  "seed_data_creation": "Created TEST_Voice17A and TEST_Voice17B through /simulate, plus the pytest TEST_Voice16 conversations, which teardown removed. All of their messages, files and outbox jobs were deleted by id. wa_connection.paired is false (checked).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Fake mic: add_init_script that overrides getUserMedia with Oscillator->MediaStreamDestination, plus grant_permissions(['microphone'], origin=base). Run /app/tests/iter17b_voice_setup.py to create conversations, then /app/tests/iter17b_ticket.py before each browser run (tickets are single-use). Wait for [data-sonner-toast] to detach before clicking the composer buttons. Run the voice pytest with -n 0."
+}

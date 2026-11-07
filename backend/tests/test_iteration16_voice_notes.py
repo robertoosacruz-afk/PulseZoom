@@ -145,3 +145,21 @@ class TestPairedOutbox:
         cid = make_conv()
         r = post_voice(s, cid, seconds="abc")
         assert r.status_code == 422
+
+
+# Iteration 17: voice=true with a non-audio file must not be sent as PTT
+class TestVoiceNonAudio:
+    def test_pdf_voice_true_forced_false(self, s):
+        cid = make_conv(FAKE_JID)
+        mdb.wa_connection.update_one({"_id": "singleton"}, {"$set": {"paired": True}})
+        try:
+            r = post_voice(s, cid, seconds="3", voice="true", name="TEST_doc.pdf", ctype="application/pdf",
+                           data=b"%PDF-1.4\n%TEST\n")
+            job = mdb.wa_outbox.find_one({"conversation_id": cid})
+        finally:
+            mdb.wa_connection.update_one({"_id": "singleton"}, {"$set": {"paired": False}})
+            mdb.wa_outbox.delete_many({"conversation_id": cid})
+        assert r.status_code == 200, r.text
+        assert r.json()["attachment"]["kind"] != "audio"
+        assert job is not None
+        assert job["voice"] is False
