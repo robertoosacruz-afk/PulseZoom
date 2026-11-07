@@ -372,7 +372,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
             placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : `Mensagem · assinada como ${me?.signature_name || ""}`}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
           </>)}
-          <VoiceRecorder disabled={uploadPct !== null || kind === "note"} onActiveChange={setVoiceActive} onSend={sendVoice} />
+          <VoiceRecorder key={conversationId} disabled={uploadPct !== null || kind === "note"} onActiveChange={setVoiceActive} onSend={sendVoice} />
           {!voiceActive && (
           <Button data-testid="send-btn" onClick={send}
             className={`h-11 px-3 sm:px-4 font-semibold shrink-0 ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>

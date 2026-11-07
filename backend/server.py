@@ -562,7 +562,7 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
             return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")
         msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued")
         await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, signed(user, caption),
-                           voice=voice, seconds=max(0, min(seconds, 3600)))
+                           voice=voice and attachment["kind"] == "audio", seconds=max(0, min(seconds, 3600)))
         return msg
     return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local")
 

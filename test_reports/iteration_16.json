@@ -1,0 +1,37 @@
+{
+  "summary": "Tested the WhatsApp voice-note feature on the backend and frontend. Backend: 8/8 pytest pass. A local conversation stores the voice note as kind=audio with delivery=local, and /api/media streams it back as audio/ogg inline. An unpaired WhatsApp conversation returns delivery=failed and no outbox job. A paired WhatsApp conversation creates a wa_outbox job with voice=True, seconds=3 and status queued. seconds is clamped (99999->3600, -5->0) and a non-integer returns 422. A normal file has voice=False, seconds=0. A request without auth returns 401. Frontend (Chromium, mic permission granted, getUserMedia faked with an oscillator): the mic button shows and is enabled. Recording shows the voice-panel and hides the textarea and send-btn. The timer counts 0:00->0:03. Stop gives a playable blob preview (duration 2.72s). Discard brings the composer back. Record, stop and send show the 'Áudio enviado' toast and a new attachment-audio bubble that plays (2.2s). The mic is disabled in 'Nota interna' mode. Denying the mic shows the 'Permita o uso do microfone para gravar áudio' toast with no crash. Text send and file attach still work. Found 3 bugs: (1) an unhandled rejection 'Cannot close a closed AudioContext' after every discard or send; (2) on mobile 390px the preview panel overflows and the send button is off-screen; (3) a recording keeps going when the user switches conversation and would be sent to the new one.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/conversations/{id}/attachments", "issue": "voice=true is not checked against the file type. Any file (pdf, mp4) sent with voice=true would be sent to WhatsApp as a PTT voice note. Consider forcing voice=False unless attachment.kind=='audio' (ideally ogg/opus)."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VoiceRecorder (mobile 390px preview state)", "issue": "After stop, voice-panel grows to 432px inside a 302px slot. The voice-send-btn ends at x=553, outside the 390px viewport (the parent clips it), so it cannot be seen or tapped and voice notes cannot be sent on mobile. Root cause: voice-panel has flex-1 but no min-w-0, and <audio controls> has a ~300px intrinsic width. Fix: add min-w-0 (and overflow-hidden) to voice-panel and give the audio w-0/min-w-0 flex-1, or hide the mm:ss label on small screens.", "selector": "[data-testid=voice-panel], [data-testid=voice-send-btn]", "priority": "HIGH"},
+      {"component": "VoiceRecorder cleanup effect", "issue": "'Cannot close a closed AudioContext' unhandled promise rejection after each discard or send, which also opens the Emergent error overlay in preview. Root cause: useEffect(() => () => {... rec.current?.close?.() ...}, [clip]) runs its cleanup on every clip change. It first closes the recorder when clip goes null->blob, then calls close() again on the same recorder when clip goes blob->null. rec.current is never reset, and opus-recorder close() returns audioContext.close(), which rejects the second time. Fix: close once (e.g. in ondataavailable/stop), set rec.current = null after closing, add .catch(()=>{}), and keep the unmount cleanup in a separate [] effect.", "selector": "[data-testid=voice-discard-btn], [data-testid=voice-send-btn]", "priority": "MEDIUM"},
+      {"component": "VoiceRecorder across conversation switch", "issue": "If you start recording in conversation A and click conversation B, the recording keeps going (voice-panel still shows 'Gravando' on B). onSend uses the current conversationId, so the clip is sent to B. Fix: key VoiceRecorder by conversationId (<VoiceRecorder key={conversationId} .../>) so it unmounts and releases the mic, or discard on conversationId change.", "selector": "[data-testid=voice-panel]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat composer (desktop)", "issues": ["Sonner toasts at bottom-right sit over send-btn and voice-record-btn. While a toast is visible, and longer if the mouse hovers it (sonner pauses on hover), those buttons cannot be clicked. Consider position='top-right' or a bottom offset above the composer."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration16_voice_notes.py", "/app/tests/iter17_voice_setup.py", "/app/test_reports/pytest/pytest_iter16.xml"],
+  "action_items": [
+    "Fix the mobile overflow in voice-panel preview: add min-w-0 to the panel and audio so voice-send-btn stays visible at 390px",
+    "Fix the double AudioContext close in VoiceRecorder: reset rec.current after close and catch the promise",
+    "Reset VoiceRecorder when the conversation changes (key={conversationId}) so a clip can't go to the wrong customer",
+    "Optional: only honour voice=true for audio attachments on the backend",
+    "Optional: move toasts so they don't cover the composer buttons"
+  ],
+  "critical_code_review_comments": [
+    "VoiceRecorder.start: if r.start() throws, the Recorder instance is not closed (minor leak). On success rec.current is overwritten without closing the previous recorder (it is closed via the clip effect, then closed again, which causes the bug above).",
+    "VoiceRecorder: the MAX_SECONDS auto-stop calls the stop() from the render that started recording. It only uses refs, so it works.",
+    "Backend send_voice builds the PTT by hand with seconds=max(1, seconds); the clamp in server.py is correct. Real WhatsApp delivery was not tested (not paired)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration16_voice_notes.py", "/app/tests/iter17_voice_setup.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "~80% (main desktop flow passes; mobile send blocked, unhandled rejection, conversation-switch bug)"},
+  "seed_data_creation": "Created TEST_Voice16 conversations (pytest, removed in teardown) and the TEST_Voice17 conversation via /simulate. All created conversations, messages, files records and outbox jobs were deleted by id. wa_connection.paired was restored to false and checked.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Real mic is not available. Use context.add_init_script to override navigator.mediaDevices.getUserMedia with an OscillatorNode -> MediaStreamDestination stream, plus grant_permissions(['microphone']). Clerk tickets are single-use, so regenerate before each browser run (seed_test_session.py). Run the backend voice tests with -n 0, because they toggle wa_connection.paired. Sonner toasts cover the send/mic buttons; move the mouse away or use force=True.",
+  "rca of the issue": "Mobile overflow: a flex-1 child without min-w-0 cannot shrink below its content's min width (audio controls ~300px), so the voice-panel overflows the composer row and the clipped send button is off-screen. AudioContext: the cleanup effect keyed on [clip] calls recorder.close() on each clip transition, so the second call rejects."
+}
