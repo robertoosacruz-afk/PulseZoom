@@ -1,0 +1,23 @@
+{
+  "summary": "Iteration 9 checked the fixes from iteration 8. Backend: new file /app/backend/tests/test_iteration9_fixes.py, run serially: 15 of 15 passed. Iteration 8 and 7 regression: 32 passed, 2 skipped (expected, see below). (1) Name checks: on create and edit, names that are empty, whitespace-only ('    ', tab/newline) or 1 character (also ' A ') return 422. '  Maria   Souza ' is saved as 'Maria Souza' and '  Joao    da  Silva  ' as 'Joao da Silva', and the database matches. (2) Last-admin guard, simulated: the database has 2 real approved admins (test-user and the real robertoosacruz@gmail.com) and real users must not be changed, so I monkeypatched server._admin_count to return 1 and ran the routes in-process (ASGI). With one admin, an invited admin can be blocked, unblocked and changed to member (all 200). A real approved TEST admin still gets 409 for demote, block and pending, and its record is unchanged. Changing an invited admin to member over HTTP also works. (3) First-login merge (Emergent session call mocked): the merged account keeps the name, role and approved status set by the admin, the invite doc is deleted and invited is False. An ADMIN_EMAIL address pre-registered as a member becomes an approved admin and keeps the admin-given name. The DuplicateKeyError race was forced: a database proxy inserts the external_id doc between the existence check and insert_one. Result: 200, no 500, one doc with the right role/name, invite removed. 4 logins at the same time on one invite all returned 200 and left one merged doc. An email that was not invited becomes a pending member (403 on /conversations). Frontend at 390px: the 'Controle de acesso' heading fits on one line (height 24px = line-height). On every row, name and email sit on their own lines above the badges and are not truncated. No horizontal overflow. At 1920px each row stays on one line (61px high). Create (spaces in the name are cleaned up), edit (name, and Admin changed to Atendente) and delete with confirm all worked through the UI. All test docs and sessions were removed, and the real user records were the same before and after.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "Equipe 390px", "issues": ["Rows wrap to 3 lines: the Admin badge and edit/delete icons are pushed to a separate line from the other badges. Fine, but somewhat busy (cosmetic)."]}]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration9_fixes.py", "/app/backend/tests/test_iteration8_invites.py", "/app/test_reports/pytest/iteration9.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "AttendantFormDialog edit makes 2 calls (PUT name, then POST role). If the role call fails, the name is already saved, so the update is only partly applied (low risk now, because invites skip the guard).",
+    "create_session: the final update_one upsert for a non-invited first login can still raise DuplicateKeyError if two requests run at the same time (a rare Mongo upsert race). You could catch it and retry once.",
+    "server.py is about 1000 lines; consider splitting the auth/admin routes into their own module.",
+    "admin_edit_user strips body.name again after the validator already did (harmless duplication)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration9_fixes.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None kept. TEST invites, users and sessions were created and then deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run `cd /app/backend && python -m pytest tests/test_iteration9_fixes.py tests/test_iteration8_invites.py -n 0`. The last-admin 409 tests monkeypatch server._admin_count to 1, because there are 2 real approved admins (test-user and robertoosacruz@gmail.com id 114998659863721628825) and real users must not be changed. The race test swaps server.db for a proxy. The QA token was valid. The 2 skips in iteration 7/8 are the last-admin tests that need exactly 1 admin."
+}

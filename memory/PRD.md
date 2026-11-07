@@ -50,6 +50,11 @@
 - Usuários antigos (sem status) continuam liberados; pendentes/bloqueados não recebem nem podem receber conversas; bloquear derruba a sessão
 - Sempre resta pelo menos 1 admin liberado
 
+## Cadastro de atendentes — iteração 8/9
+- Admin cadastra Nome completo, E-mail e Perfil (Administrador/Atendente) em Equipe → "Cadastrar atendente"; conta já liberada ("Aguardando 1º acesso")
+- Senha: criada/trocada pelo próprio atendente na tela de login do Emergent (o admin não define senha de terceiros); no 1º login a conta herda nome, perfil e aprovação
+- Editar nome/perfil; excluir cadastro que ainda não fez o 1º acesso
+
 ## Backlog
 - P1: Tempo real via WebSocket; painel de detalhes do cliente; instalar ffmpeg para áudio/vídeo nativos
 - P2: Pesquisa de satisfação, transferência com aviso, relatórios exportáveis
