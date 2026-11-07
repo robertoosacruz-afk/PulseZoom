@@ -1,8 +1,10 @@
 import { SignIn, SignUp } from "@clerk/react";
-import { MessageSquare, Shield, Sparkles, Users } from "lucide-react";
+import { Shield, Sparkles, Users, KeyRound } from "lucide-react";
+import { usePasswordLimit } from "@/lib/usePasswordLimit";
 import { motion } from "framer-motion";
 
 export default function Login({ mode = "sign-in" }) {
+  usePasswordLimit();
   return (
     <div className="min-h-screen w-full flex bg-[#0A0D14] text-slate-100">
       <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-grid flex-col justify-between p-12 border-r border-white/[0.06]">
@@ -20,29 +22,25 @@ export default function Login({ mode = "sign-in" }) {
             <Feature icon={<Shield className="h-4 w-4 text-emerald-400" />} title="Acesso exclusivo" desc="Login com e-mail e senha, liberado pelo administrador." />
           </div>
         </motion.div>
-        <p className="text-xs text-slate-500">© {new Date().getFullYear()} ZapFlow</p>
+        <p className="text-xs text-slate-500">© {new Date().getFullYear()} Pulse Zoom</p>
       </div>
 
       <div data-testid="auth-panel" className="flex-1 flex flex-col items-center justify-center gap-6 p-4 sm:p-12">
-        <div className="lg:hidden"><Brand /></div>
+        <div className="lg:hidden w-full flex justify-center"><Brand /></div>
         {mode === "sign-up"
           ? <SignUp routing="path" path="/sign-up" signInUrl="/sign-in" />
           : <SignIn routing="path" path="/sign-in" signUpUrl="/sign-up" withSignUp />}
+        <p data-testid="password-rule-hint" className="flex items-center gap-2 text-xs text-slate-400">
+          <KeyRound className="h-3.5 w-3.5 text-emerald-400" /> A senha deve ter de 8 a 10 caracteres.
+        </p>
       </div>
     </div>
   );
 }
 
 const Brand = () => (
-  <div className="flex items-center gap-3">
-    <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 grid place-items-center">
-      <MessageSquare className="h-5 w-5 text-emerald-400" />
-    </div>
-    <div>
-      <p className="font-extrabold tracking-tight text-lg">ZapFlow</p>
-      <p className="text-xs text-slate-400 -mt-0.5">Multi-Atendimento WhatsApp</p>
-    </div>
-  </div>
+  <img data-testid="login-logo" src="/pulse-zoom-logo.jpg" alt="Pulse Zoom"
+    className="w-full max-w-[360px] rounded-xl border border-white/[0.08] shadow-[0_0_40px_rgba(59,130,246,0.25)]" />
 );
 
 const Feature = ({ icon, title, desc }) => (

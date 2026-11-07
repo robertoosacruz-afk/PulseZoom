@@ -29,7 +29,7 @@ function UserRow({ u, me, onChange, onEdit }) {
       </div>
       <Badge variant="outline" data-testid={`access-status-${u.email}`} className={cls}>{label}</Badge>
       {u.invited && <Badge variant="outline" data-testid={`access-invited-${u.email}`} className="border-slate-500/40 text-slate-300">Aguardando 1º acesso</Badge>}
-      {u.role === "admin" && <Badge variant="outline" className="border-cyan-500/40 text-cyan-300">Admin</Badge>}
+      {u.role === "admin" && <Badge variant="outline" className="border-cyan-500/40 text-cyan-300">Administrador</Badge>}
       <Button size="icon" variant="ghost" data-testid={`edit-${u.email}`} onClick={() => onEdit(u)} className="h-8 w-8 text-slate-400 hover:text-slate-100" title="Editar">
         <Pencil className="h-3.5 w-3.5" />
       </Button>

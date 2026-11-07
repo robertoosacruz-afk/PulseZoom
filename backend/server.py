@@ -1,5 +1,5 @@
 """
-ZapFlow Multi-Atendimento - Backend
+Pulse Zoom Multi-Atendimento - Backend
 Shared WhatsApp team inbox with conversation assignment, tags, internal notes,
 quick replies, AI reply suggestions, metrics and a mocked QR connection layer.
 """
@@ -35,7 +35,7 @@ from wa_bridge import bridge, enqueue_text, enqueue_file, enqueue_command, set_s
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 
-app = FastAPI(title="ZapFlow API")
+app = FastAPI(title="Pulse Zoom API")
 api = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -956,7 +956,7 @@ async def shutdown():
 
 @api.get("/")
 async def root():
-    return {"service": "ZapFlow API", "version": "1.0"}
+    return {"service": "Pulse Zoom API", "version": "1.0"}
 
 
 app.include_router(api)

@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 
 const nav = [
-  { to: "/", label: "Inbox", icon: MessageSquare, testId: "nav-inbox" },
+  { to: "/", label: "Atendimentos", icon: MessageSquare, testId: "nav-inbox" },
   { to: "/clientes", label: "Clientes", icon: BookUser, testId: "nav-clientes" },
   { to: "/conexao", label: "Conexão", icon: QrCode, testId: "nav-conexao" },
   { to: "/respostas", label: "Respostas", icon: Zap, testId: "nav-respostas" },
@@ -35,14 +35,9 @@ export default function AppShell({ children }) {
     <div className="h-screen w-screen flex bg-[#0A0D14] text-slate-100 overflow-hidden">
       {/* Side nav */}
       <aside className="w-16 md:w-60 shrink-0 h-full border-r border-white/[0.06] bg-[#0A0D14] flex flex-col">
-        <div className="h-16 px-3 md:px-5 flex items-center gap-2 border-b border-white/[0.06]">
-          <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 grid place-items-center">
-            <MessageSquare className="h-4 w-4 text-emerald-400" />
-          </div>
-          <div className="hidden md:block">
-            <p className="text-sm font-extrabold tracking-tight leading-none">ZapFlow</p>
-            <p className="text-[10px] text-slate-500 mt-0.5">Multi-Atendimento</p>
-          </div>
+        <div className="h-16 md:h-auto px-3 md:p-4 flex items-center border-b border-white/[0.06]">
+          <img data-testid="sidebar-logo" src="/pulse-zoom-logo.jpg" alt="Pulse Zoom"
+            className="h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg object-cover object-[12%_50%] md:object-contain border border-white/[0.08]" />
         </div>
         <nav className="flex-1 py-3 px-2 space-y-1">
           {nav.map((item) => (

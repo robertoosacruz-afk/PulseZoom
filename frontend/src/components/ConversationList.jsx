@@ -46,7 +46,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
     <div className={`h-full flex-col bg-[#0A0D14] w-full lg:w-96 border-r border-white/[0.06] shrink-0 ${activeId ? "hidden lg:flex" : "flex"}`}>
       <div className="p-4 border-b border-white/[0.06] space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="font-bold tracking-tight">Inbox compartilhado</h2>
+          <h2 className="font-bold tracking-tight">Caixa de entrada compartilhada</h2>
           <Button data-testid="simulate-incoming-btn" size="sm" variant="outline" onClick={onSimulate}
             className="h-8 bg-transparent border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200 text-xs">
             <Plus className="h-3 w-3 mr-1" /> Simular msg

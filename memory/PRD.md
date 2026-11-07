@@ -77,3 +77,5 @@
 ## Backlog
 - P1: Auto-reject WhatsApp calls with warning message (verify CallOfferEv in wa_bridge.py)
 - P2: Richer metrics (response time per attendant, volume by tag, pendências count card)
+- Rebrand to Pulse Zoom: logo (/frontend/public/pulse-zoom-logo.jpg) on login, sidebar and pending screen; Clerk app_name "Pulse Zoom"; Clerk UI localized pt-BR (src/components/auth/localization.js fills gaps); English UI labels translated.
+- Password 8–10 chars: Clerk min 8 (cannot go lower); max 10 enforced via maxLength on password inputs (src/lib/usePasswordLimit.js) + hint under form.

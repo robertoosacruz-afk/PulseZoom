@@ -18,7 +18,7 @@ export default function Metrics() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-6xl mx-auto px-6 sm:px-10 py-10">
-        <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Analytics</p>
+        <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Relatórios</p>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Métricas e desempenho</h1>
         <p className="text-sm text-slate-400 mt-2">Visão geral da operação de atendimento da sua equipe.</p>
 
