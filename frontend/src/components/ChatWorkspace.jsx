@@ -28,7 +28,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
 
-export default function ChatWorkspace({ conversationId, onChange, onBack }) {
+export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen }) {
   const [conv, setConv] = useState(null);
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState("");
@@ -163,6 +163,13 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
       toast.error(err.response?.data?.detail || "Falha ao enviar áudio");
       throw err;
     }
+  };
+
+  const openContactChat = async (c) => {
+    try {
+      const r = await api.post("/conversations/start", { name: c.name, phone: c.phone });
+      onOpen?.(r.data.id);
+    } catch (err) { toast.error(err.response?.data?.detail || "Não foi possível abrir a conversa"); }
   };
 
   const sendContactCard = async (c) => {
@@ -322,7 +329,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack }) {
           {messages.map((m) => (
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
               data-testid={hit.id === m.id ? "chat-search-active" : undefined}>
-              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} />
+              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined} />
             </motion.div>
           ))}
         </AnimatePresence>

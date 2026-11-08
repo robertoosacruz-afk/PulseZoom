@@ -100,10 +100,10 @@ async def ingest_customer_message(
         conv = await db.conversations.find_one({"customer_jid": jid})
     if not conv:
         pk = None if is_group else phone_key(phone)
-        contact = await db.contacts.find_one({"phone_key": pk}) if pk else None
+        saved = await db.contacts.find_one({"phone_key": pk}) if pk else None
         conv = {
             "_id": new_id(),
-            "customer_name": group_name or (contact or {}).get("name") or name or phone or "Novo contato",
+            "customer_name": group_name or (saved or {}).get("name") or name or phone or "Novo contato",
             "customer_phone": "" if is_group else phone or "",
             "phone_key": pk,
             "customer_jid": jid,

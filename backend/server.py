@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Literal
 
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from pymongo.errors import DuplicateKeyError
@@ -530,10 +530,8 @@ class ContactCardBody(BaseModel):
     phone: str = Field(min_length=6, max_length=40)
 
 
-@api.post("/conversations/{conv_id}/contact-card")
-async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(approved_user)):
-    conv = await get_conv_or_404(conv_id)
-    raw = body.phone.strip()
+def intl_digits(phone: str) -> str:
+    raw = phone.strip()
     digits = re.sub(r"\D", "", raw)
     if raw.startswith("00"):
         digits = digits[2:]
@@ -543,6 +541,13 @@ async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(ap
             digits = "55" + digits
     if len(digits) < 8:
         raise HTTPException(400, "Telefone do contato inválido")
+    return digits
+
+
+@api.post("/conversations/{conv_id}/contact-card")
+async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(approved_user)):
+    conv = await get_conv_or_404(conv_id)
+    digits = intl_digits(body.phone)
     card = {"name": body.name.strip(), "phone": "+" + digits}
     text = f"[Contato] {card['name']} · {card['phone']}"
     if not conv.get("customer_jid"):
@@ -552,6 +557,27 @@ async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(ap
     msg = await record_outbound(conv, user, text, "attendant", delivery="queued", contact=card)
     await enqueue_contact(conv_id, msg["id"], conv["customer_jid"], card["name"], digits)
     return msg
+
+
+@api.post("/conversations/start")
+async def start_conversation(body: ContactCardBody, user=Depends(approved_user)):
+    """Opens the existing chat with a phone number, or creates one (the real WhatsApp JID is resolved on first send)."""
+    digits = intl_digits(body.phone)
+    jid = f"{digits}@s.whatsapp.net"
+    pk = phone_key("+" + digits)
+    conv = await db.conversations.find_one({"$or": [{"customer_jid": jid}, {"phone_key": pk, "is_group": {"$ne": True}}]})
+    if conv:
+        return {"id": conv["_id"], "created": False}
+    saved = await db.contacts.find_one({"phone_key": pk})
+    conv_id = new_id()
+    await db.conversations.insert_one({
+        "_id": conv_id, "customer_name": (saved or {}).get("name") or body.name.strip(), "customer_phone": "+" + digits,
+        "phone_key": pk, "customer_jid": jid, "jid_unverified": True, "customer_avatar": None, "is_group": False,
+        "status": "in_progress", "assigned_to": str(user["_id"]), "assigned_to_name": user.get("name") or user.get("email"),
+        "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
+    })
+    await notify(conv_id)
+    return {"id": conv_id, "created": True}
 
 
 async def record_outbound(conv: dict, user: dict, text: str, author: str, attachment: dict | None = None,
@@ -631,6 +657,8 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
             raise HTTPException(422, str(e))
         filename, content_type = f"audio-{int(time.time())}.ogg", "audio/ogg"
     attachment = await save_file(data, filename, content_type, uploaded_by=str(user["_id"]))
+    if voice:
+        attachment["seconds"] = seconds
     if conv.get("customer_jid"):
         if not await wa_paired():
             return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")
@@ -645,7 +673,7 @@ INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "app
 
 
 @api.get("/media/{file_id}")
-async def get_media(file_id: str, user=Depends(approved_user)):
+async def get_media(file_id: str, request: Request, user=Depends(approved_user)):
     record = await db.files.find_one({"_id": file_id, "is_deleted": False})
     if not record:
         raise HTTPException(404, "Arquivo não encontrado")
@@ -661,6 +689,19 @@ async def get_media(file_id: str, user=Depends(approved_user)):
     }
     if ctype != "application/pdf":  # browsers' PDF viewers break under a sandbox CSP
         headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+    if ctype.startswith("audio/"):  # browsers need byte ranges to show and seek an audio's duration
+        body = await asyncio.to_thread(lambda: resp.content)
+        total = len(body)
+        headers["Accept-Ranges"] = "bytes"
+        m = re.match(r"bytes=(\d*)-(\d*)", request.headers.get("range", ""))
+        if m and total:
+            start = int(m.group(1)) if m.group(1) else max(0, total - int(m.group(2) or 0))
+            end = min(int(m.group(2)), total - 1) if m.group(1) and m.group(2) else total - 1
+            if start >= total:
+                return Response(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            return Response(body[start:end + 1], status_code=206, media_type=ctype, headers=headers)
+        return Response(body, media_type=ctype, headers=headers)
     return StreamingResponse(
         resp.iter_content(chunk_size=1024 * 256),
         media_type=ctype if inline_ok else "application/octet-stream",

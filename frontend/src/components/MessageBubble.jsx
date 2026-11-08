@@ -1,4 +1,4 @@
-import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound } from "lucide-react";
+import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle } from "lucide-react";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
 
@@ -31,22 +31,30 @@ const Highlight = ({ text, q }) => {
   return out;
 };
 
-const Body = ({ m, hl }) => (
+const Body = ({ m, hl, onOpenContact }) => (
   <>
     {m.attachment && <div className="mb-1"><MessageAttachment a={m.attachment} /></div>}
     {m.contact ? (
-      <div data-testid="contact-card" className="flex items-center gap-2.5 py-1 min-w-[180px]">
-        <span className="h-9 w-9 rounded-full bg-white/15 grid place-items-center shrink-0"><UserRound className="h-4 w-4" /></span>
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold truncate">{m.contact.name}</span>
-          <span className="block text-xs opacity-80">{m.contact.phone}</span>
-        </span>
+      <div data-testid="contact-card" className="min-w-[200px]">
+        <div className="flex items-center gap-2.5 py-1">
+          <span className="h-9 w-9 rounded-full bg-white/15 grid place-items-center shrink-0"><UserRound className="h-4 w-4" /></span>
+          <span className="min-w-0">
+            <span data-testid="contact-card-name" className="block text-sm font-semibold truncate">{m.contact.name}</span>
+            <span className="block text-xs opacity-80">{m.contact.phone}</span>
+          </span>
+        </div>
+        {onOpenContact && m.contact.phone && (
+          <button data-testid="contact-card-chat-btn" type="button" onClick={() => onOpenContact(m.contact)}
+            className="mt-1.5 w-full border-t border-white/15 pt-1.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-80 transition-opacity">
+            <MessageCircle className="h-3.5 w-3.5" /> Conversar
+          </button>
+        )}
       </div>
     ) : m.text && <p className="text-sm whitespace-pre-wrap leading-relaxed break-words"><Highlight text={m.text} q={hl} /></p>}
   </>
 );
 
-export const MessageBubble = ({ m, group, hl, active }) => {
+export const MessageBubble = ({ m, group, hl, active, onOpenContact }) => {
   const ring = active ? " ring-2 ring-amber-400/80 ring-offset-2 ring-offset-[#0A0D14]" : "";
   if (m.author === "system")
     return (
@@ -71,7 +79,7 @@ export const MessageBubble = ({ m, group, hl, active }) => {
       <div className="flex justify-start">
         <div className={`bg-[#1A2130]${ring} text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] sm:max-w-[65%] border border-white/[0.05] shadow-sm`}>
           {group && <p data-testid="group-sender-name" className="text-[11px] font-semibold text-sky-300 mb-0.5">{m.author_name}</p>}
-          <Body m={m} hl={hl} />
+          <Body m={m} hl={hl} onOpenContact={onOpenContact} />
           <Time at={m.created_at} className="text-slate-500" />
         </div>
       </div>
@@ -83,7 +91,7 @@ export const MessageBubble = ({ m, group, hl, active }) => {
         <p className="text-[10px] opacity-75 mb-0.5 inline-flex items-center gap-1">
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>
-        <Body m={m} hl={hl} />
+        <Body m={m} hl={hl} onOpenContact={onOpenContact} />
         {m.delivery === "failed" && <Failed />}
         {m.delivery === "queued" && (
           <span data-testid="delivery-queued" className="inline-flex items-center gap-1 text-[10px] text-white/80 mt-1">

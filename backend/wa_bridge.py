@@ -334,6 +334,7 @@ class WhatsAppBridge:
             delivery = "failed"
             try:
                 if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
+                    await self._verify_conv_jid(job)
                     if job.get("contact"):
                         delivery = "sent" if await self.send_contact_card(job["jid"], job["contact"]) else "failed"
                     elif job.get("attachment"):
@@ -364,10 +365,31 @@ class WhatsAppBridge:
                 ok = await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
         return "sent" if ok else "failed"
 
+    async def resolve_number(self, digits: str) -> str | None:
+        """The WhatsApp account number for a phone (Brazilian numbers may differ by the 9th digit)."""
+        try:
+            for r in await self.client.is_on_whatsapp("+" + digits):
+                if r.IsIn and r.JID.User:
+                    return r.JID.User
+        except Exception as e:
+            log.warning("is_on_whatsapp failed for %s: %s", digits, e)
+        return None
+
+    async def _verify_conv_jid(self, job: dict) -> None:
+        conv = await db.conversations.find_one({"_id": job.get("conversation_id"), "jid_unverified": True})
+        if not conv:
+            return
+        user = await self.resolve_number(conv["customer_jid"].split("@", 1)[0])
+        patch = {"jid_unverified": False}
+        if user:
+            patch["customer_jid"] = job["jid"] = f"{user}@s.whatsapp.net"
+        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": patch})
+
     async def send_contact_card(self, jid: str, contact: dict) -> str | None:
         if not (self.client and self.connected):
             return None
-        resp = await self.client.send_contact(make_jid(jid), contact["name"], contact["phone"])
+        phone = await self.resolve_number(contact["phone"]) or contact["phone"]
+        resp = await self.client.send_contact(make_jid(jid), contact["name"], phone)
         return getattr(resp, "ID", None) or "sent"
 
     async def send_voice(self, jid: str, data: bytes, seconds: int) -> str | None:

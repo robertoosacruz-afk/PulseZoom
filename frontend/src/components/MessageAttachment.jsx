@@ -14,7 +14,12 @@ export const MessageAttachment = ({ a }) => {
   if (a.kind === "video")
     return <video data-testid={`attachment-video-${a.file_id}`} src={url} controls className="rounded-lg max-h-72 w-full bg-black/40" />;
   if (a.kind === "audio")
-    return <audio data-testid={`attachment-audio-${a.file_id}`} src={url} controls className="w-64 max-w-full" />;
+    return (
+      <div className="flex items-center gap-2">
+        <audio data-testid={`attachment-audio-${a.file_id}`} src={url} controls preload="metadata" className="w-64 max-w-full" />
+        {a.seconds > 0 && <span data-testid={`attachment-audio-duration-${a.file_id}`} className="text-[11px] font-mono opacity-70">{Math.floor(a.seconds / 60)}:{String(a.seconds % 60).padStart(2, "0")}</span>}
+      </div>
+    );
   return (
     <a href={url} target="_blank" rel="noreferrer" data-testid={`attachment-doc-${a.file_id}`}
       className="flex items-center gap-3 rounded-lg bg-black/20 border border-white/10 px-3 py-2 hover:bg-black/30 transition-colors">
