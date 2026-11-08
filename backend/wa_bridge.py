@@ -366,11 +366,11 @@ class WhatsAppBridge:
         return "sent" if ok else "failed"
 
     async def resolve_number(self, digits: str) -> str | None:
-        """The WhatsApp account number for a phone (Brazilian numbers may differ by the 9th digit); "" if not on WhatsApp."""
+        """Full JID WhatsApp reports for a phone (number@s.whatsapp.net or id@lid; BR numbers may drop the 9th digit); "" if not on WhatsApp."""
         try:
             for r in await self.client.is_on_whatsapp("+" + digits):
                 if r.IsIn and r.JID.User:
-                    return r.JID.User
+                    return jid_str(r.JID)
             return ""
         except Exception as e:
             log.warning("is_on_whatsapp failed for %s: %s", digits, e)
@@ -380,10 +380,10 @@ class WhatsAppBridge:
         conv = await db.conversations.find_one({"_id": job.get("conversation_id"), "jid_unverified": True})
         if not conv:
             return
-        user = await self.resolve_number(conv["customer_jid"].split("@", 1)[0])
-        if user is None:
+        resolved = await self.resolve_number(conv["customer_jid"].split("@", 1)[0])
+        if resolved is None:
             return  # lookup failed: keep unverified and retry on the next send
-        jid = f"{user}@s.whatsapp.net" if user else conv["customer_jid"]
+        jid = resolved or conv["customer_jid"]
         other = await db.conversations.find_one({"customer_jid": jid, "_id": {"$ne": conv["_id"]}}) if jid != conv["customer_jid"] else None
         if other:  # the customer already had a chat under the real number: fold this one into it
             await db.messages.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"]}})
@@ -398,7 +398,8 @@ class WhatsAppBridge:
     async def send_contact_card(self, jid: str, contact: dict) -> str | None:
         if not (self.client and self.connected):
             return None
-        phone = await self.resolve_number(contact["phone"]) or contact["phone"]
+        resolved = await self.resolve_number(contact["phone"]) or ""
+        phone = resolved.split("@", 1)[0] if resolved.endswith("@s.whatsapp.net") else contact["phone"]
         resp = await self.client.send_contact(make_jid(jid), contact["name"], phone)
         return getattr(resp, "ID", None) or "sent"
 

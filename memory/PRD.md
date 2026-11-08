@@ -128,3 +128,4 @@
 - Conversa é encontrada pelo JID, JID alternativo (@lid ↔ número) ou telefone, evitando conversas duplicadas que dividiam o histórico.
 - Falha ao baixar mídia não descarta mais a mensagem do cliente.
 - Criação de conversa atômica (upsert) + índice único em customer_jid; no startup, conversas duplicadas pelo mesmo JID são unidas automaticamente (mensagens, etiquetas, não lidas).
+- Fix: resolve_number preserva o servidor (@lid vs @s.whatsapp.net); startup repara conversas abertas pela agenda com JID mal formado; botão "Reenviar" em mensagens não entregues (POST /api/messages/{id}/retry).

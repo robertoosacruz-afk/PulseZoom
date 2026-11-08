@@ -559,6 +559,27 @@ async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(ap
     return msg
 
 
+@api.post("/messages/{message_id}/retry")
+async def retry_message(message_id: str, user=Depends(approved_user)):
+    msg = await db.messages.find_one({"_id": message_id})
+    if not msg or msg.get("delivery") != "failed":
+        raise HTTPException(404, "Mensagem não encontrada ou não falhou")
+    job = await db.wa_outbox.find_one({"message_id": message_id}, sort=[("created_at", -1)])
+    if not job:
+        raise HTTPException(409, "Essa mensagem não pode ser reenviada")
+    if not await wa_paired():
+        raise HTTPException(409, "O WhatsApp não está conectado")
+    conv = await get_conv_or_404(msg["conversation_id"])
+    job.update({"_id": uuid.uuid4().hex, "jid": conv["customer_jid"], "conversation_id": conv["_id"], "status": "queued",
+                "created_at": now_iso()})
+    for k in ("pod", "sent_at", "finished_at"):
+        job.pop(k, None)
+    await db.wa_outbox.insert_one(job)
+    await db.messages.update_one({"_id": message_id}, {"$set": {"delivery": "queued"}})
+    await notify(conv["_id"], "delivery")
+    return {"ok": True}
+
+
 @api.post("/conversations/start")
 async def start_conversation(body: ContactCardBody, user=Depends(approved_user)):
     """Opens the existing chat with a phone number, or creates one (the real WhatsApp JID is resolved on first send)."""
@@ -1125,9 +1146,29 @@ async def merge_duplicate_conversations():
         log.info("merged %d duplicate conversations for %s", len(ids), g["_id"])
 
 
+async def repair_misbuilt_jids():
+    """Conversations opened from the contact book once got a LID id stored with the phone suffix; point them at @lid."""
+    async for conv in db.conversations.find({"customer_jid": {"$regex": "@s\\.whatsapp\\.net$"}, "customer_phone": {"$regex": "\\d"},
+                                             "jid_unverified": False}):
+        user = conv["customer_jid"].split("@", 1)[0]
+        phone = re.sub(r"\D", "", conv["customer_phone"])
+        if user == phone or (len(phone) == 13 and user == phone[:4] + phone[5:]):
+            continue
+        jid = f"{user}@lid"
+        other = await db.conversations.find_one({"customer_jid": jid})
+        if other:
+            await db.messages.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"]}})
+            await db.wa_outbox.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"], "jid": jid}})
+            await db.conversations.delete_one({"_id": conv["_id"]})
+        else:
+            await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_jid": jid}})
+        log.info("repaired customer_jid %s -> %s", conv["customer_jid"], jid)
+
+
 async def ensure_indexes():
     try:
         await merge_duplicate_conversations()
+        await repair_misbuilt_jids()
         info = await db.conversations.index_information()
         if "customer_jid" in info:
             await db.conversations.drop_index("customer_jid")

@@ -1,15 +1,31 @@
 import { SaveContactButton } from "@/components/SaveContactButton";
-import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle } from "lucide-react";
+import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle, RotateCw } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
 
 const Time = ({ at, className }) => <p className={`text-[10px] mt-1 ${className}`}>{dayjs(at).format("HH:mm")}</p>;
 
-const Failed = () => (
-  <span data-testid="delivery-failed" className="inline-flex items-center gap-1 text-[10px] text-rose-200 mt-1">
-    <AlertCircle className="h-3 w-3" /> Não entregue — o WhatsApp está desconectado?
-  </span>
-);
+const Failed = ({ id }) => {
+  const [busy, setBusy] = useState(false);
+  const retry = async () => {
+    setBusy(true);
+    try { await api.post(`/messages/${id}/retry`); toast.success("Reenviando…"); }
+    catch (e) { toast.error(e.response?.data?.detail || "Não foi possível reenviar"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <span data-testid="delivery-failed" className="inline-flex items-center gap-1.5 text-[10px] text-rose-200 mt-1">
+      <AlertCircle className="h-3 w-3" /> Não entregue
+      <button data-testid={`retry-message-${id}`} type="button" onClick={retry} disabled={busy}
+        className="inline-flex items-center gap-1 underline underline-offset-2 font-semibold hover:text-white disabled:opacity-50">
+        <RotateCw className={`h-3 w-3 ${busy ? "animate-spin" : ""}`} /> Reenviar
+      </button>
+    </span>
+  );
+};
 
 const fold = (c) => c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -96,7 +112,7 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact }) => {
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>
         <Body m={m} hl={hl} onOpenContact={onOpenContact} />
-        {m.delivery === "failed" && <Failed />}
+        {m.delivery === "failed" && <Failed id={m.id} />}
         {m.delivery === "queued" && (
           <span data-testid="delivery-queued" className="inline-flex items-center gap-1 text-[10px] text-white/80 mt-1">
             <Clock className="h-3 w-3" /> Enviando…
