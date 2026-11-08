@@ -14,6 +14,11 @@ import requests
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
+
+def fake_token(tag: str) -> str:
+    return f"fake-session-not-a-secret-{tag}"
+
+
 load_dotenv(Path(__file__).resolve().parents[2] / "frontend" / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
@@ -230,7 +235,7 @@ class TestFirstLoginMerge:
     def test_invite_merge(self, admin, monkeypatch):
         iid = invite(admin, "maria+test_it8@empresa.com", name="TEST Maria Admin-Given", role="admin").json()["id"]
         ident = {"id": "test-it8-ext-123", "email": "MARIA+Test_It8@Empresa.com", "name": "Google Name",
-                 "picture": "x", "session_token": "TEST_it8-tok-abc"}
+                 "picture": "x", "session_token": fake_token("abc")}
         r, me, conv = run_login(monkeypatch, ident)
         assert r.status_code == 200, r.text
         assert mdb.users.find_one({"_id": iid}) is None
@@ -241,7 +246,7 @@ class TestFirstLoginMerge:
         assert me.status_code == 200 and m["name"] == "TEST Maria Admin-Given" and m["invited"] is False and m["role"] == "admin"
         assert conv.status_code == 200
         # second login: name not overwritten
-        ident2 = dict(ident, name="Other Google Name", session_token="TEST_it8-tok-abc2")
+        ident2 = dict(ident, name="Other Google Name", session_token=fake_token("abc2"))
         r2, me2, _ = run_login(monkeypatch, ident2)
         assert r2.status_code == 200 and me2.json()["name"] == "TEST Maria Admin-Given" and me2.json()["role"] == "admin"
         # now visible in team
@@ -249,7 +254,7 @@ class TestFirstLoginMerge:
 
     def test_not_invited_is_pending(self, monkeypatch):
         ident = {"id": "test-it8-ext-456", "email": "test_it8.stranger@empresa.com", "name": "TEST Stranger",
-                 "picture": "x", "session_token": "TEST_it8-tok-def"}
+                 "picture": "x", "session_token": fake_token("def")}
         r, me, conv = run_login(monkeypatch, ident)
         assert r.status_code == 200
         assert me.json()["status"] == "pending" and me.json()["role"] == "member" and me.json()["name"] == "TEST Stranger"
@@ -258,7 +263,7 @@ class TestFirstLoginMerge:
     def test_admin_email_login(self, monkeypatch):
         monkeypatch.setenv("ADMIN_EMAIL", "test_it8.boss@empresa.com")
         ident = {"id": "test-it8-ext-789", "email": "TEST_IT8.Boss@empresa.com", "name": "TEST Boss",
-                 "picture": "x", "session_token": "TEST_it8-tok-ghi"}
+                 "picture": "x", "session_token": fake_token("ghi")}
         r, me, conv = run_login(monkeypatch, ident)
         assert r.status_code == 200
         assert me.json()["role"] == "admin" and me.json()["status"] == "approved"

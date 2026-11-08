@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
 from core import db, new_id, now_iso, phone_key
-from wa_bridge import enqueue_command
+from outbox import enqueue_command
 
 router = APIRouter(prefix="/contacts")
 MAX_IMPORT = 10_000
@@ -142,76 +142,103 @@ def _unfold_vcf(text: str) -> list[str]:
     return out
 
 
+def _vcard_name(line: str, up: str, current: str) -> str:
+    if up.startswith("FN"):
+        return _vcard_value(line) or current
+    if not current and (up.startswith("N:") or up.startswith("N;")):
+        parts = [p for p in _vcard_value(line).split(";") if p]
+        return " ".join(reversed(parts[:2])) if parts else ""
+    return current
+
+
+def _is_tel(up: str) -> bool:
+    return up.startswith("TEL") or ".TEL" in up.split(":")[0]
+
+
 def parse_vcf(text: str) -> list[tuple[str, str]]:
     out, name, phones = [], "", []
     for line in _unfold_vcf(text):
         up = line.upper()
         if up.startswith("BEGIN:VCARD"):
             name, phones = "", []
-        elif up.startswith("FN"):
-            name = _vcard_value(line) or name
-        elif up.startswith("N") and not name and (up.startswith("N:") or up.startswith("N;")):
-            parts = [p for p in _vcard_value(line).split(";") if p]
-            name = " ".join(reversed(parts[:2])) if parts else ""
-        elif up.startswith("TEL") or ".TEL" in up.split(":")[0]:
-            phones.append(_vcard_value(line))
         elif up.startswith("END:VCARD"):
             out.extend((name, p) for p in phones)
+        elif _is_tel(up):
+            phones.append(_vcard_value(line))
+        else:
+            name = _vcard_name(line, up, name)
     return out
+
+
+PHONE_WORDS = ("phone", "telefone", "celular", "número", "numero", "whatsapp", "fone")
+PHONE_EXCLUDE = ("type", "tipo", "label")
+FULL_NAME_COLS = ("name", "nome", "full name", "nome completo", "display name")
+FIRST_NAME_COLS = ("first name", "given name", "primeiro nome", "nome próprio")
+LAST_NAME_COLS = ("last name", "family name", "sobrenome")
+
+
+def _sniff(text: str):
+    try:
+        return csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+    except csv.Error:
+        return csv.excel
+
+
+def _csv_columns(headers: list[str]) -> dict[str, list[str]]:
+    low = {h: (h or "").lower() for h in headers}
+    return {
+        "phone": [h for h in headers if any(w in low[h] for w in PHONE_WORDS) and not any(w in low[h] for w in PHONE_EXCLUDE)],
+        "full": [h for h in headers if low[h] in FULL_NAME_COLS],
+        "parts": [h for h in headers if low[h] in FIRST_NAME_COLS] + [h for h in headers if low[h] in LAST_NAME_COLS],
+    }
+
+
+def _csv_row_entries(row: dict, cols: dict[str, list[str]]) -> list[tuple[str, str]]:
+    name = next((row[c].strip() for c in cols["full"] if row.get(c)), "")
+    name = name or " ".join(row[c].strip() for c in cols["parts"] if row.get(c)).strip()
+    phones = [p.strip() for c in cols["phone"] for p in (row.get(c) or "").split(":::")]
+    return [(name, p) for p in phones if p]
 
 
 def parse_csv(text: str) -> list[tuple[str, str]]:
-    sample = text[:4096]
-    try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-    except csv.Error:
-        dialect = csv.excel
+    dialect = _sniff(text)
     reader = csv.DictReader(io.StringIO(text), dialect=dialect)
     headers = reader.fieldnames or []
-    low = {h: (h or "").lower() for h in headers}
-    phone_cols = [h for h in headers if any(w in low[h] for w in ("phone", "telefone", "celular", "número", "numero", "whatsapp", "fone"))
-                  and not any(w in low[h] for w in ("type", "tipo", "label"))]
-    full_cols = [h for h in headers if low[h] in ("name", "nome", "full name", "nome completo", "display name")]
-    first_cols = [h for h in headers if low[h] in ("first name", "given name", "primeiro nome", "nome próprio")]
-    last_cols = [h for h in headers if low[h] in ("last name", "family name", "sobrenome")]
-    if not phone_cols and len(headers) >= 2:  # headerless "nome,telefone"
-        reader = csv.reader(io.StringIO(text), dialect=dialect)
-        return [(row[0].strip(), row[1].strip()) for row in reader if len(row) >= 2]
-    out = []
-    for row in reader:
-        name = next((row[c].strip() for c in full_cols if row.get(c)), "")
-        if not name:
-            name = " ".join(row[c].strip() for c in first_cols + last_cols if row.get(c)).strip()
-        for c in phone_cols:
-            for p in (row.get(c) or "").split(":::"):
-                if p.strip():
-                    out.append((name, p.strip()))
-    return out
+    cols = _csv_columns(headers)
+    if not cols["phone"] and len(headers) >= 2:  # headerless "nome,telefone"
+        return [(row[0].strip(), row[1].strip()) for row in csv.reader(io.StringIO(text), dialect=dialect) if len(row) >= 2]
+    return [entry for row in reader for entry in _csv_row_entries(row, cols)]
 
 
-async def import_entries(entries: list[tuple[str, str]], source: str) -> dict:
+def _dedupe_entries(entries: list[tuple[str, str]]) -> tuple[dict[str, tuple[str, str]], int]:
+    """Unique entries by canonical phone (keeping a named one) and how many phones were unusable."""
     seen: dict[str, tuple[str, str]] = {}
     invalid = 0
     for name, phone in entries:
         k = phone_key(phone)
         if not k:
             invalid += 1
-            continue
-        if k not in seen or (not seen[k][0] and name):
+        elif k not in seen or (not seen[k][0] and name):
             seen[k] = (name.strip(), phone.strip())
+    return seen, invalid
+
+
+def _upsert_op(k: str, name: str, phone: str, source: str) -> UpdateOne:
+    return UpdateOne({"phone_key": k}, {"$setOnInsert": {
+        "_id": new_id(), "phone_key": k, "phone": phone, "name": name or phone, "device": "", "app": "",
+        "mac": "", "key": "", "client_type": None, "has_cell_point": None, "notes": "", "source": source,
+        "created_at": now_iso(), "updated_at": now_iso(),
+    }}, upsert=True)
+
+
+async def import_entries(entries: list[tuple[str, str]], source: str) -> dict:
+    seen, invalid = _dedupe_entries(entries)
     if len(seen) > MAX_IMPORT:
         raise HTTPException(413, f"Limite de {MAX_IMPORT:,} contatos por importação".replace(",", "."))
-    ops = []
-    for k, (name, phone) in seen.items():
-        ops.append(UpdateOne({"phone_key": k}, {"$setOnInsert": {
-            "_id": new_id(), "phone_key": k, "phone": phone, "name": name or phone, "device": "", "app": "",
-            "mac": "", "key": "", "client_type": None, "has_cell_point": None, "notes": "", "source": source,
-            "created_at": now_iso(), "updated_at": now_iso(),
-        }}, upsert=True))
+    ops = [_upsert_op(k, name, phone, source) for k, (name, phone) in seen.items()]
     created = 0
     for i in range(0, len(ops), 1000):
-        res = await db.contacts.bulk_write(ops[i:i + 1000], ordered=False)
-        created += res.upserted_count
+        created += (await db.contacts.bulk_write(ops[i:i + 1000], ordered=False)).upserted_count
     await sync_conversation_names({k: v[0] for k, v in seen.items() if v[0]})
     return {"created": created, "existing": len(seen) - created, "invalid": invalid, "total": len(seen)}
 

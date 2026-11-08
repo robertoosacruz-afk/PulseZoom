@@ -129,3 +129,8 @@
 - Falha ao baixar mídia não descarta mais a mensagem do cliente.
 - Criação de conversa atômica (upsert) + índice único em customer_jid; no startup, conversas duplicadas pelo mesmo JID são unidas automaticamente (mensagens, etiquetas, não lidas).
 - Fix: resolve_number preserva o servidor (@lid vs @s.whatsapp.net); startup repara conversas abertas pela agenda com JID mal formado; botão "Reenviar" em mensagens não entregues (POST /api/messages/{id}/retry).
+
+## 2026-06 — Revisão de código aplicada
+- `outbox.py` novo (filas enqueue_*), removendo import circular contacts ↔ wa_bridge.
+- `ingest_customer_message(Inbound)` com dataclass + helpers; `_on_message` dividido; `_link_account`, `get_media`, `ai_suggest`, `metrics`, `parse_vcf/parse_csv/import_entries` divididos em funções menores.
+- `random` → `secrets.SystemRandom()`; token de teste falso explícito. `is None` mantido (correto).

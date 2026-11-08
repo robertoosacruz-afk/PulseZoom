@@ -18,7 +18,8 @@ from neonize.proto.Neonize_pb2 import JID
 from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, Message
 from neonize.utils.enum import MediaType
 
-from automation import get_settings, ingest_customer_message, store_system_message
+from automation import Inbound, get_settings, ingest_customer_message, store_system_message
+from contacts import import_entries
 from core import db, now_iso
 from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
@@ -34,28 +35,6 @@ LEASE_SAFETY = 20  # an owner that could not renew for TTL - SAFETY seconds drop
 SOCKET_STALE = timedelta(seconds=90)  # a socket not refreshed for this long is considered gone
 OUTBOX_MAX_AGE = timedelta(minutes=10)
 POD_ID = uuid.uuid4().hex  # one per backend process/replica
-
-
-async def enqueue_text(conv_id: str, message_id: str, jid: str, text: str) -> None:
-    await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
-                                   "jid": jid, "text": text, "status": "queued", "created_at": now_iso()})
-
-
-async def enqueue_file(conv_id: str, message_id: str, jid: str, attachment: dict, caption: str,
-                       voice: bool = False, seconds: int = 0) -> None:
-    await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
-                                   "jid": jid, "attachment": attachment, "caption": caption, "status": "queued",
-                                   "voice": voice, "seconds": seconds, "created_at": now_iso()})
-
-
-async def enqueue_contact(conv_id: str, message_id: str, jid: str, name: str, phone: str) -> None:
-    await db.wa_outbox.insert_one({"_id": uuid.uuid4().hex, "conversation_id": conv_id, "message_id": message_id,
-                                   "jid": jid, "contact": {"name": name, "phone": phone}, "status": "queued",
-                                   "created_at": now_iso()})
-
-
-async def enqueue_command(cmd: str, **extra) -> None:
-    await db.wa_commands.insert_one({"_id": uuid.uuid4().hex, "cmd": cmd, "status": "queued", "created_at": now_iso(), **extra})
 
 
 def _snapshot_sqlite() -> str:
@@ -283,7 +262,6 @@ class WhatsAppBridge:
 
     async def _import_contacts(self, job_id: str) -> None:
         """Runs on the owner replica (the only one with a live client); progress lives in db.import_jobs."""
-        from contacts import import_entries  # contacts imports this module
 
         await db.import_jobs.update_one({"_id": job_id}, {"$set": {"status": "running", "started_at": now_iso()}})
         try:
@@ -513,56 +491,64 @@ class WhatsAppBridge:
         self._group_names[key] = (name, asyncio.get_running_loop().time() + 600)
         return name
 
+    @staticmethod
+    def _contact_card(m: Message) -> dict | None:
+        if not m.HasField("contactMessage"):
+            return None
+        cm = m.contactMessage
+        tel = re.search(r"TEL[^:]*:([^\n]+)", cm.vcard or "")
+        return {"name": cm.displayName or "Contato", "phone": tel.group(1).strip() if tel else ""}
+
+    async def _download_media(self, c, m: Message, filename: str, mime: str) -> dict | None:
+        with tempfile.NamedTemporaryFile(suffix="." + filename.rsplit(".", 1)[-1]) as tmp:
+            await c.download_any(m, path=tmp.name)
+            with open(tmp.name, "rb") as fh:
+                return await save_file(fh, filename, mime) if os.fstat(fh.fileno()).st_size else None
+
+    async def _read_content(self, c, m: Message) -> tuple[str, dict | None, dict | None]:
+        """(text, attachment, contact card) of an incoming WhatsApp message."""
+        text = m.conversation or m.extendedTextMessage.text or ""
+        contact = self._contact_card(m)
+        if contact:
+            text = f"[Contato] {contact['name']}" + (f" · {contact['phone']}" if contact["phone"] else "")
+        media = extract_media(m)
+        if not media:
+            return text, None, contact
+        _kind, filename, mime, caption = media
+        text = text or caption or ""
+        try:
+            return text, await self._download_media(c, m, filename, mime), contact
+        except Exception:  # never lose the message itself because the media failed
+            log.exception("could not store WhatsApp media %s", filename)
+            return (text + "\n" if text else "") + "[Arquivo não pôde ser baixado]", None, contact
+
+    async def _inbound_from(self, c, ev: MessageEv, text: str, attachment: dict | None, contact: dict | None) -> Inbound:
+        src, chat = ev.Info.MessageSource, ev.Info.MessageSource.Chat
+        msg = Inbound(text=text, jid=jid_str(chat), attachment=attachment, contact=contact, wa_id=ev.Info.ID,
+                      from_me=bool(src.IsFromMe))
+        if src.IsGroup:
+            sender = src.SenderAlt if src.SenderAlt.Server == "s.whatsapp.net" else src.Sender
+            msg.group_name = await self._group_name(c, chat)
+            msg.sender_name = ev.Info.Pushname or (f"+{sender.User}" if sender.User else "Participante")
+            return msg
+        alt = src.RecipientAlt if msg.from_me else src.SenderAlt
+        msg.alt_jid = jid_str(alt) if alt.User and alt.Server in ("s.whatsapp.net", "lid") else None
+        pn = chat if chat.Server == "s.whatsapp.net" else (alt if alt.Server == "s.whatsapp.net" else None)
+        msg.phone = f"+{pn.User}" if pn and pn.User else ""
+        msg.name = None if msg.from_me else (ev.Info.Pushname or msg.phone)
+        return msg
+
     async def _on_message(self, c, ev: MessageEv) -> None:
-        src = ev.Info.MessageSource
-        if src.Chat.Server in ("broadcast", "newsletter"):
+        if ev.Info.MessageSource.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
-            m = ev.Message
-            text = m.conversation or m.extendedTextMessage.text or ""
-            contact = None
-            if m.HasField("contactMessage"):
-                cm = m.contactMessage
-                tel = re.search(r"TEL[^:]*:([^\n]+)", cm.vcard or "")
-                contact = {"name": cm.displayName or "Contato", "phone": tel.group(1).strip() if tel else ""}
-                text = f"[Contato] {contact['name']}" + (f" · {contact['phone']}" if contact["phone"] else "")
-            attachment = None
-            media = extract_media(m)
-            if media:
-                kind, filename, mime, caption = media
-                text = text or caption or ""
-                suffix = "." + filename.rsplit(".", 1)[-1]
-                try:
-                    with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
-                        await c.download_any(m, path=tmp.name)
-                        with open(tmp.name, "rb") as fh:
-                            if os.fstat(fh.fileno()).st_size:
-                                attachment = await save_file(fh, filename, mime)
-                except Exception:  # never lose the message itself because the media failed
-                    log.exception("could not store WhatsApp media %s", filename)
-                    text = (text + "\n" if text else "") + "[Arquivo não pôde ser baixado]"
+            text, attachment, contact = await self._read_content(c, ev.Message)
             if not text and not attachment:
                 return
-            chat = src.Chat
-            from_me = bool(src.IsFromMe)
-            if src.IsGroup:
-                sender = src.SenderAlt if src.SenderAlt.Server == "s.whatsapp.net" else src.Sender
-                await ingest_customer_message(
-                    text=text, jid=jid_str(chat), attachment=attachment, wa_id=ev.Info.ID, contact=contact,
-                    group_name=await self._group_name(c, chat), from_me=from_me,
-                    sender_name=ev.Info.Pushname or (f"+{sender.User}" if sender.User else "Participante"),
-                )
-                return
-            alt = src.RecipientAlt if from_me else src.SenderAlt
-            alt_jid = jid_str(alt) if alt.User and alt.Server in ("s.whatsapp.net", "lid") else None
-            pn = chat if chat.Server == "s.whatsapp.net" else (alt if alt.Server == "s.whatsapp.net" else None)
-            phone = f"+{pn.User}" if pn and pn.User else ""
-            conv_id, auto_reply = await ingest_customer_message(
-                text=text, name=None if from_me else (ev.Info.Pushname or phone), phone=phone, jid=jid_str(chat),
-                alt_jid=alt_jid, attachment=attachment, wa_id=ev.Info.ID, contact=contact, from_me=from_me,
-            )
+            msg = await self._inbound_from(c, ev, text, attachment, contact)
+            conv_id, auto_reply = await ingest_customer_message(msg)
             if conv_id and auto_reply:
-                await self._send_auto(conv_id, jid_str(chat), auto_reply)
+                await self._send_auto(conv_id, msg.jid, auto_reply)
         except Exception:
             log.exception("failed to ingest WhatsApp message")
 
@@ -579,9 +565,9 @@ class WhatsAppBridge:
         jid = jid_str(caller)
         conv = await db.conversations.find_one({"customer_jid": jid})
         if not conv:
-            conv_id, _ = await ingest_customer_message(
+            conv_id, _ = await ingest_customer_message(Inbound(
                 text="[Ligação recebida]", phone=f"+{caller.User}" if caller.Server == "s.whatsapp.net" else "", jid=jid,
-                allow_auto_reply=False)
+                allow_auto_reply=False))
         else:
             conv_id = conv["_id"]
         await store_system_message(conv_id, "Ligação recusada automaticamente.", author="system")

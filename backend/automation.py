@@ -1,5 +1,6 @@
 import copy
-import random
+from dataclasses import dataclass
+import secrets
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -10,6 +11,7 @@ from core import db, new_id, now_iso, phone_key
 from realtime import notify
 
 AUTO_REPLY_COOLDOWN = timedelta(hours=12)
+_rng = secrets.SystemRandom()
 
 DEFAULT_SETTINGS = {
     "distribution": {"enabled": True, "mode": "least_busy"},
@@ -69,7 +71,7 @@ async def pick_attendant(mode: str) -> dict | None:
     loads = []
     for u in users:
         n = await db.conversations.count_documents({"assigned_to": u["_id"], "status": {"$ne": "resolved"}})
-        loads.append((n, random.random(), u))
+        loads.append((n, _rng.random(), u))
     return min(loads, key=lambda t: (t[0], t[1]))[2]
 
 
@@ -85,97 +87,123 @@ async def auto_assign(conv_id: str, settings: dict) -> None:
         )
 
 
-async def ingest_customer_message(
-    *, text: str, name: str | None = None, phone: str | None = None, jid: str | None = None,
-    conversation_id: str | None = None, attachment: dict | None = None, wa_id: str | None = None,
-    allow_auto_reply: bool = True, group_name: str | None = None, sender_name: str | None = None,
-    contact: dict | None = None, alt_jid: str | None = None, from_me: bool = False,
-) -> tuple[str, str | None]:
-    """Stores an inbound customer message. Returns (conversation_id, auto_reply_text_or_None).
-    group_name marks a WhatsApp group: no auto-reply, no auto-assignment, sender shown per message."""
-    is_group = group_name is not None
-    if wa_id and await db.messages.find_one({"wa_id": wa_id}):
-        return "", None
-    conv = None
-    if conversation_id:
-        conv = await db.conversations.find_one({"_id": conversation_id})
-    elif jid:
-        conv = await db.conversations.find_one({"customer_jid": {"$in": [j for j in (jid, alt_jid) if j]}})
-    pk = None if is_group else phone_key(phone)
-    if not conv and pk:  # same customer under another JID form (e.g. @lid) or a chat opened from the contact book
-        conv = await db.conversations.find_one({"phone_key": pk, "is_group": {"$ne": True}})
+@dataclass
+class Inbound:
+    """A message arriving from WhatsApp (or the simulator). group_name marks a group chat; from_me a reply typed on the phone."""
+    text: str
+    name: str | None = None
+    phone: str | None = None
+    jid: str | None = None
+    alt_jid: str | None = None
+    conversation_id: str | None = None
+    attachment: dict | None = None
+    contact: dict | None = None
+    wa_id: str | None = None
+    allow_auto_reply: bool = True
+    group_name: str | None = None
+    sender_name: str | None = None
+    from_me: bool = False
+
+    @property
+    def is_group(self) -> bool:
+        return self.group_name is not None
+
+    @property
+    def phone_key(self) -> str | None:
+        return None if self.is_group else phone_key(self.phone)
+
+
+def _preview(msg: Inbound) -> str:
+    a = msg.attachment
+    text = msg.text or (ATTACHMENT_LABELS[a["kind"]] + (f" {a['filename']}" if a["kind"] == "document" else "") if a else "")
+    return f"{msg.sender_name}: {text}" if msg.is_group and msg.sender_name and not msg.from_me else text
+
+
+async def _find_conversation(msg: Inbound) -> dict | None:
+    if msg.conversation_id:
+        return await db.conversations.find_one({"_id": msg.conversation_id})
+    if msg.jid:
+        conv = await db.conversations.find_one({"customer_jid": {"$in": [j for j in (msg.jid, msg.alt_jid) if j]}})
+        if conv:
+            return conv
+    if msg.phone_key:  # same customer under another JID form (e.g. @lid) or a chat opened from the contact book
+        return await db.conversations.find_one({"phone_key": msg.phone_key, "is_group": {"$ne": True}})
+    return None
+
+
+async def _create_conversation(msg: Inbound) -> dict:
+    pk = msg.phone_key
+    saved = await db.contacts.find_one({"phone_key": pk}) if pk else None
+    pn_alt = msg.alt_jid if msg.alt_jid and msg.alt_jid.endswith("@s.whatsapp.net") else None
+    conv = {
+        "_id": new_id(), "customer_name": msg.group_name or (saved or {}).get("name") or msg.name or msg.phone or "Novo contato",
+        "customer_phone": "" if msg.is_group else msg.phone or "", "phone_key": pk, "customer_jid": pn_alt or msg.jid,
+        "customer_avatar": None, "is_group": msg.is_group, "status": "open", "assigned_to": None, "assigned_to_name": None,
+        "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
+    }
+    if not msg.jid:
+        await db.conversations.insert_one(conv)
+        return conv
+    try:  # atomic: racing messages from the same chat must land in one conversation
+        return await db.conversations.find_one_and_update(
+            {"customer_jid": conv["customer_jid"]}, {"$setOnInsert": conv}, upsert=True, return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
+        return await db.conversations.find_one({"customer_jid": conv["customer_jid"]})
+
+
+async def _conversation_for(msg: Inbound) -> dict:
+    conv = await _find_conversation(msg)
     if not conv:
-        saved = await db.contacts.find_one({"phone_key": pk}) if pk else None
-        conv = {
-            "_id": new_id(),
-            "customer_name": group_name or (saved or {}).get("name") or name or phone or "Novo contato",
-            "customer_phone": "" if is_group else phone or "",
-            "phone_key": pk,
-            "customer_jid": alt_jid if alt_jid and alt_jid.endswith("@s.whatsapp.net") else jid,
-            "customer_avatar": None,
-            "is_group": is_group,
-            "status": "open",
-            "assigned_to": None,
-            "assigned_to_name": None,
-            "tags": [],
-            "unread": 0,
-            "last_message": "",
-            "last_message_at": now_iso(),
-            "created_at": now_iso(),
-        }
-        if jid:  # atomic: racing messages from the same chat must land in one conversation
-            try:
-                conv = await db.conversations.find_one_and_update(
-                    {"customer_jid": conv["customer_jid"]}, {"$setOnInsert": conv}, upsert=True,
-                    return_document=ReturnDocument.AFTER)
-            except DuplicateKeyError:
-                conv = await db.conversations.find_one({"customer_jid": conv["customer_jid"]})
-        else:
-            await db.conversations.insert_one(conv)
-    elif is_group and group_name and conv.get("customer_name") != group_name:
-        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_name": group_name}})
+        return await _create_conversation(msg)
+    if msg.is_group and msg.group_name and conv.get("customer_name") != msg.group_name:
+        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_name": msg.group_name}})
+    return conv
 
+
+async def _store_message(conv: dict, msg: Inbound) -> None:
     created = now_iso()
-    if from_me:  # typed straight on the WhatsApp phone/app, outside Pulse Zoom
-        await db.messages.insert_one({
-            "_id": new_id(), "conversation_id": conv["_id"], "author": "attendant", "author_id": None,
-            "author_name": "WhatsApp (celular)", "text": text or "", "attachment": attachment, "contact": contact,
-            "wa_id": wa_id, "delivery": "sent", "created_at": created,
-        })
-        preview = text or (ATTACHMENT_LABELS[attachment["kind"]] if attachment else "")
-        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {
-            "last_message": preview, "last_message_at": created, "last_from": "attendant", "unread": 0}})
-        await notify(conv["_id"], "message", "attendant")
-        return conv["_id"], None
+    if msg.from_me:  # typed straight on the WhatsApp phone/app, outside Pulse Zoom
+        author, author_name, extra = "attendant", "WhatsApp (celular)", {"delivery": "sent"}
+        patch, inc = {"last_from": "attendant", "unread": 0}, {}
+    else:
+        author, author_name, extra = "customer", (msg.sender_name or "Participante") if msg.is_group else conv["customer_name"], {}
+        patch, inc = {"last_from": "customer"}, {"$inc": {"unread": 1}}
+        if conv.get("status") == "resolved":
+            patch["status"] = "open"
     await db.messages.insert_one({
-        "_id": new_id(), "conversation_id": conv["_id"], "author": "customer", "author_id": None,
-        "author_name": (sender_name or "Participante") if is_group else conv["customer_name"], "text": text or "",
-        "attachment": attachment, "contact": contact, "wa_id": wa_id, "created_at": created,
+        "_id": new_id(), "conversation_id": conv["_id"], "author": author, "author_id": None, "author_name": author_name,
+        "text": msg.text or "", "attachment": msg.attachment, "contact": msg.contact, "wa_id": msg.wa_id,
+        "created_at": created, **extra,
     })
-    preview = text or (ATTACHMENT_LABELS[attachment["kind"]] + (f" {attachment['filename']}" if attachment["kind"] == "document" else "") if attachment else "")
-    if is_group and sender_name:
-        preview = f"{sender_name}: {preview}"
-    patch = {"last_message": preview, "last_message_at": created, "last_from": "customer"}
-    if conv.get("status") == "resolved":
-        patch["status"] = "open"
-    await db.conversations.update_one({"_id": conv["_id"]}, {"$set": patch, "$inc": {"unread": 1}})
+    await db.conversations.update_one(
+        {"_id": conv["_id"]}, {"$set": {**patch, "last_message": _preview(msg), "last_message_at": created}, **inc})
 
-    if is_group:
-        await notify(conv["_id"], "message", "customer")
-        return conv["_id"], None
 
-    settings = await get_settings()
-    if not conv.get("assigned_to"):
-        await auto_assign(conv["_id"], settings)
-
-    auto_reply = None
+async def _auto_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:
     bh = settings["business_hours"]
-    if allow_auto_reply and bh.get("enabled") and not is_open_now(bh):
-        last = conv.get("last_auto_reply_at")
-        if not last or datetime.fromisoformat(last) < datetime.now(timezone.utc) - AUTO_REPLY_COOLDOWN:
-            auto_reply = bh["message"]
-            await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"last_auto_reply_at": now_iso()}})
-    await notify(conv["_id"], "message", "customer")
+    if not (msg.allow_auto_reply and bh.get("enabled") and not is_open_now(bh)):
+        return None
+    last = conv.get("last_auto_reply_at")
+    if last and datetime.fromisoformat(last) >= datetime.now(timezone.utc) - AUTO_REPLY_COOLDOWN:
+        return None
+    await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"last_auto_reply_at": now_iso()}})
+    return bh["message"]
+
+
+async def ingest_customer_message(msg: Inbound) -> tuple[str, str | None]:
+    """Stores an inbound message. Returns (conversation_id, auto_reply_text_or_None).
+    Groups and phone replies get no auto-reply or auto-assignment."""
+    if msg.wa_id and await db.messages.find_one({"wa_id": msg.wa_id}):
+        return "", None
+    conv = await _conversation_for(msg)
+    await _store_message(conv, msg)
+    auto_reply = None
+    if not (msg.is_group or msg.from_me):
+        settings = await get_settings()
+        if not conv.get("assigned_to"):
+            await auto_assign(conv["_id"], settings)
+        auto_reply = await _auto_reply_for(conv, msg, settings)
+    await notify(conv["_id"], "message", "attendant" if msg.from_me else "customer")
     return conv["_id"], auto_reply
 
 

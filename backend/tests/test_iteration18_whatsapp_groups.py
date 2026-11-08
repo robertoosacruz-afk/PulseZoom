@@ -22,8 +22,8 @@ CREATED = []
 
 
 def ingest(**kw):
-    code = ("import asyncio,sys,json;sys.path.insert(0,'.');from automation import ingest_customer_message as i;"
-            f"print(json.dumps(asyncio.run(i(**{json.dumps(kw)}))))")
+    code = ("import asyncio,sys,json;sys.path.insert(0,'.');from automation import ingest_customer_message as i, Inbound;"
+            f"print(json.dumps(asyncio.run(i(Inbound(**{json.dumps(kw)})))))")
     out = subprocess.run(["python", "-c", code], cwd="/app/backend", capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
