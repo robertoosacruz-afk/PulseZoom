@@ -86,7 +86,7 @@ async def ingest_customer_message(
     *, text: str, name: str | None = None, phone: str | None = None, jid: str | None = None,
     conversation_id: str | None = None, attachment: dict | None = None, wa_id: str | None = None,
     allow_auto_reply: bool = True, group_name: str | None = None, sender_name: str | None = None,
-    contact: dict | None = None,
+    contact: dict | None = None, alt_jid: str | None = None, from_me: bool = False,
 ) -> tuple[str, str | None]:
     """Stores an inbound customer message. Returns (conversation_id, auto_reply_text_or_None).
     group_name marks a WhatsApp group: no auto-reply, no auto-assignment, sender shown per message."""
@@ -97,16 +97,18 @@ async def ingest_customer_message(
     if conversation_id:
         conv = await db.conversations.find_one({"_id": conversation_id})
     elif jid:
-        conv = await db.conversations.find_one({"customer_jid": jid})
+        conv = await db.conversations.find_one({"customer_jid": {"$in": [j for j in (jid, alt_jid) if j]}})
+    pk = None if is_group else phone_key(phone)
+    if not conv and pk:  # same customer under another JID form (e.g. @lid) or a chat opened from the contact book
+        conv = await db.conversations.find_one({"phone_key": pk, "is_group": {"$ne": True}})
     if not conv:
-        pk = None if is_group else phone_key(phone)
         saved = await db.contacts.find_one({"phone_key": pk}) if pk else None
         conv = {
             "_id": new_id(),
             "customer_name": group_name or (saved or {}).get("name") or name or phone or "Novo contato",
             "customer_phone": "" if is_group else phone or "",
             "phone_key": pk,
-            "customer_jid": jid,
+            "customer_jid": alt_jid if alt_jid and alt_jid.endswith("@s.whatsapp.net") else jid,
             "customer_avatar": None,
             "is_group": is_group,
             "status": "open",
@@ -123,6 +125,17 @@ async def ingest_customer_message(
         await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_name": group_name}})
 
     created = now_iso()
+    if from_me:  # typed straight on the WhatsApp phone/app, outside Pulse Zoom
+        await db.messages.insert_one({
+            "_id": new_id(), "conversation_id": conv["_id"], "author": "attendant", "author_id": None,
+            "author_name": "WhatsApp (celular)", "text": text or "", "attachment": attachment, "contact": contact,
+            "wa_id": wa_id, "delivery": "sent", "created_at": created,
+        })
+        preview = text or (ATTACHMENT_LABELS[attachment["kind"]] if attachment else "")
+        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {
+            "last_message": preview, "last_message_at": created, "last_from": "attendant", "unread": 0}})
+        await notify(conv["_id"], "message", "attendant")
+        return conv["_id"], None
     await db.messages.insert_one({
         "_id": new_id(), "conversation_id": conv["_id"], "author": "customer", "author_id": None,
         "author_name": (sender_name or "Participante") if is_group else conv["customer_name"], "text": text or "",

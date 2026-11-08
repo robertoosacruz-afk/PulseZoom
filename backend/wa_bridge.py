@@ -514,7 +514,7 @@ class WhatsAppBridge:
 
     async def _on_message(self, c, ev: MessageEv) -> None:
         src = ev.Info.MessageSource
-        if src.IsFromMe or src.Chat.Server in ("broadcast", "newsletter"):
+        if src.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
             m = ev.Message
@@ -531,27 +531,34 @@ class WhatsAppBridge:
                 kind, filename, mime, caption = media
                 text = text or caption or ""
                 suffix = "." + filename.rsplit(".", 1)[-1]
-                with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
-                    await c.download_any(m, path=tmp.name)
-                    with open(tmp.name, "rb") as fh:
-                        if os.fstat(fh.fileno()).st_size:
-                            attachment = await save_file(fh, filename, mime)
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
+                        await c.download_any(m, path=tmp.name)
+                        with open(tmp.name, "rb") as fh:
+                            if os.fstat(fh.fileno()).st_size:
+                                attachment = await save_file(fh, filename, mime)
+                except Exception:  # never lose the message itself because the media failed
+                    log.exception("could not store WhatsApp media %s", filename)
+                    text = (text + "\n" if text else "") + "[Arquivo não pôde ser baixado]"
             if not text and not attachment:
                 return
             chat = src.Chat
+            from_me = bool(src.IsFromMe)
             if src.IsGroup:
                 sender = src.SenderAlt if src.SenderAlt.Server == "s.whatsapp.net" else src.Sender
                 await ingest_customer_message(
                     text=text, jid=jid_str(chat), attachment=attachment, wa_id=ev.Info.ID, contact=contact,
-                    group_name=await self._group_name(c, chat),
+                    group_name=await self._group_name(c, chat), from_me=from_me,
                     sender_name=ev.Info.Pushname or (f"+{sender.User}" if sender.User else "Participante"),
                 )
                 return
-            phone = f"+{chat.User}" if chat.Server == "s.whatsapp.net" else (
-                f"+{src.SenderAlt.User}" if src.SenderAlt.Server == "s.whatsapp.net" else "")
+            alt = src.RecipientAlt if from_me else src.SenderAlt
+            alt_jid = jid_str(alt) if alt.User and alt.Server in ("s.whatsapp.net", "lid") else None
+            pn = chat if chat.Server == "s.whatsapp.net" else (alt if alt.Server == "s.whatsapp.net" else None)
+            phone = f"+{pn.User}" if pn and pn.User else ""
             conv_id, auto_reply = await ingest_customer_message(
-                text=text, name=ev.Info.Pushname or phone, phone=phone, jid=jid_str(chat),
-                attachment=attachment, wa_id=ev.Info.ID, contact=contact,
+                text=text, name=None if from_me else (ev.Info.Pushname or phone), phone=phone, jid=jid_str(chat),
+                alt_jid=alt_jid, attachment=attachment, wa_id=ev.Info.ID, contact=contact, from_me=from_me,
             )
             if conv_id and auto_reply:
                 await self._send_auto(conv_id, jid_str(chat), auto_reply)

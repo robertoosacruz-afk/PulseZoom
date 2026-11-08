@@ -122,3 +122,8 @@
 - /api/media de áudio suporta Range (duração visível); attachment.seconds exibido.
 - Cartão de contato tem botão "Conversar" (POST /api/conversations/start); vCard e conversas novas resolvem o número real via is_on_whatsapp (9º dígito BR), mesclando com conversa existente.
 - Cartão de contato recebido: botão "Salvar contato" abre formulário pré-preenchido; mostra "Salvo na agenda" se o número já existe.
+
+## 2026-06 — Histórico completo para todos
+- Mensagens enviadas direto do celular/WhatsApp (IsFromMe) agora entram na conversa como "WhatsApp (celular)".
+- Conversa é encontrada pelo JID, JID alternativo (@lid ↔ número) ou telefone, evitando conversas duplicadas que dividiam o histórico.
+- Falha ao baixar mídia não descarta mais a mensagem do cliente.
