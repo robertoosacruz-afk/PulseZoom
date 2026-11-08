@@ -1073,7 +1073,8 @@ INDEXES: dict[str, list[IndexModel]] = {
                          partialFilterExpression={"clerk_id": {"$type": "string"}})],
     "conversations": [
         IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc"),
-        IndexModel([("customer_jid", ASCENDING)], name="customer_jid"),
+        IndexModel([("customer_jid", ASCENDING)], name="customer_jid_unique", unique=True,
+                   partialFilterExpression={"customer_jid": {"$type": "string"}}),
         IndexModel([("phone_key", ASCENDING)], name="phone_key"),
         IndexModel([("assigned_to", ASCENDING), ("status", ASCENDING)], name="assignee_status"),
     ],
@@ -1101,7 +1102,37 @@ async def backfill_phone_keys():
         await db.conversations.update_one({"_id": c["_id"]}, {"$set": {"phone_key": phone_key(c.get("customer_phone"))}})
 
 
+async def merge_duplicate_conversations():
+    """Folds conversations that share a WhatsApp JID (created by racing inbound messages) into the oldest one."""
+    dups = db.conversations.aggregate([
+        {"$match": {"customer_jid": {"$type": "string"}}},
+        {"$group": {"_id": "$customer_jid", "n": {"$sum": 1}}}, {"$match": {"n": {"$gt": 1}}}])
+    async for g in dups:
+        convs = await db.conversations.find({"customer_jid": g["_id"]}).sort([("created_at", 1), ("_id", 1)]).to_list(50)
+        keep, rest = convs[0], convs[1:]
+        latest = max(convs, key=lambda c: c.get("last_message_at") or "")
+        ids = [c["_id"] for c in rest]
+        await db.messages.update_many({"conversation_id": {"$in": ids}}, {"$set": {"conversation_id": keep["_id"]}})
+        await db.wa_outbox.update_many({"conversation_id": {"$in": ids}}, {"$set": {"conversation_id": keep["_id"]}})
+        await db.conversations.update_one({"_id": keep["_id"]}, {"$set": {
+            "last_message": latest.get("last_message", ""), "last_message_at": latest.get("last_message_at"),
+            "last_from": latest.get("last_from"), "unread": sum(c.get("unread") or 0 for c in convs),
+            "tags": sorted({t for c in convs for t in (c.get("tags") or [])}),
+            "assigned_to": keep.get("assigned_to") or next((c["assigned_to"] for c in rest if c.get("assigned_to")), None),
+            "assigned_to_name": keep.get("assigned_to_name") or next((c.get("assigned_to_name") for c in rest if c.get("assigned_to")), None),
+        }})
+        await db.conversations.delete_many({"_id": {"$in": ids}})
+        log.info("merged %d duplicate conversations for %s", len(ids), g["_id"])
+
+
 async def ensure_indexes():
+    try:
+        await merge_duplicate_conversations()
+        info = await db.conversations.index_information()
+        if "customer_jid" in info:
+            await db.conversations.drop_index("customer_jid")
+    except Exception as e:
+        log.error("conversation dedupe: %s", e)
     for col, models in INDEXES.items():
         for m in models:
             try:

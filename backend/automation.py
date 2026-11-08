@@ -3,6 +3,9 @@ import random
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
 from core import db, new_id, now_iso, phone_key
 from realtime import notify
 
@@ -120,7 +123,15 @@ async def ingest_customer_message(
             "last_message_at": now_iso(),
             "created_at": now_iso(),
         }
-        await db.conversations.insert_one(conv)
+        if jid:  # atomic: racing messages from the same chat must land in one conversation
+            try:
+                conv = await db.conversations.find_one_and_update(
+                    {"customer_jid": conv["customer_jid"]}, {"$setOnInsert": conv}, upsert=True,
+                    return_document=ReturnDocument.AFTER)
+            except DuplicateKeyError:
+                conv = await db.conversations.find_one({"customer_jid": conv["customer_jid"]})
+        else:
+            await db.conversations.insert_one(conv)
     elif is_group and group_name and conv.get("customer_name") != group_name:
         await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_name": group_name}})
 

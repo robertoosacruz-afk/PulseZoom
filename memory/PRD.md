@@ -127,3 +127,4 @@
 - Mensagens enviadas direto do celular/WhatsApp (IsFromMe) agora entram na conversa como "WhatsApp (celular)".
 - Conversa é encontrada pelo JID, JID alternativo (@lid ↔ número) ou telefone, evitando conversas duplicadas que dividiam o histórico.
 - Falha ao baixar mídia não descarta mais a mensagem do cliente.
+- Criação de conversa atômica (upsert) + índice único em customer_jid; no startup, conversas duplicadas pelo mesmo JID são unidas automaticamente (mensagens, etiquetas, não lidas).
