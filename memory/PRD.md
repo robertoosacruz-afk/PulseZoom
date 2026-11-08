@@ -121,3 +121,4 @@
 - Gravador: medidor de nível, aviso de microfone sem som, seletor de microfone (lembrado), sem supressão de ruído/eco.
 - /api/media de áudio suporta Range (duração visível); attachment.seconds exibido.
 - Cartão de contato tem botão "Conversar" (POST /api/conversations/start); vCard e conversas novas resolvem o número real via is_on_whatsapp (9º dígito BR), mesclando com conversa existente.
+- Cartão de contato recebido: botão "Salvar contato" abre formulário pré-preenchido; mostra "Salvo na agenda" se o número já existe.

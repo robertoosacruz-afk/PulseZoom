@@ -1,3 +1,4 @@
+import { SaveContactButton } from "@/components/SaveContactButton";
 import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle } from "lucide-react";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
@@ -44,10 +45,13 @@ const Body = ({ m, hl, onOpenContact }) => (
           </span>
         </div>
         {onOpenContact && m.contact.phone && (
-          <button data-testid="contact-card-chat-btn" type="button" onClick={() => onOpenContact(m.contact)}
-            className="mt-1.5 w-full border-t border-white/15 pt-1.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-80 transition-opacity">
-            <MessageCircle className="h-3.5 w-3.5" /> Conversar
-          </button>
+          <div className="mt-1.5 border-t border-white/15 pt-1.5 flex items-center gap-2">
+            <button data-testid="contact-card-chat-btn" type="button" onClick={() => onOpenContact(m.contact)}
+              className="flex-1 whitespace-nowrap text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-80 transition-opacity">
+              <MessageCircle className="h-3.5 w-3.5" /> Conversar
+            </button>
+            {m.author === "customer" && <><span className="h-4 w-px bg-white/15" /><SaveContactButton contact={m.contact} /></>}
+          </div>
         )}
       </div>
     ) : m.text && <p className="text-sm whitespace-pre-wrap leading-relaxed break-words"><Highlight text={m.text} q={hl} /></p>}
