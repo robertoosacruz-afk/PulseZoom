@@ -366,11 +366,12 @@ class WhatsAppBridge:
         return "sent" if ok else "failed"
 
     async def resolve_number(self, digits: str) -> str | None:
-        """The WhatsApp account number for a phone (Brazilian numbers may differ by the 9th digit)."""
+        """The WhatsApp account number for a phone (Brazilian numbers may differ by the 9th digit); "" if not on WhatsApp."""
         try:
             for r in await self.client.is_on_whatsapp("+" + digits):
                 if r.IsIn and r.JID.User:
                     return r.JID.User
+            return ""
         except Exception as e:
             log.warning("is_on_whatsapp failed for %s: %s", digits, e)
         return None
@@ -380,10 +381,19 @@ class WhatsAppBridge:
         if not conv:
             return
         user = await self.resolve_number(conv["customer_jid"].split("@", 1)[0])
-        patch = {"jid_unverified": False}
-        if user:
-            patch["customer_jid"] = job["jid"] = f"{user}@s.whatsapp.net"
-        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": patch})
+        if user is None:
+            return  # lookup failed: keep unverified and retry on the next send
+        jid = f"{user}@s.whatsapp.net" if user else conv["customer_jid"]
+        other = await db.conversations.find_one({"customer_jid": jid, "_id": {"$ne": conv["_id"]}}) if jid != conv["customer_jid"] else None
+        if other:  # the customer already had a chat under the real number: fold this one into it
+            await db.messages.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"]}})
+            await db.wa_outbox.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"], "jid": jid}})
+            await db.conversations.delete_one({"_id": conv["_id"]})
+            job["conversation_id"] = other["_id"]
+            await notify(conv["_id"])
+        else:
+            await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"jid_unverified": False, "customer_jid": jid}})
+        job["jid"] = jid
 
     async def send_contact_card(self, jid: str, contact: dict) -> str | None:
         if not (self.client and self.connected):

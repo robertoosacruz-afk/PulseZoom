@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 22: tested voice-note fix (gain/phase/silence), audio Range support, POST /conversations/start, the 'Conversar' button on contact cards, and regressions. Backend: new suite of 9 tests, all passed; regression suites it16/19/20/21 (37 tests) all passed. Frontend (desktop 1920 and mobile 390): the recorder worked with a fake getUserMedia oscillator stream and 2 fake mics (the tool cannot pass Chromium launch flags). The voice-panel timer counted and the voice-level bar moved (20%↔100%). voice-mic-select showed with 2 mics, and no silent warning appeared. Stop showed voice-preview. Send showed an audio bubble with attachment-audio-duration label 0:04. The stored file is Ogg/Opus, peak 0.90, 3.54 s. Contact card shows contact-card-name and a 'Conversar' button. Clicking it as admin created and opened a new conv (in the list, Em Atendimento, assigned to QA Admin). Clicking it as member reopened the same conv, with no duplicate in the DB. Chat search ('1 de 1') works. Desktop document-btn is enabled. Mobile attach menu has Documento and Contato, and the contact picker opens with 30 items. Real WhatsApp delivery and is_on_whatsapp were not tested (preview limitation).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/media/{file_id} (audio/*)", "issue": "Every request, including each Range request, reads the whole object into memory (resp.content) and then slices it. Fine for voice notes, but a large uploaded audio file (mp3/m4a up to the 2 GB limit) costs a full download and RAM per seek. Consider passing a ranged read to storage, or capping it."},
+      {"endpoint": "wa_bridge._verify_conv_jid", "issue": "jid_unverified is set to False even when is_on_whatsapp raises, so there is never a retry. When the resolved JID differs (BR 9th digit), the conv's customer_jid is rewritten with no check for another conv already on that JID, which can create a duplicate chat for the same customer."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MessageAttachment audio duration label", "issue": "The server rounds seconds (3.54 s -> 4), so the label shows 0:04 while the native player next to it shows 0:03. Small inconsistency; consider Math.floor, or sending ms.", "selector": "[data-testid^='attachment-audio-duration-']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat header on mobile (390px)", "issues": ["Header actions (search, Cadastrar, status select, Atribuído, menu) wrap into 3 rows and use about 190px of vertical space; pre-existing, not part of this change."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration22_voice_gain_range_start.py", "/app/test_reports/pytest/iteration22.xml"],
+  "action_items": [
+    "Optional: make the audio duration label match the player (floor, or store ms)",
+    "Optional: in _verify_conv_jid, only clear jid_unverified when the lookup succeeded, and merge or avoid a duplicate conv when the resolved JID already exists",
+    "Optional: avoid loading whole audio files into memory for Range requests"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1192 lines (>700); split routers (media, conversations, contacts)",
+    "voice.py decodes the input twice (analyse pass + encode pass). Acceptable for voice notes (max 50 MB), and the logic is correct: phase-cancel detection is mix energy < 25% of the strongest channel; gain is capped at 30x and applied only when peak < 0.5",
+    "useMicLevel calls setLevel/setSilent on every animation frame (~60 re-renders/s) while recording; it could be throttled"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration22_voice_gain_range_start.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Ran seed_test_session.py for tokens/tickets (/tmp/qa_tokens.env). All test conversations (TEST_Voz22, TEST_UI22 Voz, TEST_Start22, TEST_Conversar22) and their messages and files were deleted by id afterwards.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Fake mic: the browser_automation tool can't take Chromium flags, so use add_init_script to override navigator.mediaDevices.getUserMedia with an AudioContext oscillator -> MediaStreamDestination, and enumerateDevices to return 2 audioinputs. On mobile, document-btn and contact-share-btn are hidden (sm:inline-flex); use attach-menu-btn -> attach-menu-document / attach-menu-contact. Clerk tickets are single-use and each browser_automation call is a new context, so re-run seed_test_session.py for fresh tickets."
+}

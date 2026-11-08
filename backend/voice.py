@@ -86,4 +86,4 @@ def to_voice_note(data: bytes) -> tuple[bytes, int]:
                 dst.mux(packet)
         for packet in stream.encode(None):
             dst.mux(packet)
-    return out_buf.getvalue(), max(1, round(samples / 48000))
+    return out_buf.getvalue(), max(1, samples // 48000)

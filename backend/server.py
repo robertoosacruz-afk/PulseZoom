@@ -689,7 +689,7 @@ async def get_media(file_id: str, request: Request, user=Depends(approved_user))
     }
     if ctype != "application/pdf":  # browsers' PDF viewers break under a sandbox CSP
         headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
-    if ctype.startswith("audio/"):  # browsers need byte ranges to show and seek an audio's duration
+    if ctype.startswith("audio/") and (record.get("size") or 0) <= 25 * 1024 * 1024:  # byte ranges let browsers show/seek duration
         body = await asyncio.to_thread(lambda: resp.content)
         total = len(body)
         headers["Accept-Ranges"] = "bytes"

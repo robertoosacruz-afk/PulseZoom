@@ -115,3 +115,9 @@
 
 ## 2026-06 — Login Google + e-mail/senha
 - Clerk re-provisionado com sign_in ["email","google"] (preview ativo; produção após publicar).
+
+## 2026-06 — Áudio do notebook + "Conversar" no contato
+- voice.py: normaliza volume (até 30x), usa o canal mais forte quando o mic estéreo se cancela, loga pico/ganho.
+- Gravador: medidor de nível, aviso de microfone sem som, seletor de microfone (lembrado), sem supressão de ruído/eco.
+- /api/media de áudio suporta Range (duração visível); attachment.seconds exibido.
+- Cartão de contato tem botão "Conversar" (POST /api/conversations/start); vCard e conversas novas resolvem o número real via is_on_whatsapp (9º dígito BR), mesclando com conversa existente.
