@@ -20,6 +20,12 @@ const TABS = [
   { key: "unassigned", label: "Não atribuídos" },
   { key: "groups", label: "Grupos" },
 ];
+const DUE_FILTERS = [
+  { key: "late", label: "Atrasados", on: "border-rose-500/50 text-rose-300 bg-rose-500/10" },
+  { key: "rescheduled", label: "Reagendados", on: "border-yellow-400/50 text-yellow-300 bg-yellow-400/10" },
+  { key: "today", label: "Vencem hoje", on: "border-sky-400/50 text-sky-300 bg-sky-400/10" },
+  { key: "soon", label: "Próx. 3 dias", on: "border-emerald-500/50 text-emerald-300 bg-emerald-500/10" },
+];
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
 const STATUS_STYLES = {
   open: "bg-blue-500/15 text-blue-300 border-blue-500/30",
@@ -34,12 +40,19 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
   const [tab, setTab] = useState(params.get("assigned") || "all");
   const [status, setStatus] = useState(params.get("status") || "all");
   const [search, setSearch] = useState("");
+  const [due, setDue] = useState(null);
+  const [dueCounts, setDueCounts] = useState({});
   const filterName = !TABS.some((t) => t.key === tab) ? params.get("name") : null;
   const clearFilter = () => { setTab("all"); setStatus("all"); setParams({}); };
 
   const load = async () => {
-    const r = await api.get("/conversations", { params: { status, assigned: tab, search: search || undefined } });
+    const params = { status, assigned: tab, search: search || undefined };
+    const [r, counts] = await Promise.all([
+      api.get("/conversations", { params: { ...params, due: tab === "groups" ? undefined : due || undefined } }),
+      tab === "groups" ? Promise.resolve({ data: {} }) : api.get("/conversations/due-counts", { params }),
+    ]);
     setConvs(r.data);
+    setDueCounts(counts.data);
   };
   const [sound, setSound] = useState(() => localStorage.getItem("pz-sound") !== "off");
   const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem("pz-sound", v ? "on" : "off"); if (v) playNewMessageSound(); };
@@ -55,7 +68,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
     const i = setInterval(load, 30000);
     return () => clearInterval(i);
     /* eslint-disable-next-line */
-  }, [tab, status, refreshKey]);
+  }, [tab, status, due, refreshKey]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   return (
@@ -96,6 +109,18 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
             </button>
           ))}
         </div>
+        {tab !== "groups" && (
+          <div data-testid="due-filters" className="flex gap-1 text-[11px] flex-wrap items-center">
+            <span className="text-slate-500 mr-0.5">Vencimento:</span>
+            {DUE_FILTERS.map((f) => (
+              <button key={f.key} data-testid={`due-filter-${f.key}`} onClick={() => setDue(due === f.key ? null : f.key)}
+                className={`px-2 py-1 rounded-md border inline-flex items-center gap-1 transition-colors ${due === f.key ? f.on : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>
+                {f.label}
+                <span data-testid={`due-count-${f.key}`} className="tabular-nums opacity-80">{dueCounts[f.key] ?? 0}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {filterName && (
           <div data-testid="agent-filter-banner" className="flex items-center justify-between gap-2 text-[11px] rounded-md border border-orange-500/30 bg-orange-500/10 text-orange-200 px-2.5 py-1.5">
             <span className="truncate">Mostrando: {filterName}</span>
@@ -108,7 +133,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
         {convs.length === 0 && (
           <div className="p-10 text-center text-slate-500 text-sm flex flex-col items-center gap-3">
             <MessageCircle className="h-8 w-8 text-slate-700" />
-            Nenhuma conversa neste filtro.
+            {due ? "Nenhum cliente nesse filtro de vencimento." : "Nenhuma conversa neste filtro."}
           </div>
         )}
         {convs.map((c) => (

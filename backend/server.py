@@ -37,7 +37,7 @@ from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
-from billing import attach_billing, router as billing_router
+from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
 from wa_bridge import bridge, set_state as set_wa_state
 
@@ -468,13 +468,7 @@ def msg_out(doc: dict) -> dict:
     return doc
 
 
-@api.get("/conversations")
-async def list_conversations(
-    status: Optional[str] = None,
-    assigned: Optional[str] = None,
-    search: Optional[str] = None,
-    user=Depends(approved_user),
-):
+def _list_query(status: Optional[str], assigned: Optional[str], search: Optional[str], user: dict) -> dict:
     q: dict = {}
     if status and status != "all":
         q["status"] = status
@@ -486,13 +480,39 @@ async def list_conversations(
     elif assigned and assigned not in ("all", "groups"):
         q["assigned_to"] = assigned
     if search:
-        q["$or"] = [
-            {"customer_name": {"$regex": re.escape(search), "$options": "i"}},
-            {"customer_phone": {"$regex": re.escape(search), "$options": "i"}},
-            {"last_message": {"$regex": re.escape(search), "$options": "i"}},
-        ]
-    docs = await db.conversations.find(q).sort("last_message_at", -1).to_list(1000)
-    return [conv_out(d) for d in await attach_billing(docs)]
+        rx = {"$regex": re.escape(search), "$options": "i"}
+        q["$or"] = [{"customer_name": rx}, {"customer_phone": rx}, {"last_message": rx}]
+    return q
+
+
+async def _listed(status, assigned, search, user) -> list[dict]:
+    docs = await db.conversations.find(_list_query(status, assigned, search, user)).sort("last_message_at", -1).to_list(1000)
+    return await attach_billing(docs)
+
+
+@api.get("/conversations")
+async def list_conversations(
+    status: Optional[str] = None,
+    assigned: Optional[str] = None,
+    search: Optional[str] = None,
+    due: Optional[Literal["late", "rescheduled", "today", "soon"]] = None,
+    user=Depends(approved_user),
+):
+    docs = await _listed(status, assigned, search, user)
+    if due:
+        docs = [d for d in docs if due in due_buckets(d["billing"])]
+    return [conv_out(d) for d in docs]
+
+
+@api.get("/conversations/due-counts")
+async def due_counts(status: Optional[str] = None, assigned: Optional[str] = None, search: Optional[str] = None,
+                     user=Depends(approved_user)):
+    """How many conversations (under the same tab/status/search) fall into each due-date filter."""
+    counts = dict.fromkeys(DUE_FILTERS, 0)
+    for d in await _listed(status, assigned, search, user):
+        for b in due_buckets(d["billing"]):
+            counts[b] += 1
+    return counts
 
 
 @api.get("/conversations/{conv_id}")

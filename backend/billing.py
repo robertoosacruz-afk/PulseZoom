@@ -44,6 +44,23 @@ def billing_view(b: dict | None) -> dict | None:
     return {**b, "status": status, "shown_date": shown}
 
 
+DUE_FILTERS = ("late", "rescheduled", "today", "soon")
+
+
+def due_buckets(view: dict | None) -> set[str]:
+    """Which list filters a conversation's billing falls into."""
+    if not view:
+        return set()
+    out = {view["status"]} & {"late", "rescheduled"}
+    if view["status"] != "late":
+        days = (date.fromisoformat(view["shown_date"]) - _today()).days
+        if days == 0:
+            out.add("today")
+        elif 0 < days <= 3:
+            out.add("soon")
+    return out
+
+
 async def attach_billing(convs: list[dict]) -> list[dict]:
     """Puts each conversation's billing (stored on the contact, or on the chat when it has no phone) on it."""
     keys = [c["phone_key"] for c in convs if c.get("phone_key")]

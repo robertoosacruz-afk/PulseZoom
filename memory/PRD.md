@@ -138,3 +138,4 @@
 ## 2026-06 — Vencimento do cliente + ticks
 - `billing.py`: vencimento salvo no contato (ou na conversa sem telefone). Campos: due_date (original, só muda manualmente), next_due (avança 1 mês no "Pago", mantendo o dia), rescheduled_to (reagendar, sem data passada). Status: verde em dia, vermelho atrasado, amarelo reagendado. Badge no topo do chat e na lista.
 - Ticks: outbox salva o ID do WhatsApp; ReceiptEv atualiza sent → delivered → read (nunca regride). 1 tick enviado, 2 cinza recebido, 2 azuis lido.
+- Filtros de vencimento na lista (Atrasados, Reagendados, Vencem hoje, Próx. 3 dias) com contagem; GET /api/conversations?due=… e /api/conversations/due-counts.
