@@ -27,6 +27,7 @@ import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
+import { EditMessageDialog } from "@/components/EditMessageDialog";
 
 const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.7z,.xml,.json,.apk,.apks,.xapk,application/vnd.android.package-archive";
 
@@ -55,6 +56,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const fileRef = useRef(null);
   const [replyTo, setReplyTo] = useState(null);
   const [forwardMsg, setForwardMsg] = useState(null);
+  const [editMsg, setEditMsg] = useState(null);
   useEffect(() => { setReplyTo(null); }, [conversationId]);
   const docRef = useRef(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -194,6 +196,15 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
       toast.error(err.response?.data?.detail || "Falha ao enviar contato");
       throw err;
     }
+  };
+
+  const deleteMessage = async (m) => {
+    if (!window.confirm("Apagar esta mensagem para todos? O cliente verá \"Mensagem apagada\".")) return;
+    try {
+      await api.delete(`/messages/${m.id}`);
+      toast.success("Mensagem apagada");
+      await load(); onChange?.();
+    } catch (err) { toast.error(err.response?.data?.detail || "Não foi possível apagar"); }
   };
 
   const sendSticker = async (s) => {
@@ -356,7 +367,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
               data-testid={hit.id === m.id ? "chat-search-active" : undefined}>
               <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined}
-                onReply={(msg) => { setReplyTo(msg); setKind("message"); setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 50); }} onForward={setForwardMsg} />
+                onReply={(msg) => { setReplyTo(msg); setKind("message"); setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 50); }} onForward={setForwardMsg}
+                onEdit={setEditMsg} onDelete={deleteMessage} />
             </motion.div>
           ))}
         </AnimatePresence>
@@ -442,6 +454,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           </div>
         )}
         <ForwardDialog message={forwardMsg} onOpenChange={(o) => !o && setForwardMsg(null)} currentId={conversationId} onDone={onChange} />
+        <EditMessageDialog message={editMsg} onOpenChange={(o) => !o && setEditMsg(null)} onDone={() => { load(); onChange?.(); }} />
         <div className="flex items-end gap-2">
           <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input" onChange={uploadFile} />
           <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}

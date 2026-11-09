@@ -36,7 +36,7 @@ from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
-from storage import attachment_out, init_storage, open_stream, save_file, MAX_FILE_BYTES
+from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
 from billing import DUE_FILTERS, attach_billing, due_buckets, due_soon_or_late, router as billing_router
 from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
 from lessons import LessonIn, create_lesson, router as lessons_router
@@ -44,7 +44,7 @@ from stickers import MAX_PER_BATCH, add_stickers, router as stickers_router
 from banners import create_banner, get_banner, router as banners_router
 from io import BytesIO
 from PIL import Image
-from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
+from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command, enqueue_action
 from wa_bridge import bridge, set_state as set_wa_state
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
@@ -614,9 +614,9 @@ async def _deliver_contact(conv: dict, user: dict, card: dict, extra: dict, job_
 @api.post("/messages/{message_id}/retry")
 async def retry_message(message_id: str, user=Depends(approved_user)):
     msg = await db.messages.find_one({"_id": message_id})
-    if not msg or msg.get("delivery") != "failed":
+    if not msg or msg.get("delivery") != "failed" or msg.get("deleted"):
         raise HTTPException(404, "Mensagem não encontrada ou não falhou")
-    job = await db.wa_outbox.find_one({"message_id": message_id}, sort=[("created_at", -1)])
+    job = await db.wa_outbox.find_one({"message_id": message_id, "action": {"$exists": False}}, sort=[("created_at", -1)])
     if not job:
         raise HTTPException(409, "Essa mensagem não pode ser reenviada")
     if not await wa_paired():
@@ -630,6 +630,80 @@ async def retry_message(message_id: str, user=Depends(approved_user)):
     await db.messages.update_one({"_id": message_id}, {"$set": {"delivery": "queued"}})
     await notify(conv["_id"], "delivery")
     return {"ok": True}
+
+
+EDIT_WINDOW = timedelta(minutes=15)
+DELETE_WINDOW = timedelta(hours=48)
+
+
+class EditBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4096)
+
+
+async def _own_sent_message(message_id: str, window: timedelta, verb: str) -> dict:
+    """A message the team sent (not a note), still inside WhatsApp's edit/delete time limit."""
+    msg = await db.messages.find_one({"_id": message_id})
+    if not msg or msg.get("author") not in ("attendant", "bot") or msg.get("deleted"):
+        raise HTTPException(404, "Mensagem não encontrada")
+    if datetime.fromisoformat(msg["created_at"]) < datetime.now(timezone.utc) - window:
+        limit = "15 minutos" if window == EDIT_WINDOW else "48 horas"
+        raise HTTPException(409, f"O WhatsApp só permite {verb} mensagens de até {limit}")
+    return msg
+
+
+async def _wa_text(msg: dict, user: dict, text: str) -> str:
+    if msg.get("forwarded") or msg.get("author") == "bot":
+        return text
+    author = await db.users.find_one({"_id": msg.get("author_id")}) or user
+    return signed(author, text)
+
+
+@api.put("/messages/{message_id}")
+async def edit_message(message_id: str, body: EditBody, user=Depends(approved_user)):
+    """Fixes the text of a sent text message (also on the customer's WhatsApp)."""
+    msg = await _own_sent_message(message_id, EDIT_WINDOW, "editar")
+    if msg.get("attachment") or msg.get("contact"):
+        raise HTTPException(400, "Só dá para editar mensagens de texto")
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(422, "A mensagem não pode ficar vazia")
+    conv = await get_conv_or_404(msg["conversation_id"])
+    wa_text = await _wa_text(msg, user, text)
+    patch = {"text": text, "edited": True, "edited_at": now_iso(), "edited_by_name": user.get("name") or user.get("email")}
+    pending = await db.wa_outbox.update_many({"message_id": message_id, "status": {"$in": ["queued", "failed"]}, "action": {"$exists": False}},
+                                             {"$set": {"text": wa_text}})
+    if not pending.modified_count and msg.get("wa_id") and conv.get("customer_jid"):
+        if not await wa_paired():
+            raise HTTPException(409, "O WhatsApp não está conectado")
+        patch["edit_delivery"] = "queued"
+        await enqueue_action(conv["_id"], message_id, conv["customer_jid"], "edit", msg["wa_id"], wa_text)
+    await db.messages.update_one({"_id": message_id}, {"$set": patch})
+    await notify(conv["_id"], "delivery")
+    return msg_out({**msg, **patch})
+
+
+@api.delete("/messages/{message_id}")
+async def delete_message(message_id: str, user=Depends(approved_user)):
+    """Deletes a sent message for everyone; the chat keeps only a "Mensagem apagada" notice."""
+    msg = await _own_sent_message(message_id, DELETE_WINDOW, "apagar")
+    conv = await get_conv_or_404(msg["conversation_id"])
+    cancelled = await db.wa_outbox.update_many({"message_id": message_id, "status": "queued", "action": {"$exists": False}},
+                                               {"$set": {"status": "cancelled"}})
+    patch = {"deleted": True, "deleted_at": now_iso(), "deleted_by_name": user.get("name") or user.get("email"), "text": ""}
+    if not cancelled.modified_count and msg.get("wa_id") and conv.get("customer_jid"):
+        if not await wa_paired():
+            raise HTTPException(409, "O WhatsApp não está conectado")
+        patch["revoke_delivery"] = "queued"
+        await enqueue_action(conv["_id"], message_id, conv["customer_jid"], "revoke", msg["wa_id"])
+    await db.messages.update_one({"_id": message_id}, {"$set": patch, "$unset": {"attachment": "", "contact": "", "reply_to": ""}})
+    if msg.get("attachment"):
+        await drop_file(msg["attachment"].get("file_id"))
+    last = await db.messages.find_one({"conversation_id": conv["_id"], "author": {"$in": ["attendant", "customer", "bot"]}},
+                                      sort=[("created_at", -1)])
+    if last and last["_id"] == message_id:
+        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"last_message": "Mensagem apagada"}})
+    await notify(conv["_id"], "delivery")
+    return msg_out({**{k: v for k, v in msg.items() if k not in ("attachment", "contact", "reply_to")}, **patch})
 
 
 @api.post("/conversations/start")
@@ -846,7 +920,7 @@ async def _forward_targets(body: ForwardBody, user: dict) -> list[dict]:
 async def forward_message(message_id: str, body: ForwardBody, user=Depends(approved_user)):
     """Sends a copy of a message (text, photo, video, document, audio or contact card) marked as forwarded."""
     src = await db.messages.find_one({"_id": message_id})
-    if not src or src.get("author") in ("note", "system"):
+    if not src or src.get("author") in ("note", "system") or src.get("deleted"):
         raise HTTPException(404, "Mensagem não encontrada")
     if not body.conversation_ids and not body.phones:
         raise HTTPException(400, "Escolha pelo menos uma conversa ou número")

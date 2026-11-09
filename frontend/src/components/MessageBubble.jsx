@@ -1,6 +1,6 @@
 import { SaveContactButton } from "@/components/SaveContactButton";
 import { MessageActions, ReplyQuote, ForwardedTag } from "@/components/MessageActions";
-import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle, RotateCw, Check, CheckCheck } from "lucide-react";
+import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle, RotateCw, Check, CheckCheck, Ban } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -89,7 +89,13 @@ const Body = ({ m, hl, onOpenContact }) => (
 
 const jump = (id) => document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, onForward }) => {
+const Deleted = ({ m }) => (
+  <p data-testid={`msg-deleted-${m.id}`} className="text-sm italic inline-flex items-center gap-1.5">
+    <Ban className="h-3.5 w-3.5" /> Mensagem apagada{m.deleted_by_name ? ` por ${m.deleted_by_name}` : ""}
+  </p>
+);
+
+export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, onForward, onEdit, onDelete }) => {
   const ring = active ? " ring-2 ring-amber-400/80 ring-offset-2 ring-offset-[#0A0D14]" : "";
   if (m.author === "system")
     return (
@@ -125,11 +131,12 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
   const bot = m.author === "bot";
   return (
     <div className="group flex justify-end items-start gap-1">
-      <MessageActions m={m} onReply={onReply} onForward={onForward} align="end" />
-      <div className={`${m.attachment?.sticker ? "bg-transparent text-slate-300" : `${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white shadow-md`} rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%]${ring}`}>
+      <MessageActions m={m} onReply={onReply} onForward={onForward} onEdit={onEdit} onDelete={onDelete} align="end" />
+      <div className={`${m.deleted ? "bg-white/[0.04] border border-white/[0.08] text-slate-400" : m.attachment?.sticker ? "bg-transparent text-slate-300" : `${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white shadow-md`} rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%]${ring}`}>
         <p className="text-[10px] opacity-75 mb-0.5 inline-flex items-center gap-1">
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>
+        {m.deleted ? <Deleted m={m} /> : (<>
         {m.forwarded && <ForwardedTag />}
         {m.reply_to && <ReplyQuote q={m.reply_to} onJump={jump} />}
         <Body m={m} hl={hl} onOpenContact={onOpenContact} />
@@ -139,9 +146,14 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
             <Clock className="h-3 w-3" /> Enviando…
           </span>
         )}
+        </>)}
         <div className="flex items-center justify-end gap-1">
-          <Time at={m.created_at} className="text-white/70" />
-          <Ticks delivery={m.delivery} />
+          {m.edited && !m.deleted && <span data-testid={`msg-edited-${m.id}`} className="text-[10px] italic text-white/70 mt-1">Editada</span>}
+          {(m.edit_delivery === "failed" || m.revoke_delivery === "failed") && (
+            <span data-testid={`msg-action-failed-${m.id}`} className="text-[10px] text-rose-300 mt-1">· não alterada no WhatsApp</span>
+          )}
+          <Time at={m.created_at} className={m.deleted ? "text-slate-500" : "text-white/70"} />
+          {!m.deleted && <Ticks delivery={m.delivery} />}
         </div>
       </div>
     </div>

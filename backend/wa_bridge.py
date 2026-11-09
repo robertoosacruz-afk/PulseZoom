@@ -293,9 +293,10 @@ class WhatsAppBridge:
 
     async def _expire_outbox(self) -> None:
         cutoff = (datetime.now(timezone.utc) - OUTBOX_MAX_AGE).isoformat()
-        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1, "conversation_id": 1}):
+        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1, "conversation_id": 1, "action": 1}):
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": "failed", "finished_at": datetime.now(timezone.utc)}})
-            await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": "failed"}})
+            field = f"{job['action']}_delivery" if job.get("action") else "delivery"
+            await db.messages.update_one({"_id": job["message_id"]}, {"$set": {field: "failed"}})
             await notify(job.get("conversation_id"), "delivery")
 
     async def _outbox_loop(self) -> None:
@@ -317,7 +318,9 @@ class WhatsAppBridge:
             try:
                 if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
                     await self._verify_conv_jid(job)
-                    if job.get("contact"):
+                    if job.get("action"):
+                        sent_id = await self._edit_or_revoke(job)
+                    elif job.get("contact"):
                         sent_id = await self.send_contact_card(job["jid"], job["contact"], job)
                     elif job.get("attachment"):
                         sent_id = await self._send_stored_file(job)
@@ -327,11 +330,23 @@ class WhatsAppBridge:
                 log.exception("outbox send failed")
             delivery = "sent" if sent_id else "failed"
             patch = {"delivery": delivery}
-            if sent_id and sent_id != "sent":
+            if job.get("action"):
+                patch = {f"{job['action']}_delivery": delivery}
+            elif sent_id and sent_id != "sent":
                 patch["wa_id"] = sent_id  # lets delivery/read receipts find this message
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso(), "finished_at": datetime.now(timezone.utc)}})
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": patch})
             await notify(job.get("conversation_id"), "delivery")
+
+    async def _edit_or_revoke(self, job: dict) -> str | None:
+        """Edits the text of, or deletes for everyone, a message we already sent."""
+        chat = make_jid(job["jid"])
+        if job["action"] == "edit":
+            resp = await self.client.edit_message(chat, job["target_wa_id"], Message(conversation=job["text"]))
+        else:
+            me = await self.client.get_me()
+            resp = await self.client.revoke_message(chat, me.JID, job["target_wa_id"])
+        return getattr(resp, "ID", None) or "sent"
 
     async def _send_stored_file(self, job: dict) -> str | None:
         a = job["attachment"]

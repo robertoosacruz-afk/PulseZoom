@@ -1,9 +1,16 @@
-import { ChevronDown, Reply, Forward, CornerDownRight } from "lucide-react";
+import { ChevronDown, Reply, Forward, CornerDownRight, Pencil, Trash2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
-// Hover/tap menu on a chat bubble: reply quoting it, or forward it to other chats.
-export const MessageActions = ({ m, onReply, onForward, align = "start" }) => {
-  if (!onReply && !onForward) return null;
+const MINUTE = 60 * 1000;
+const age = (m) => Date.now() - new Date(m.created_at).getTime();
+const ours = (m) => (m.author === "attendant" || m.author === "bot") && !m.deleted;
+export const canEdit = (m) => ours(m) && !m.attachment && !m.contact && age(m) < 15 * MINUTE;
+export const canDelete = (m) => ours(m) && age(m) < 48 * 60 * MINUTE;
+
+// Hover/tap menu on a chat bubble: reply, forward, and for our own messages edit / delete for everyone.
+export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, align = "start" }) => {
+  if (m.deleted || (!onReply && !onForward)) return null;
+  const edit = onEdit && canEdit(m), del = onDelete && canDelete(m);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -15,6 +22,8 @@ export const MessageActions = ({ m, onReply, onForward, align = "start" }) => {
       <DropdownMenuContent align={align} className="bg-[#111622] border-white/[0.08] text-slate-100">
         {onReply && <DropdownMenuItem data-testid={`msg-reply-${m.id}`} onClick={() => onReply(m)}><Reply className="h-4 w-4 mr-2" /> Responder</DropdownMenuItem>}
         {onForward && <DropdownMenuItem data-testid={`msg-forward-${m.id}`} onClick={() => onForward(m)}><Forward className="h-4 w-4 mr-2" /> Encaminhar</DropdownMenuItem>}
+        {edit && <DropdownMenuItem data-testid={`msg-edit-${m.id}`} onClick={() => onEdit(m)}><Pencil className="h-4 w-4 mr-2" /> Editar</DropdownMenuItem>}
+        {del && <DropdownMenuItem data-testid={`msg-delete-${m.id}`} onClick={() => onDelete(m)} className="text-rose-300 focus:text-rose-200"><Trash2 className="h-4 w-4 mr-2" /> Apagar para todos</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
