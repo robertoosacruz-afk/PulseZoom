@@ -161,3 +161,9 @@
 - Backend: stickers.py, banners.py, storage.drop_file; endpoints /api/stickers, /api/conversations/{id}/sticker, /api/banners, /api/banners/{id}/send
 ## Backlog
 - Pastas/pacotes de figurinhas; legenda opcional ao enviar banner; busca de banners
+
+## Pastas, legenda e envio em massa — iteração 29 (jun/2026)
+- Figurinhas: tudo entra em "Geral"; modo "Organizar" seleciona várias e move para pasta (nova ou existente) e permite apagar; aba "Mais usadas" (top 16 por uso da equipe) abre primeiro
+- Banner: legenda opcional ao enviar (vai junto com a imagem, assinada)
+- Envio em massa do banner: clientes atrasados + vencendo nos próximos 7 dias (inclui reagendados); um por vez com 5–10 s aleatórios entre envios (fila do WhatsApp com horário agendado); sem duplicar cliente; bloqueia 2º envio em massa do mesmo banner enquanto o 1º roda; exige WhatsApp conectado
+- Endpoints: POST /api/stickers/move, GET /api/banners/audience, POST /api/banners/{id}/broadcast

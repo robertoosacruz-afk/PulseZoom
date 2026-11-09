@@ -906,12 +906,14 @@ async def sticker_add(files: List[UploadFile] = File(default=[]), upload_id: Opt
 @api.post("/conversations/{conv_id}/sticker")
 async def send_sticker(conv_id: str, body: StickerSend, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
-    st = await db.stickers.find_one_and_update({"_id": body.sticker_id}, {"$inc": {"use_count": 1}, "$set": {"last_used_at": now_iso()}})
+    st = await db.stickers.find_one({"_id": body.sticker_id})
     rec = st and await db.files.find_one({"_id": st["file_id"], "is_deleted": False})
     if not rec:
         raise HTTPException(404, "Figurinha não encontrada")
     stored, job = await _reply_parts(conv, body.reply_to_id)
-    return await _deliver_file(conv, user, "", {**attachment_out(rec), "sticker": True}, stored, {**job, "sticker": True})
+    msg = await _deliver_file(conv, user, "", {**attachment_out(rec), "sticker": True}, stored, {**job, "sticker": True})
+    await db.stickers.update_one({"_id": st["_id"]}, {"$inc": {"use_count": 1}, "$set": {"last_used_at": now_iso()}})
+    return msg
 
 
 @api.post("/banners")
@@ -952,7 +954,7 @@ async def _due_audience() -> list[dict]:
 
 
 @api.get("/banners/audience")
-async def banner_audience():
+async def banner_audience(user=Depends(approved_user)):
     convs = await _due_audience()
     return {"count": len(convs), "items": [{"id": c["_id"], "name": c.get("customer_name"), "status": c["billing"]["status"],
                                             "date": c["billing"]["shown_date"]} for c in convs]}
@@ -964,14 +966,22 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
     b = await get_banner(banner_id)
     if not await wa_paired():
         raise HTTPException(400, "Conecte o WhatsApp antes de enviar em massa")
+    if await db.wa_outbox.find_one({"broadcast_id": banner_id, "status": {"$in": ["queued", "sending"]}}, {"_id": 1}):
+        raise HTTPException(409, "Este banner já está sendo enviado em massa. Aguarde terminar.")
     convs = await _due_audience()
     if not convs:
         raise HTTPException(400, "Nenhum cliente vencido ou com vencimento nos próximos 7 dias")
-    at = datetime.now(timezone.utc)
+    at, seen, queued = datetime.now(timezone.utc), set(), 0
     for conv in convs:
-        await _deliver_file(conv, user, body.caption.strip(), b["image"], {"broadcast": True}, {"created_at": at.isoformat()})
+        key = conv.get("phone_key") or conv["customer_jid"]
+        if key in seen:
+            continue
+        seen.add(key)
+        await _deliver_file(conv, user, body.caption.strip(), b["image"], {"broadcast": True},
+                            {"created_at": at.isoformat(), "broadcast_id": banner_id})
+        queued += 1
         at += timedelta(milliseconds=5000 + secrets.randbelow(5001))
-    return {"queued": len(convs), "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
+    return {"queued": queued, "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
 
 
 INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}

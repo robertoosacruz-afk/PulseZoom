@@ -69,7 +69,7 @@ export const StickerPicker = ({ disabled, onPick, className = "" }) => {
   const [sel, setSel] = useState({});
   const inputRef = useRef(null);
   const load = () => api.get("/stickers").then((r) => setItems(r.data)).catch(() => {});
-  useEffect(() => { if (open) load(); else { setOrganizing(false); setSel({}); } }, [open]);
+  useEffect(() => { if (open) load(); else { setOrganizing(false); setSel({}); setTab(null); } }, [open]);
 
   const packs = [...new Set(items.map((s) => s.pack))].sort((a, b) => (a === "Geral" ? -1 : b === "Geral" ? 1 : a.localeCompare(b)));
   const top = items.filter((s) => s.use_count > 0).sort((a, b) => b.use_count - a.use_count).slice(0, 16);

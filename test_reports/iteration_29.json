@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 29: sticker folders (Geral default + move), most-used stickers, banner caption, due-date audience + broadcast scheduling. Backend: 7 new pytest tests + 17 iteration-28 regression tests, all pass after 1 fix. Found and fixed a security bug: GET /api/banners/audience had no auth and returned customer names + billing dates to anonymous callers. Broadcast scheduling checked by setting wa_connection.paired=True for a moment (put back to False afterwards; the queued jobs were deleted at once): jobs are spaced 5-10 s apart into the future, the caption is signed, and messages are marked broadcast=true and queued. Frontend (desktop 1920 + mobile 390): picker tabs, Organizar mode (select, delete icons, move bar, new folder tab gets focus), sending outside organise mode, Mais usadas, banner caption shown with the image in chat, broadcast dialog (count, target list with Atrasado/Vence dates, caption, 400 'Conecte o WhatsApp' toast) all work.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/banners/audience", "issue": "No auth dependency: anonymous request returned 200 with customer names, billing status and dates. FIXED by adding user=Depends(approved_user). It now returns 401.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/sticker", "issue": "use_count is increased ($inc) before the file and reply_to_id are checked, so a 404 (deleted file or bad reply_to_id) still adds to the count. Check first, increase after the message is recorded."},
+      {"endpoint": "POST /api/banners/{id}/broadcast", "issue": "No dedupe by phone_key/customer_jid: duplicate chats for the same customer would get the banner twice. There is also no guard against a second broadcast re-queuing everyone while the first is still running."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "StickerPicker", "issue": "The chosen tab state is kept between opens. After moving stickers (tab set to the new folder) and reopening, the picker opens on that folder instead of 'Mais usadas'. The spec says Mais usadas is the default when any sticker has been used. Reset tab to null when the picker closes if that is what you want.", "selector": "[data-testid='sticker-tab-top']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Sticker picker", "issues": ["Tab strip overflows horizontally with no visible scroll hint; long folder names get cut off ('TEST_UI…'). This is acceptable."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration29_sticker_folders_broadcast.py", "/app/backend/tests/fixtures/it29_ui_setup.py", "/app/test_reports/pytest/pytest_iteration29.xml"],
+  "action_items": [
+    "Keep the auth fix on GET /api/banners/audience (server.py banner_audience now has user=Depends(approved_user))",
+    "Optional: in send_sticker, increase use_count only after the file and reply_to_id are checked",
+    "Optional: reset the StickerPicker tab on close so 'Mais usadas' is the default again",
+    "Optional: dedupe the broadcast audience by phone_key/jid"
+  ],
+  "critical_code_review_comments": [
+    "server.py banner_audience had no auth, which leaked PII (fixed)",
+    "server.py is 1558 lines; the banner/sticker/broadcast endpoints could move into banners.py/stickers.py",
+    "The future created_at scheduling depends on lexicographic ISO string comparison in _drain_outbox and _expire_outbox. This works because every timestamp uses datetime.now(timezone.utc).isoformat(); keep that format consistent",
+    "_due_audience loads up to 20000 conversations plus their contacts on every dialog open. This is fine at the current scale"
+  ],
+  "updated_files": ["/app/backend/server.py (banner_audience auth)", "/app/backend/tests/test_iteration29_sticker_folders_broadcast.py", "/app/backend/tests/fixtures/it29_ui_setup.py"],
+  "success_rate": {"backend": "100% (24/24) after the auth fix", "frontend": "100% of tested flows; 1 low-priority UX note"},
+  "seed_data_creation": "Only TEST_ convs, stickers and banners, all removed by id. wa_connection.paired was set to True for about 1 s and put back to False; the queued outbox jobs were deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "seed_test_session.py only prints to stdout; parse its output into /tmp/qa_tokens.env (ADMIN_ then MEMBER_ TOKEN/TICKET). The browser tool loads page_url first, so a ticket in the URL is spent; open /sign-in and run window.Clerk.client.signIn.create({strategy:'ticket'}) + setActive instead. Simulated convs have no customer_jid, so set customer_jid in Mongo on TEST convs to put them in /banners/audience. UI fixture: python tests/fixtures/it29_ui_setup.py setup|cleanup (state in /tmp/it29_ui.json)."
+}
