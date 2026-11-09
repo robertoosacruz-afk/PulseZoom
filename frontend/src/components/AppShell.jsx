@@ -1,6 +1,7 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine, Link2 } from "lucide-react";
+import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine, Link2, Download } from "lucide-react";
+import { useInstallPrompt } from "@/lib/useInstallPrompt";
 import { SignatureDialog } from "@/components/SignatureDialog";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -21,6 +22,7 @@ const nav = [
 ];
 
 export default function AppShell({ children }) {
+  const { canInstall, install } = useInstallPrompt();
   const { user, setUser, logout } = useAuth();
   const navigate = useNavigate();
   const [sigOpen, setSigOpen] = useState(false);
@@ -59,6 +61,13 @@ export default function AppShell({ children }) {
           ))}
         </nav>
         <div className="p-2 border-t border-white/[0.06]">
+          {canInstall && (
+            <button data-testid="install-app-btn" onClick={async () => { if (await install()) toast.success("Pulse Zoom instalado na tela inicial"); }}
+              title="Instalar o Pulse Zoom como aplicativo"
+              className="w-full flex items-center justify-center md:justify-start gap-2 px-2 py-2 mb-1 rounded-lg text-xs font-semibold text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors">
+              <Download className="h-4 w-4 shrink-0" /><span className="hidden md:inline">Instalar app</span>
+            </button>
+          )}
           <label className="flex items-center justify-between gap-2 px-2 py-2 rounded-lg hover:bg-white/[0.03] cursor-pointer" title="Disponível para receber conversas novas">
             <span className="hidden md:inline text-xs text-slate-400">Disponível</span>
             <Switch data-testid="availability-toggle" checked={user?.available !== false} onCheckedChange={toggleAvailable} className="scale-90" />
