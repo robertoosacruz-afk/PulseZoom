@@ -13,7 +13,8 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from neonize.aioze.client import NewAClient
-from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv
+from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv, ReceiptEv
+from neonize.proto.Neonize_pb2 import Receipt
 from neonize.proto.Neonize_pb2 import JID
 from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, Message
 from neonize.utils.enum import MediaType
@@ -35,6 +36,8 @@ LEASE_SAFETY = 20  # an owner that could not renew for TTL - SAFETY seconds drop
 SOCKET_STALE = timedelta(seconds=90)  # a socket not refreshed for this long is considered gone
 OUTBOX_MAX_AGE = timedelta(minutes=10)
 POD_ID = uuid.uuid4().hex  # one per backend process/replica
+DELIVERY_ORDER = ["queued", "sent", "delivered", "read"]
+RECEIPT_STATES = {Receipt.DELIVERED: "delivered", Receipt.READ: "read", Receipt.PLAYED: "read"}
 
 
 def _snapshot_sqlite() -> str:
@@ -309,27 +312,31 @@ class WhatsAppBridge:
                 {"status": "queued"}, {"$set": {"status": "sending", "pod": POD_ID}}, sort=[("created_at", 1)])
             if not job:
                 return
-            delivery = "failed"
+            sent_id = None
             try:
                 if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
                     await self._verify_conv_jid(job)
                     if job.get("contact"):
-                        delivery = "sent" if await self.send_contact_card(job["jid"], job["contact"]) else "failed"
+                        sent_id = await self.send_contact_card(job["jid"], job["contact"])
                     elif job.get("attachment"):
-                        delivery = await self._send_stored_file(job)
+                        sent_id = await self._send_stored_file(job)
                     else:
-                        delivery = "sent" if await self.send_text(job["jid"], job["text"]) else "failed"
+                        sent_id = await self.send_text(job["jid"], job["text"])
             except Exception:
                 log.exception("outbox send failed")
+            delivery = "sent" if sent_id else "failed"
+            patch = {"delivery": delivery}
+            if sent_id and sent_id != "sent":
+                patch["wa_id"] = sent_id  # lets delivery/read receipts find this message
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso(), "finished_at": datetime.now(timezone.utc)}})
-            await db.messages.update_one({"_id": job["message_id"]}, {"$set": {"delivery": delivery}})
+            await db.messages.update_one({"_id": job["message_id"]}, {"$set": patch})
             await notify(job.get("conversation_id"), "delivery")
 
-    async def _send_stored_file(self, job: dict) -> str:
+    async def _send_stored_file(self, job: dict) -> str | None:
         a = job["attachment"]
         record = await db.files.find_one({"_id": a["file_id"]})
         if not record:
-            return "failed"
+            return None
         suffix = "." + a["filename"].rsplit(".", 1)[-1] if "." in a["filename"] else ""
         resp = await asyncio.to_thread(open_stream, record["storage_path"])
         with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
@@ -338,10 +345,8 @@ class WhatsAppBridge:
             finally:
                 resp.close()
             if job.get("voice"):
-                ok = await self.send_voice(job["jid"], Path(tmp.name).read_bytes(), int(job.get("seconds") or 0))
-            else:
-                ok = await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
-        return "sent" if ok else "failed"
+                return await self.send_voice(job["jid"], Path(tmp.name).read_bytes(), int(job.get("seconds") or 0))
+            return await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
 
     async def resolve_number(self, digits: str) -> str | None:
         """Full JID WhatsApp reports for a phone (number@s.whatsapp.net or id@lid; BR numbers may drop the 9th digit); "" if not on WhatsApp."""
@@ -404,6 +409,7 @@ class WhatsAppBridge:
         c.event(LoggedOutEv)(self._on_logged_out)
         c.event(MessageEv)(self._on_message)
         c.event(CallOfferEv)(self._on_call)
+        c.event(ReceiptEv)(self._on_receipt)
         self.client = c
         await set_state(status="connecting", qr_code=None, socket_pod=POD_ID, socket_seen_at=now_iso())
         await c.connect()
@@ -580,10 +586,26 @@ class WhatsAppBridge:
     async def _send_auto(self, conv_id: str, jid: str, text: str) -> None:
         try:
             wa_id = await self.send_text(jid, text)
-            delivery = "sent" if wa_id else "failed"
         except Exception:
-            delivery = "failed"
-        await store_system_message(conv_id, text, author="bot", delivery=delivery)
+            wa_id = None
+        await store_system_message(conv_id, text, author="bot", delivery="sent" if wa_id else "failed",
+                                   wa_id=wa_id if wa_id and wa_id != "sent" else None)
+
+    async def _on_receipt(self, c, ev: ReceiptEv) -> None:
+        """Delivered / read receipts turn the ticks of messages we sent."""
+        state = RECEIPT_STATES.get(ev.Type)
+        if not state or not ev.MessageIDs:
+            return
+        try:
+            lower = DELIVERY_ORDER[:DELIVERY_ORDER.index(state)]
+            ids = list(ev.MessageIDs)
+            convs = await db.messages.distinct("conversation_id", {"wa_id": {"$in": ids}, "delivery": {"$in": lower}})
+            if convs:
+                await db.messages.update_many({"wa_id": {"$in": ids}, "delivery": {"$in": lower}}, {"$set": {"delivery": state}})
+                for conv_id in convs:
+                    await notify(conv_id, "delivery")
+        except Exception:
+            log.exception("failed to apply receipt")
 
     # ---------- outbound ----------
     async def send_text(self, jid: str, text: str) -> str | None:

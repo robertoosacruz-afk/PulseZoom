@@ -7,6 +7,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Search, Plus, MessageCircle, Bell, BellOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DueDateBadge } from "@/components/DueDate";
 import dayjs from "dayjs";
 import "dayjs/locale/pt-br";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -126,6 +127,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
               {c.status === "pending" && c.pending_note && <p data-testid={`conv-pending-note-${c.id}`} className="text-[11px] text-orange-300/90 truncate mt-0.5">Pendência: {c.pending_note}</p>}
               <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
                 <Badge variant="outline" className={`text-[10px] py-0 px-1.5 h-4 rounded ${STATUS_STYLES[c.status]}`}>{STATUS_LABELS[c.status]}</Badge>
+                <DueDateBadge billing={c.billing} compact testId={`conv-due-${c.id}`} />
                 {c.assigned_to_name && <span className="text-[10px] text-slate-500">· {c.assigned_to_name}</span>}
                 {c.status !== "resolved" && c.status !== "pending" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
                 {c.unread > 0 && c.status !== "resolved" && <span className="ml-auto text-[10px] bg-emerald-500 text-emerald-950 font-bold rounded-full h-4 min-w-4 px-1 grid place-items-center">{c.unread}</span>}

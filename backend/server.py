@@ -37,6 +37,7 @@ from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
+from billing import attach_billing, router as billing_router
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
 from wa_bridge import bridge, set_state as set_wa_state
 
@@ -491,7 +492,7 @@ async def list_conversations(
             {"last_message": {"$regex": re.escape(search), "$options": "i"}},
         ]
     docs = await db.conversations.find(q).sort("last_message_at", -1).to_list(1000)
-    return [conv_out(d) for d in docs]
+    return [conv_out(d) for d in await attach_billing(docs)]
 
 
 @api.get("/conversations/{conv_id}")
@@ -501,7 +502,7 @@ async def get_conversation(conv_id: str, user=Depends(approved_user)):
         raise HTTPException(404, "Conversa não encontrada")
     await db.conversations.update_one({"_id": conv_id}, {"$set": {"unread": 0}})
     doc["unread"] = 0
-    return conv_out(doc)
+    return conv_out((await attach_billing([doc]))[0])
 
 
 @api.get("/conversations/{conv_id}/messages")
@@ -1269,6 +1270,7 @@ app.include_router(clerk_router)
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(links_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(billing_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(backups_router, prefix="/api", dependencies=[Depends(admin_user)])
 app.include_router(cron_router)
 

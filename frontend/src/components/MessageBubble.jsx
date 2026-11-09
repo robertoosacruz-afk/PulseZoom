@@ -1,5 +1,5 @@
 import { SaveContactButton } from "@/components/SaveContactButton";
-import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle, RotateCw } from "lucide-react";
+import { StickyNote, Bot, AlertCircle, Info, Clock, UserRound, MessageCircle, RotateCw, Check, CheckCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -7,6 +7,18 @@ import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
 
 const Time = ({ at, className }) => <p className={`text-[10px] mt-1 ${className}`}>{dayjs(at).format("HH:mm")}</p>;
+
+const TICKS = {
+  sent: { Icon: Check, cls: "text-white/70", label: "Enviada (ainda não recebida)" },
+  delivered: { Icon: CheckCheck, cls: "text-white/70", label: "Recebida pelo cliente" },
+  read: { Icon: CheckCheck, cls: "text-sky-300", label: "Lida pelo cliente" },
+};
+
+const Ticks = ({ delivery }) => {
+  const t = TICKS[delivery];
+  if (!t) return null;
+  return <t.Icon data-testid={`delivery-${delivery}`} aria-label={t.label} className={`h-3.5 w-3.5 mt-1 ${t.cls}`} strokeWidth={2.5}><title>{t.label}</title></t.Icon>;
+};
 
 const Failed = ({ id }) => {
   const [busy, setBusy] = useState(false);
@@ -118,7 +130,10 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact }) => {
             <Clock className="h-3 w-3" /> Enviando…
           </span>
         )}
-        <Time at={m.created_at} className="text-white/70 text-right" />
+        <div className="flex items-center justify-end gap-1">
+          <Time at={m.created_at} className="text-white/70" />
+          <Ticks delivery={m.delivery} />
+        </div>
       </div>
     </div>
   );

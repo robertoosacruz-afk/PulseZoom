@@ -207,12 +207,13 @@ async def ingest_customer_message(msg: Inbound) -> tuple[str, str | None]:
     return conv["_id"], auto_reply
 
 
-async def store_system_message(conv_id: str, text: str, author: str = "bot", delivery: str = "local") -> None:
+async def store_system_message(conv_id: str, text: str, author: str = "bot", delivery: str = "local",
+                               wa_id: str | None = None) -> None:
     created = now_iso()
     await db.messages.insert_one({
         "_id": new_id(), "conversation_id": conv_id, "author": author, "author_id": None,
         "author_name": "Automático" if author == "bot" else "Sistema", "text": text,
-        "delivery": delivery, "created_at": created,
+        "delivery": delivery, "created_at": created, **({"wa_id": wa_id} if wa_id else {}),
     })
     if author == "bot":
         await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_message": text, "last_message_at": created}})

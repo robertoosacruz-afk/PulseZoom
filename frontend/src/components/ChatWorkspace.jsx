@@ -21,6 +21,7 @@ import { PresenceBar } from "@/components/PresenceBar";
 import { usePresence } from "@/lib/usePresence";
 import { Search, FileText, Contact } from "lucide-react";
 import { ContactPickerDialog } from "@/components/ContactPickerDialog";
+import { DueDateControl } from "@/components/DueDate";
 
 const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.xml,.json";
 
@@ -245,6 +246,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             className={`h-9 w-9 ${searchOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-300"}`}>
             <Search className="h-4 w-4" />
           </Button>
+          {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
           {!conv.is_group && (
           <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}
             className={`h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
