@@ -134,3 +134,7 @@
 - `outbox.py` novo (filas enqueue_*), removendo import circular contacts ↔ wa_bridge.
 - `ingest_customer_message(Inbound)` com dataclass + helpers; `_on_message` dividido; `_link_account`, `get_media`, `ai_suggest`, `metrics`, `parse_vcf/parse_csv/import_entries` divididos em funções menores.
 - `random` → `secrets.SystemRandom()`; token de teste falso explícito. `is None` mantido (correto).
+
+## 2026-06 — Vencimento do cliente + ticks
+- `billing.py`: vencimento salvo no contato (ou na conversa sem telefone). Campos: due_date (original, só muda manualmente), next_due (avança 1 mês no "Pago", mantendo o dia), rescheduled_to (reagendar, sem data passada). Status: verde em dia, vermelho atrasado, amarelo reagendado. Badge no topo do chat e na lista.
+- Ticks: outbox salva o ID do WhatsApp; ReceiptEv atualiza sent → delivered → read (nunca regride). 1 tick enviado, 2 cinza recebido, 2 azuis lido.

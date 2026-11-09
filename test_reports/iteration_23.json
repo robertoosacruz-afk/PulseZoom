@@ -1,0 +1,39 @@
+{
+  "summary": "Iteration 23: tested per-client due dates (billing) and delivery/read ticks. Backend: new suite test_iteration23_billing_ticks.py has 10 tests and all passed. Covered: PUT set and clear; month rollover keeping the day (2030-01-31 -> 02-28 -> 03-31 -> 04-30, and Dec 31 -> Jan 31); paid clears rescheduled_to and keeps due_date; reschedule changes only rescheduled_to (status rescheduled when the date is today, late when it is in the past); manual edit resets the cycle; billing is null in the list and detail when unset; billing is stored on contacts.phone_key and shared with a second conv that has the same phone_key; a conv with no phone_key stores it on the conversation; errors: 400 without a due date, 400 for a group, 404 for an unknown conv, 422 for bad dates, 401 without a token. Receipts unit test: bridge._on_receipt with DELIVERED, then READ, then a late DELIVERED (no downgrade), PLAYED gives read, and SENDER is ignored; GET messages reflects the new states. Regression suites it20 and it21 (20 tests) passed. Frontend at 1920px: delivery-sent (Check), delivery-delivered (CheckCheck, white/70), delivery-read (CheckCheck, sky-300), 'Enviando…' for queued, and 'Não entregue' + Reenviar for failed all render. 'Vencimento' trigger -> set 31/01/2030 -> green chat-due-badge 'Em dia · 31/01/2030' and green list conv-due '31/01'. Pago -> due-current 28/02/2030 while due-original stays 31/01/2030. Original 01/11/2026 -> red 'Atrasado' in header and list. Reagendar 20/11/2026 -> yellow 'Reagendado · 20/11/2026' in header and '20/11' in list, with original and current unchanged. Remover -> badges gone and the trigger shows 'Vencimento' again. At 390px mobile: no horizontal overflow (scrollWidth 390); badge and popover (288px) fit.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/billing/reschedule", "issue": "No check that the date is >= today or >= next_due. A past date is accepted and the client shows as 'late' straight away. Consider a 400 for past dates."},
+      {"endpoint": "billing._target", "issue": "Every billing call (including the 400 paths) upserts a contacts doc (source 'conversa') for the conv's phone_key. A failed reschedule/paid on a chat with no contact still creates a contact record. Also, deleting the contact silently drops the billing."},
+      {"endpoint": "billing_view", "issue": "After a reschedule date passes, status is late based on rescheduled_to, even if next_due is still in the future (for example, rescheduled to an earlier date). This matches the spec, but it is an edge case worth knowing about."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Message bubble ticks", "issues": ["The read tick (text-sky-300) on the emerald-600 attendant bubble is hard to tell apart from the grey delivered tick (white/70) at 14px. A stronger blue (sky-400/blue-400, or a white-backed blue like WhatsApp's #53bdeb) would make 'read' clearly visible."]},
+      {"screen": "Due-date popover", "issues": ["Uses the native <input type=date> (it shows mm/dd/yyyy in en-US browsers) instead of the shadcn Calendar/DatePicker. Consider the shadcn calendar with pt-BR locale for consistency.", "The success toast appears over the chat header name while the popover is open (cosmetic)."]},
+      {"screen": "Chat header on mobile (390px)", "issues": ["No overflow. The header still wraps into 3 rows (pre-existing); the due badge sits on row 2 with search."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration23_billing_ticks.py", "/app/backend/tests/fixtures/it23_ui_setup.py", "/app/test_reports/pytest/iteration23.xml"],
+  "action_items": [
+    "Optional: reject reschedule dates in the past (400)",
+    "Optional: make the read tick a more distinct blue on the green bubble",
+    "Optional: use the shadcn Calendar with pt-BR locale instead of native date inputs",
+    "Optional: avoid upserting a contact on billing calls that end in a 400"
+  ],
+  "critical_code_review_comments": [
+    "billing.py is clean and small; _add_month correctly clamps to month length using the original due_date day",
+    "_on_receipt filters on delivery $in lower-states, so there is never a downgrade, and it only notifies convs that changed. It doesn't check ev.MessageSource.IsFromMe/Chat, but wa_id is unique so that is fine",
+    "Messages sent before this change have no wa_id, so they stay on a single tick forever (expected)",
+    "server.py is still >1200 lines; split it"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration23_billing_ticks.py", "/app/backend/tests/fixtures/it23_ui_setup.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Ran seed_test_session.py (tokens in /tmp/qa_tokens.env). All TEST_Bill23/TEST_Tick23/TEST_UI23 convs, the inserted TEST_m23* messages and the TEST_ contacts were deleted by id/phone_key. A conv 'Venc Teste' (phone_key 551100007777, billing 10/05) exists and was NOT created by me; it was probably created by the main agent and may need cleanup.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The server clock is ~Nov 2026 (SP date 2026-11-08). The pytest.ini uses xdist; pass -p no:randomly if needed. Tick UI test: insert messages with author 'attendant' and delivery sent/delivered/read/queued/failed (fixtures/it23_ui_setup.py setup|cleanup <cid>). The popover stays open after saves; the toast is from sonner."
+}

@@ -35,7 +35,7 @@ const DateAction = ({ testId, label, value, onChange, onSave, busy, disabled }) 
   <div className="space-y-1.5">
     <p className="text-[11px] uppercase tracking-wider text-slate-500">{label}</p>
     <div className="flex gap-2">
-      <Input data-testid={`${testId}-input`} type="date" value={value} onChange={(e) => onChange(e.target.value)}
+      <Input data-testid={`${testId}-input`} type="date" lang="pt-BR" value={value} onChange={(e) => onChange(e.target.value)}
         className="h-8 bg-[#111622] border-white/[0.08] text-sm [color-scheme:dark]" />
       <Button data-testid={`${testId}-save`} size="sm" disabled={!value || busy || disabled} onClick={onSave}
         className="h-8 bg-white/10 hover:bg-white/15 text-slate-100">Salvar</Button>

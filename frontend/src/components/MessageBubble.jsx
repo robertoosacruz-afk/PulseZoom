@@ -11,13 +11,13 @@ const Time = ({ at, className }) => <p className={`text-[10px] mt-1 ${className}
 const TICKS = {
   sent: { Icon: Check, cls: "text-white/70", label: "Enviada (ainda não recebida)" },
   delivered: { Icon: CheckCheck, cls: "text-white/70", label: "Recebida pelo cliente" },
-  read: { Icon: CheckCheck, cls: "text-sky-300", label: "Lida pelo cliente" },
+  read: { Icon: CheckCheck, cls: "text-[#53bdeb] drop-shadow-[0_0_1px_rgba(0,0,0,0.6)]", label: "Lida pelo cliente" },
 };
 
 const Ticks = ({ delivery }) => {
   const t = TICKS[delivery];
   if (!t) return null;
-  return <t.Icon data-testid={`delivery-${delivery}`} aria-label={t.label} className={`h-3.5 w-3.5 mt-1 ${t.cls}`} strokeWidth={2.5}><title>{t.label}</title></t.Icon>;
+  return <t.Icon data-testid={`delivery-${delivery}`} aria-label={t.label} className={`h-4 w-4 mt-1 ${t.cls}`} strokeWidth={delivery === "read" ? 3 : 2.5}><title>{t.label}</title></t.Icon>;
 };
 
 const Failed = ({ id }) => {

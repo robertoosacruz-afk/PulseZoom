@@ -54,7 +54,7 @@ async def attach_billing(convs: list[dict]) -> list[dict]:
     return convs
 
 
-async def _target(conv_id: str) -> tuple[dict, str, dict]:
+async def _target(conv_id: str, create: bool = False) -> tuple[dict, str, dict]:
     conv = await db.conversations.find_one({"_id": conv_id})
     if not conv:
         raise HTTPException(404, "Conversa não encontrada")
@@ -63,12 +63,13 @@ async def _target(conv_id: str) -> tuple[dict, str, dict]:
     pk = conv.get("phone_key")
     if not pk:
         return conv, "conversations", {"_id": conv_id}
-    await db.contacts.bulk_write([_upsert_op(pk, conv.get("customer_name") or "", conv.get("customer_phone") or "", "conversa")])
+    if create:
+        await db.contacts.bulk_write([_upsert_op(pk, conv.get("customer_name") or "", conv.get("customer_phone") or "", "conversa")])
     return conv, "contacts", {"phone_key": pk}
 
 
-async def _current(conv_id: str) -> tuple[str, dict, dict | None]:
-    _conv, col, where = await _target(conv_id)
+async def _current(conv_id: str, create: bool = False) -> tuple[str, dict, dict | None]:
+    _conv, col, where = await _target(conv_id, create)
     doc = await db[col].find_one(where, {"billing": 1})
     return col, where, (doc or {}).get("billing")
 
@@ -82,7 +83,7 @@ async def _save(conv_id: str, col: str, where: dict, billing: dict | None) -> di
 @router.put("")
 async def set_due_date(conv_id: str, body: DueBody):
     """Manual edit: the only way the original due date changes; restarts the cycle from it."""
-    col, where, _old = await _current(conv_id)
+    col, where, _old = await _current(conv_id, create=bool(body.due_date))
     billing = None if not body.due_date else {
         "due_date": body.due_date.isoformat(), "next_due": body.due_date.isoformat(), "rescheduled_to": None, "last_paid_at": None}
     return await _save(conv_id, col, where, billing)
@@ -90,6 +91,8 @@ async def set_due_date(conv_id: str, body: DueBody):
 
 @router.post("/reschedule")
 async def reschedule(conv_id: str, body: RescheduleBody):
+    if body.date < _today():
+        raise HTTPException(400, "A nova data não pode ser no passado")
     col, where, b = await _current(conv_id)
     if not b:
         raise HTTPException(400, "Defina primeiro a data de vencimento")
