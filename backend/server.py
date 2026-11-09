@@ -434,6 +434,12 @@ async def whatsapp_logout(user=Depends(approved_user)):
 class MessageCreate(BaseModel):
     text: str
     kind: Literal["message", "note"] = "message"
+    reply_to_id: Optional[str] = None
+
+
+class ForwardBody(BaseModel):
+    conversation_ids: list[str] = Field(default_factory=list, max_length=50)
+    phones: list[str] = Field(default_factory=list, max_length=20)
 
 
 class AssignBody(BaseModel):
@@ -585,14 +591,17 @@ def intl_digits(phone: str) -> str:
 async def send_contact_card(conv_id: str, body: ContactCardBody, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
     digits = intl_digits(body.phone)
-    card = {"name": body.name.strip(), "phone": "+" + digits}
+    return await _deliver_contact(conv, user, {"name": body.name.strip(), "phone": "+" + digits}, {}, {})
+
+
+async def _deliver_contact(conv: dict, user: dict, card: dict, extra: dict, job_extra: dict) -> dict:
     text = f"[Contato] {card['name']} · {card['phone']}"
     if not conv.get("customer_jid"):
-        return await record_outbound(conv, user, text, "attendant", delivery="local", contact=card)
+        return await record_outbound(conv, user, text, "attendant", delivery="local", contact=card, extra=extra)
     if not await wa_paired():
-        return await record_outbound(conv, user, text, "attendant", delivery="failed", contact=card)
-    msg = await record_outbound(conv, user, text, "attendant", delivery="queued", contact=card)
-    await enqueue_contact(conv_id, msg["id"], conv["customer_jid"], card["name"], digits)
+        return await record_outbound(conv, user, text, "attendant", delivery="failed", contact=card, extra=extra)
+    msg = await record_outbound(conv, user, text, "attendant", delivery="queued", contact=card, extra=extra)
+    await enqueue_contact(conv["_id"], msg["id"], conv["customer_jid"], card["name"], card["phone"].lstrip("+"), **job_extra)
     return msg
 
 
@@ -639,7 +648,7 @@ async def start_conversation(body: ContactCardBody, user=Depends(approved_user))
 
 
 async def record_outbound(conv: dict, user: dict, text: str, author: str, attachment: dict | None = None,
-                          delivery: str = "local", contact: dict | None = None) -> dict:
+                          delivery: str = "local", contact: dict | None = None, extra: dict | None = None) -> dict:
     created = now_iso()
     doc = {
         "_id": new_id(),
@@ -652,6 +661,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
         "contact": contact,
         "delivery": delivery,
         "created_at": created,
+        **(extra or {}),
     }
     await db.messages.insert_one(doc)
     update = {"last_message_at": created}
@@ -679,24 +689,50 @@ async def get_conv_or_404(conv_id: str) -> dict:
     return conv
 
 
+def _preview_text(m: dict) -> str:
+    a = m.get("attachment")
+    return m.get("text") or (ATTACHMENT_LABELS[a["kind"]] if a else "") or ("[Contato]" if m.get("contact") else "")
+
+
+async def _reply_parts(conv: dict, reply_to_id: str | None) -> tuple[dict, dict]:
+    """(fields stored on our message, quote info for the WhatsApp send) when replying to a message."""
+    if not reply_to_id:
+        return {}, {}
+    q = await db.messages.find_one({"_id": reply_to_id, "conversation_id": conv["_id"]})
+    if not q:
+        raise HTTPException(404, "Mensagem citada não encontrada")
+    text = _preview_text(q)[:300]
+    stored = {"reply_to": {"id": q["_id"], "text": text, "author_name": q.get("author_name"), "author": q.get("author")}}
+    from_me = q.get("author") in ("attendant", "bot")
+    participant = None if from_me else (q.get("sender_jid") if conv.get("is_group") else conv.get("customer_jid"))
+    return stored, {"quote": {"wa_id": q.get("wa_id"), "text": text, "from_me": from_me, "participant": participant}}
+
+
+async def _deliver_text(conv: dict, user: dict, text: str, extra: dict, job_extra: dict) -> dict:
+    if not conv.get("customer_jid"):
+        return await record_outbound(conv, user, text, "attendant", delivery="local", extra=extra)
+    if not await wa_paired():
+        return await record_outbound(conv, user, text, "attendant", delivery="failed", extra=extra)
+    msg = await record_outbound(conv, user, text, "attendant", delivery="queued", extra=extra)
+    await enqueue_text(conv["_id"], msg["id"], conv["customer_jid"], text if job_extra.get("forwarded") else signed(user, text), **job_extra)
+    return msg
+
+
 @api.post("/conversations/{conv_id}/messages")
 async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
     if body.kind == "note":
         return await record_outbound(conv, user, body.text, "note")
-    if conv.get("customer_jid"):
-        if not await wa_paired():
-            return await record_outbound(conv, user, body.text, "attendant", delivery="failed")
-        msg = await record_outbound(conv, user, body.text, "attendant", delivery="queued")
-        await enqueue_text(conv_id, msg["id"], conv["customer_jid"], signed(user, body.text))
-        return msg
-    return await record_outbound(conv, user, body.text, "attendant", delivery="local")
+    stored, job = await _reply_parts(conv, body.reply_to_id)
+    return await _deliver_text(conv, user, body.text, stored, job)
 
 
 @api.post("/conversations/{conv_id}/attachments")
 async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: str = Form(""),
-                          voice: bool = Form(False), seconds: int = Form(0), user=Depends(approved_user)):
+                          voice: bool = Form(False), seconds: int = Form(0), reply_to_id: Optional[str] = Form(None),
+                          user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
+    stored, job = await _reply_parts(conv, reply_to_id)
     file.file.seek(0, 2)
     size = file.file.tell()
     file.file.seek(0)
@@ -717,14 +753,52 @@ async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: s
     attachment = await save_file(data, filename, content_type, uploaded_by=str(user["_id"]))
     if voice:
         attachment["seconds"] = seconds
-    if conv.get("customer_jid"):
-        if not await wa_paired():
-            return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed")
-        msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued")
-        await enqueue_file(conv_id, msg["id"], conv["customer_jid"], attachment, signed(user, caption),
-                           voice=voice and attachment["kind"] == "audio", seconds=max(0, min(seconds, 3600)))
-        return msg
-    return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local")
+    return await _deliver_file(conv, user, caption, attachment, stored, {
+        **job, "voice": voice and attachment["kind"] == "audio", "seconds": max(0, min(seconds, 3600))})
+
+
+async def _deliver_file(conv: dict, user: dict, caption: str, attachment: dict, extra: dict, job_extra: dict) -> dict:
+    if not conv.get("customer_jid"):
+        return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local", extra=extra)
+    if not await wa_paired():
+        return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="failed", extra=extra)
+    msg = await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="queued", extra=extra)
+    await enqueue_file(conv["_id"], msg["id"], conv["customer_jid"], attachment,
+                       caption if job_extra.get("forwarded") else signed(user, caption), **job_extra)
+    return msg
+
+
+async def _forward_targets(body: ForwardBody, user: dict) -> list[dict]:
+    targets = {c["_id"]: c for c in await db.conversations.find({"_id": {"$in": body.conversation_ids}}).to_list(50)}
+    for phone in body.phones:
+        started = await start_conversation(ContactCardBody(name=phone, phone=phone), user)
+        if started["id"] not in targets:
+            targets[started["id"]] = await db.conversations.find_one({"_id": started["id"]})
+    return list(targets.values())
+
+
+@api.post("/messages/{message_id}/forward")
+async def forward_message(message_id: str, body: ForwardBody, user=Depends(approved_user)):
+    """Sends a copy of a message (text, photo, video, document, audio or contact card) marked as forwarded."""
+    src = await db.messages.find_one({"_id": message_id})
+    if not src or src.get("author") in ("note", "system"):
+        raise HTTPException(404, "Mensagem não encontrada")
+    if not body.conversation_ids and not body.phones:
+        raise HTTPException(400, "Escolha pelo menos uma conversa ou número")
+    stored, job = {"forwarded": True}, {"forwarded": True}
+    sent = []
+    for conv in await _forward_targets(body, user):
+        text = src.get("text") or ""
+        if src.get("attachment"):
+            a = src["attachment"]
+            voice = a["kind"] == "audio" and bool(a.get("seconds")) and (a.get("content_type") or "").startswith("audio/ogg")
+            msg = await _deliver_file(conv, user, text, a, stored, {**job, "voice": voice, "seconds": a.get("seconds") or 0})
+        elif src.get("contact"):
+            msg = await _deliver_contact(conv, user, src["contact"], stored, job)
+        else:
+            msg = await _deliver_text(conv, user, text, stored, job)
+        sent.append({"conversation_id": conv["_id"], "message_id": msg["id"], "delivery": msg["delivery"]})
+    return {"sent": sent}
 
 
 INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}

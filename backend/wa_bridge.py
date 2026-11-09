@@ -16,7 +16,8 @@ from neonize.aioze.client import NewAClient
 from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv, ReceiptEv
 from neonize.proto.Neonize_pb2 import Receipt
 from neonize.proto.Neonize_pb2 import JID
-from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, Message
+from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, ContactMessage, ContextInfo, ExtendedTextMessage, Message
+from neonize.utils import gen_vcard
 from neonize.utils.enum import MediaType
 
 from automation import Inbound, get_settings, ingest_customer_message, store_system_message
@@ -317,11 +318,11 @@ class WhatsAppBridge:
                 if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
                     await self._verify_conv_jid(job)
                     if job.get("contact"):
-                        sent_id = await self.send_contact_card(job["jid"], job["contact"])
+                        sent_id = await self.send_contact_card(job["jid"], job["contact"], job)
                     elif job.get("attachment"):
                         sent_id = await self._send_stored_file(job)
                     else:
-                        sent_id = await self.send_text(job["jid"], job["text"])
+                        sent_id = await self.send_text(job["jid"], job["text"], job)
             except Exception:
                 log.exception("outbox send failed")
             delivery = "sent" if sent_id else "failed"
@@ -345,8 +346,8 @@ class WhatsAppBridge:
             finally:
                 resp.close()
             if job.get("voice"):
-                return await self.send_voice(job["jid"], Path(tmp.name).read_bytes(), int(job.get("seconds") or 0))
-            return await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "")
+                return await self.send_voice(job["jid"], Path(tmp.name).read_bytes(), int(job.get("seconds") or 0), job)
+            return await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "", job)
 
     async def resolve_number(self, digits: str) -> str | None:
         """Full JID WhatsApp reports for a phone (number@s.whatsapp.net or id@lid; BR numbers may drop the 9th digit); "" if not on WhatsApp."""
@@ -378,15 +379,15 @@ class WhatsAppBridge:
             await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"jid_unverified": False, "customer_jid": jid}})
         job["jid"] = jid
 
-    async def send_contact_card(self, jid: str, contact: dict) -> str | None:
+    async def send_contact_card(self, jid: str, contact: dict, job: dict | None = None) -> str | None:
         if not (self.client and self.connected):
             return None
         resolved = await self.resolve_number(contact["phone"]) or ""
         phone = resolved.split("@", 1)[0] if resolved.endswith("@s.whatsapp.net") else contact["phone"]
-        resp = await self.client.send_contact(make_jid(jid), contact["name"], phone)
-        return getattr(resp, "ID", None) or "sent"
+        msg = Message(contactMessage=ContactMessage(displayName=contact["name"], vcard=gen_vcard(contact["name"], phone)))
+        return await self._send(jid, msg, job)
 
-    async def send_voice(self, jid: str, data: bytes, seconds: int) -> str | None:
+    async def send_voice(self, jid: str, data: bytes, seconds: int, job: dict | None = None) -> str | None:
         """Ogg/Opus voice note (PTT) built by hand: neonize's send_audio needs ffprobe, which the server lacks."""
         if not (self.client and self.connected):
             return None
@@ -395,8 +396,7 @@ class WhatsAppBridge:
             URL=up.url, directPath=up.DirectPath, fileEncSHA256=up.FileEncSHA256, fileLength=up.FileLength,
             fileSHA256=up.FileSHA256, mediaKey=up.MediaKey, mimetype="audio/ogg; codecs=opus",
             seconds=max(1, seconds), PTT=True))
-        resp = await self.client.send_message(make_jid(jid), msg)
-        return getattr(resp, "ID", None) or "sent"
+        return await self._send(jid, msg, job)
 
     async def start(self) -> None:
         if self.client:
@@ -528,10 +528,23 @@ class WhatsAppBridge:
             log.exception("could not store WhatsApp media %s", filename)
             return (text + "\n" if text else "") + "[Arquivo não pôde ser baixado]", None, contact
 
+    @staticmethod
+    def _quoted(m: Message) -> tuple[str | None, str | None]:
+        """(wa_id, text) of the message this one replies to, if any."""
+        for field in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "contactMessage"):
+            if m.HasField(field) and getattr(m, field).HasField("contextInfo"):
+                ctx = getattr(m, field).contextInfo
+                if ctx.stanzaID:
+                    q = ctx.quotedMessage
+                    return ctx.stanzaID, q.conversation or q.extendedTextMessage.text or q.imageMessage.caption or None
+        return None, None
+
     async def _inbound_from(self, c, ev: MessageEv, text: str, attachment: dict | None, contact: dict | None) -> Inbound:
         src, chat = ev.Info.MessageSource, ev.Info.MessageSource.Chat
+        quoted_id, quoted_text = self._quoted(ev.Message)
         msg = Inbound(text=text, jid=jid_str(chat), attachment=attachment, contact=contact, wa_id=ev.Info.ID,
-                      from_me=bool(src.IsFromMe))
+                      from_me=bool(src.IsFromMe), quoted_wa_id=quoted_id, quoted_text=quoted_text,
+                      sender_jid=jid_str(src.Sender) if src.IsGroup and src.Sender.User else None)
         if src.IsGroup:
             sender = src.SenderAlt if src.SenderAlt.Server == "s.whatsapp.net" else src.Sender
             msg.group_name = await self._group_name(c, chat)
@@ -608,32 +621,62 @@ class WhatsAppBridge:
             log.exception("failed to apply receipt")
 
     # ---------- outbound ----------
-    async def send_text(self, jid: str, text: str) -> str | None:
-        if not (self.client and self.connected):
+    async def _context(self, job: dict | None) -> ContextInfo | None:
+        """Quote (reply) and/or forwarded marks for an outgoing message, from its outbox job."""
+        if not job or not (job.get("quote") or job.get("forwarded")):
             return None
-        resp = await self.client.send_message(make_jid(jid), text)
+        ctx = ContextInfo()
+        q = job.get("quote")
+        if q and q.get("wa_id") and (q.get("participant") or q.get("from_me")):
+            participant = q.get("participant")
+            if q.get("from_me"):
+                me = await self.client.get_me()
+                participant = jid_str(me.JID) if me and me.JID.User else None
+            if participant:
+                ctx.stanzaID, ctx.participant = q["wa_id"], participant
+                ctx.quotedMessage.CopyFrom(Message(conversation=q.get("text") or "…"))
+        if job.get("forwarded"):
+            ctx.isForwarded, ctx.forwardingScore = True, 1
+        return ctx
+
+    async def _send(self, jid: str, msg: Message, job: dict | None) -> str:
+        ctx = await self._context(job)
+        if ctx is not None:
+            for field in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "contactMessage"):
+                if msg.HasField(field):
+                    getattr(msg, field).contextInfo.MergeFrom(ctx)
+                    break
+        resp = await self.client.send_message(make_jid(jid), msg)
         return getattr(resp, "ID", None) or "sent"
 
-    async def send_file(self, jid: str, path: str, kind: str, filename: str, mime: str, caption: str) -> str | None:
+    async def send_text(self, jid: str, text: str, job: dict | None = None) -> str | None:
         if not (self.client and self.connected):
             return None
-        to = make_jid(jid)
+        return await self._send(jid, Message(extendedTextMessage=ExtendedTextMessage(text=text)), job)
+
+    async def _build_media(self, path: str, kind: str, filename: str, mime: str, cap: str | None) -> Message:
+        c = self.client
+        if kind == "image":
+            return await c.build_image_message(path, caption=cap)
+        if kind == "video":
+            return await c.build_video_message(path, caption=cap)
+        if kind == "audio":
+            return await c.build_audio_message(path)
+        return await c.build_document_message(path, caption=cap, filename=filename, mimetype=mime)
+
+    async def send_file(self, jid: str, path: str, kind: str, filename: str, mime: str, caption: str,
+                        job: dict | None = None) -> str | None:
+        if not (self.client and self.connected):
+            return None
         cap = caption or None
         try:
-            if kind == "image":
-                resp = await self.client.send_image(to, path, caption=cap)
-            elif kind == "video":
-                resp = await self.client.send_video(to, path, caption=cap)
-            elif kind == "audio":
-                resp = await self.client.send_audio(to, path)
-            else:
-                resp = await self.client.send_document(to, path, caption=cap, filename=filename, mimetype=mime)
+            msg = await self._build_media(path, kind, filename, mime, cap)
         except Exception as e:
             if kind == "document":
                 raise
             log.warning("native %s send failed (%s); sending as document", kind, e)
-            resp = await self.client.send_document(to, path, caption=cap, filename=filename, mimetype=mime)
-        return getattr(resp, "ID", None) or "sent"
+            msg = await self._build_media(path, "document", filename, mime, cap)
+        return await self._send(jid, msg, job)
 
 
 bridge = WhatsAppBridge()

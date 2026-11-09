@@ -103,6 +103,9 @@ class Inbound:
     group_name: str | None = None
     sender_name: str | None = None
     from_me: bool = False
+    quoted_wa_id: str | None = None
+    quoted_text: str | None = None
+    sender_jid: str | None = None
 
     @property
     def is_group(self) -> bool:
@@ -160,6 +163,16 @@ async def _conversation_for(msg: Inbound) -> dict:
     return conv
 
 
+async def _reply_ref(conv_id: str, msg: Inbound) -> dict | None:
+    if not msg.quoted_wa_id:
+        return None
+    q = await db.messages.find_one({"conversation_id": conv_id, "wa_id": msg.quoted_wa_id})
+    if q:
+        return {"id": q["_id"], "text": q.get("text") or (ATTACHMENT_LABELS.get((q.get("attachment") or {}).get("kind"), "") if q.get("attachment") else ""),
+                "author_name": q.get("author_name"), "author": q.get("author")}
+    return {"id": None, "text": msg.quoted_text or "Mensagem", "author_name": None, "author": None}
+
+
 async def _store_message(conv: dict, msg: Inbound) -> None:
     created = now_iso()
     if msg.from_me:  # typed straight on the WhatsApp phone/app, outside Pulse Zoom
@@ -173,7 +186,7 @@ async def _store_message(conv: dict, msg: Inbound) -> None:
     await db.messages.insert_one({
         "_id": new_id(), "conversation_id": conv["_id"], "author": author, "author_id": None, "author_name": author_name,
         "text": msg.text or "", "attachment": msg.attachment, "contact": msg.contact, "wa_id": msg.wa_id,
-        "created_at": created, **extra,
+        "reply_to": await _reply_ref(conv["_id"], msg), "sender_jid": msg.sender_jid, "created_at": created, **extra,
     })
     await db.conversations.update_one(
         {"_id": conv["_id"]}, {"$set": {**patch, "last_message": _preview(msg), "last_message_at": created}, **inc})

@@ -21,9 +21,12 @@ import { PresenceBar } from "@/components/PresenceBar";
 import { usePresence } from "@/lib/usePresence";
 import { Search, FileText, Contact } from "lucide-react";
 import { ContactPickerDialog } from "@/components/ContactPickerDialog";
+import { ForwardDialog } from "@/components/ForwardDialog";
+import { quoteLabel } from "@/components/MessageActions";
+import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
 
-const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.xml,.json";
+const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.7z,.xml,.json,.apk,.apks,.xapk,application/vnd.android.package-archive";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -48,6 +51,9 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const { user: me } = useAuth();
   const [voiceActive, setVoiceActive] = useState(false);
   const fileRef = useRef(null);
+  const [replyTo, setReplyTo] = useState(null);
+  const [forwardMsg, setForwardMsg] = useState(null);
+  useEffect(() => { setReplyTo(null); }, [conversationId]);
   const docRef = useRef(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const { others, signal } = usePresence(conversationId);
@@ -116,8 +122,9 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const send = async () => {
     const t = text.trim();
     if (!t) return;
-    const r = await api.post(`/conversations/${conversationId}/messages`, { text: t, kind });
+    const r = await api.post(`/conversations/${conversationId}/messages`, { text: t, kind, reply_to_id: kind === "message" ? replyTo?.id : undefined });
     setText("");
+    setReplyTo(null);
     signal("viewing");
     if (r.data.delivery === "failed") toast.error("Mensagem salva, mas não foi entregue no WhatsApp");
     else toast.success(kind === "note" ? "Nota interna salva" : "Mensagem enviada");
@@ -155,8 +162,10 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     form.append("file", blob, `audio-${Date.now()}.${ext}`);
     form.append("voice", "true");
     form.append("seconds", String(seconds));
+    if (replyTo) form.append("reply_to_id", replyTo.id);
     try {
       const r = await api.post(`/conversations/${conversationId}/attachments`, form);
+      setReplyTo(null);
       if (r.data.delivery === "failed") toast.error("Áudio salvo, mas não foi entregue no WhatsApp");
       else toast.success("Áudio enviado");
       await load(); onChange?.();
@@ -193,12 +202,14 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     const form = new FormData();
     form.append("file", file);
     form.append("caption", text.trim());
+    if (replyTo) form.append("reply_to_id", replyTo.id);
     setUploadPct(0);
     try {
       const r = await api.post(`/conversations/${conversationId}/attachments`, form, {
         onUploadProgress: (p) => p.total && setUploadPct(Math.round((p.loaded / p.total) * 100)),
       });
       setText("");
+      setReplyTo(null);
       if (r.data.delivery === "failed") toast.error("Arquivo salvo, mas não foi entregue no WhatsApp");
       else toast.success("Arquivo enviado");
       await load(); onChange?.();
@@ -331,7 +342,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           {messages.map((m) => (
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
               data-testid={hit.id === m.id ? "chat-search-active" : undefined}>
-              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined} />
+              <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined}
+                onReply={(msg) => { setReplyTo(msg); setKind("message"); }} onForward={setForwardMsg} />
             </motion.div>
           ))}
         </AnimatePresence>
@@ -406,9 +418,19 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           </div>
         </div>
 
+        {replyTo && kind === "message" && (
+          <div data-testid="reply-bar" className="mb-2 flex items-center gap-2 rounded-md bg-[#111622] border-l-[3px] border-sky-400 px-3 py-1.5">
+            <Reply className="h-4 w-4 text-sky-300 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-semibold text-sky-300 truncate">Respondendo a {quoteLabel(replyTo)}</p>
+              <p data-testid="reply-bar-text" className="text-xs text-slate-400 truncate">{replyTo.text || (replyTo.attachment ? replyTo.attachment.filename : replyTo.contact?.name) || "Mensagem"}</p>
+            </div>
+            <button data-testid="reply-cancel" type="button" onClick={() => setReplyTo(null)} className="p-1 rounded text-slate-400 hover:text-rose-300"><X className="h-4 w-4" /></button>
+          </div>
+        )}
+        <ForwardDialog message={forwardMsg} onOpenChange={(o) => !o && setForwardMsg(null)} currentId={conversationId} onDone={onChange} />
         <div className="flex items-end gap-2">
-          <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input"
-            accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" onChange={uploadFile} />
+          <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input" onChange={uploadFile} />
           <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
             onClick={() => fileRef.current?.click()} title="Enviar foto, vídeo, áudio ou documento"
             className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
