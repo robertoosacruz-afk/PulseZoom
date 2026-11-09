@@ -1,0 +1,37 @@
+{
+  "summary": "Edit / delete-for-everyone of sent messages tested. Backend: 14/14 pytest pass (edit <15min + edited flag, 400 contact/attachment, 409 >15min, 404 customer/note/system/deleted/nonexistent, 422 blank, delete 48h window 409/200, deleted=true text='' reply_to/contact unset, last_message='Mensagem apagada' only when latest, 2nd delete 404, forward/retry deleted 404). Simulated WhatsApp (paired=True + wa_id + customer_jid): queued job text rewritten with signature '*QA | PulseZoom:*\\n<text>' and no edit job; delete cancels queued job, no revoke job; sent msg -> edit job (target_wa_id, edit_delivery=queued), revoke job (revoke_delivery=queued); retry ignores action jobs (409); unpaired with wa_id -> 409 for edit/delete. UI (desktop 1920 + mobile 390): customer bubble menu shows only reply/forward; own message menu shows reply/forward/Editar/Apagar para todos; edit dialog prefilled, Save disabled when unchanged, Enter saves, bubble shows 'Editada'; confirm -> 'Mensagem apagada por QA Admin', actions menu hidden, conv list shows 'Mensagem apagada'; reply & send regressions OK. Two minor data issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/messages/{id}", "issue": "Other messages that quoted the deleted message keep the old text in their reply_to snapshot (reply_to.text='TEST_segredo' after delete), so the team still sees the deleted text in the quote - contradicts 'equipe vê só o aviso, sem o texto antigo'. Fix: on delete, db.messages.update_many({'reply_to.id': id}, {'$set': {'reply_to.text': 'Mensagem apagada', 'reply_to.deleted': True}}). Similarly on edit, update 'reply_to.text' of quoting messages."},
+      {"endpoint": "PUT /api/messages/{id}", "issue": "Edit does not update conversations.last_message when the edited message is the latest - conversation list keeps showing the misspelled text (verified: last_message='TEST_mensagem erada' after editing to 'TEST_mensagem errada corrigida'). Mirror the delete logic: if it is the latest message, set last_message to the new text."},
+      {"endpoint": "PUT/DELETE /api/messages/{id}", "issue": "Race: if the original outbox job is in status 'sending' (in-flight, wa_id not yet stored), edit only changes locally and delete marks deleted locally without revoke - customer keeps the original. Consider 409 'Aguarde o envio' when a non-action job is 'sending'."},
+      {"endpoint": "POST /api/conversations/{id}/messages (reply_to_id)", "issue": "Replying to a deleted message is allowed (quote with empty text); consider rejecting or labeling 'Mensagem apagada'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Deleted bubble (desktop)", "issues": ["Author label 'QA Admin' renders inline next to 'Mensagem apagada por QA Admin' (name shown twice on one line); consider stacking label above or hiding it for deleted bubbles"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration30_edit_delete_messages.py", "/app/test_reports/pytest/pytest_iteration30.xml"],
+  "action_items": [
+    "On delete (and edit), update reply_to.text in messages quoting the target so old text is not visible to the team",
+    "On edit, update conversation last_message if the edited message is the latest",
+    "Optional: guard edit/delete while original job status is 'sending'"
+  ],
+  "critical_code_review_comments": [
+    "server.py edit_message: last_message not refreshed after edit",
+    "server.py delete_message: quoted snapshots (reply_to) in other messages not scrubbed",
+    "edit/delete ignore outbox jobs in 'sending' state (race with bridge)",
+    "No retry path for failed edit_delivery/revoke_delivery (UI shows nothing if they fail) - consider an indicator"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration30_edit_delete_messages.py"],
+  "success_rate": {"backend": "100% (14/14), 4 minor issues", "frontend": "100% of tested flows"},
+  "seed_data_creation": "TEST_It30* conversations created and removed by id; wa_connection.paired restored to False; all created wa_outbox jobs deleted (0 queued remain).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run seed_test_session.py and write tokens/tickets to /tmp/qa_tokens.env yourself (file can be stale). Tickets are single-use; browser sessions do not persist between browser_automation calls - reseed for each run. Import asyncio in Playwright scripts for window.confirm dialog handler (page.on('dialog')). Paired fixture in test_iteration30 toggles wa_connection.paired."
+}

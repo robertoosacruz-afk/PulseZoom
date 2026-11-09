@@ -167,3 +167,9 @@
 - Banner: legenda opcional ao enviar (vai junto com a imagem, assinada)
 - Envio em massa do banner: clientes atrasados + vencendo nos próximos 7 dias (inclui reagendados); um por vez com 5–10 s aleatórios entre envios (fila do WhatsApp com horário agendado); sem duplicar cliente; bloqueia 2º envio em massa do mesmo banner enquanto o 1º roda; exige WhatsApp conectado
 - Endpoints: POST /api/stickers/move, GET /api/banners/audience, POST /api/banners/{id}/broadcast
+
+## Editar / apagar mensagem enviada — iteração 30 (jun/2026)
+- Menu da mensagem (qualquer atendente): "Editar" (só texto, até 15 min — limite do WhatsApp) e "Apagar para todos" (até 48 h); cliente vê "Editada"/"Mensagem apagada" no WhatsApp
+- Equipe vê só o aviso ("Editada" / "Mensagem apagada"), sem texto antigo; citações e prévia da lista de conversas acompanham
+- Se a mensagem ainda estava na fila, editar troca o texto do envio e apagar cancela; durante o envio em andamento retorna "Aguarde"
+- Endpoints: PUT/DELETE /api/messages/{id}; fila wa_outbox com action edit/revoke (edit_delivery/revoke_delivery)

@@ -91,7 +91,7 @@ const jump = (id) => document.getElementById(`msg-${id}`)?.scrollIntoView({ beha
 
 const Deleted = ({ m }) => (
   <p data-testid={`msg-deleted-${m.id}`} className="text-sm italic inline-flex items-center gap-1.5">
-    <Ban className="h-3.5 w-3.5" /> Mensagem apagada{m.deleted_by_name ? ` por ${m.deleted_by_name}` : ""}
+    <Ban className="h-3.5 w-3.5" /> Mensagem apagada{m.deleted_by_name && m.deleted_by_name !== m.author_name ? ` por ${m.deleted_by_name}` : ""}
   </p>
 );
 
@@ -133,7 +133,7 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
     <div className="group flex justify-end items-start gap-1">
       <MessageActions m={m} onReply={onReply} onForward={onForward} onEdit={onEdit} onDelete={onDelete} align="end" />
       <div className={`${m.deleted ? "bg-white/[0.04] border border-white/[0.08] text-slate-400" : m.attachment?.sticker ? "bg-transparent text-slate-300" : `${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white shadow-md`} rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%]${ring}`}>
-        <p className="text-[10px] opacity-75 mb-0.5 inline-flex items-center gap-1">
+        <p className={`text-[10px] opacity-75 mb-0.5 ${m.deleted ? "block" : "inline-flex"} items-center gap-1`}>
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>
         {m.deleted ? <Deleted m={m} /> : (<>

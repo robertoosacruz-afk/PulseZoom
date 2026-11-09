@@ -651,6 +651,20 @@ async def _own_sent_message(message_id: str, window: timedelta, verb: str) -> di
     return msg
 
 
+async def _in_flight(message_id: str) -> None:
+    if await db.wa_outbox.find_one({"message_id": message_id, "status": "sending", "action": {"$exists": False}}, {"_id": 1}):
+        raise HTTPException(409, "A mensagem ainda está sendo enviada. Aguarde alguns segundos.")
+
+
+async def _sync_copies(conv_id: str, message_id: str, preview: str, quote: dict) -> None:
+    """Keeps the chat list preview and quotes of this message in line after an edit/delete."""
+    await db.messages.update_many({"reply_to.id": message_id}, {"$set": {f"reply_to.{k}": v for k, v in quote.items()}})
+    last = await db.messages.find_one({"conversation_id": conv_id, "author": {"$in": ["attendant", "customer", "bot"]}},
+                                      {"_id": 1}, sort=[("created_at", -1)])
+    if last and last["_id"] == message_id:
+        await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_message": preview}})
+
+
 async def _wa_text(msg: dict, user: dict, text: str) -> str:
     if msg.get("forwarded") or msg.get("author") == "bot":
         return text
@@ -668,6 +682,7 @@ async def edit_message(message_id: str, body: EditBody, user=Depends(approved_us
     if not text:
         raise HTTPException(422, "A mensagem não pode ficar vazia")
     conv = await get_conv_or_404(msg["conversation_id"])
+    await _in_flight(message_id)
     wa_text = await _wa_text(msg, user, text)
     patch = {"text": text, "edited": True, "edited_at": now_iso(), "edited_by_name": user.get("name") or user.get("email")}
     pending = await db.wa_outbox.update_many({"message_id": message_id, "status": {"$in": ["queued", "failed"]}, "action": {"$exists": False}},
@@ -678,6 +693,7 @@ async def edit_message(message_id: str, body: EditBody, user=Depends(approved_us
         patch["edit_delivery"] = "queued"
         await enqueue_action(conv["_id"], message_id, conv["customer_jid"], "edit", msg["wa_id"], wa_text)
     await db.messages.update_one({"_id": message_id}, {"$set": patch})
+    await _sync_copies(conv["_id"], message_id, text, {"text": text[:300]})
     await notify(conv["_id"], "delivery")
     return msg_out({**msg, **patch})
 
@@ -687,6 +703,7 @@ async def delete_message(message_id: str, user=Depends(approved_user)):
     """Deletes a sent message for everyone; the chat keeps only a "Mensagem apagada" notice."""
     msg = await _own_sent_message(message_id, DELETE_WINDOW, "apagar")
     conv = await get_conv_or_404(msg["conversation_id"])
+    await _in_flight(message_id)
     cancelled = await db.wa_outbox.update_many({"message_id": message_id, "status": "queued", "action": {"$exists": False}},
                                                {"$set": {"status": "cancelled"}})
     patch = {"deleted": True, "deleted_at": now_iso(), "deleted_by_name": user.get("name") or user.get("email"), "text": ""}
@@ -698,10 +715,7 @@ async def delete_message(message_id: str, user=Depends(approved_user)):
     await db.messages.update_one({"_id": message_id}, {"$set": patch, "$unset": {"attachment": "", "contact": "", "reply_to": ""}})
     if msg.get("attachment"):
         await drop_file(msg["attachment"].get("file_id"))
-    last = await db.messages.find_one({"conversation_id": conv["_id"], "author": {"$in": ["attendant", "customer", "bot"]}},
-                                      sort=[("created_at", -1)])
-    if last and last["_id"] == message_id:
-        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"last_message": "Mensagem apagada"}})
+    await _sync_copies(conv["_id"], message_id, "Mensagem apagada", {"text": "Mensagem apagada", "deleted": True})
     await notify(conv["_id"], "delivery")
     return msg_out({**{k: v for k, v in msg.items() if k not in ("attachment", "contact", "reply_to")}, **patch})
 
@@ -782,7 +796,7 @@ async def _reply_parts(conv: dict, reply_to_id: str | None) -> tuple[dict, dict]
     if not reply_to_id:
         return {}, {}
     q = await db.messages.find_one({"_id": reply_to_id, "conversation_id": conv["_id"]})
-    if not q:
+    if not q or q.get("deleted"):
         raise HTTPException(404, "Mensagem citada não encontrada")
     text = _preview_text(q)[:300]
     stored = {"reply_to": {"id": q["_id"], "text": text, "author_name": q.get("author_name"), "author": q.get("author")}}
