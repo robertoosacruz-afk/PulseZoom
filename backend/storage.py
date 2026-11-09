@@ -99,5 +99,10 @@ def attachment_out(record: dict) -> dict:
 
 async def drop_file(file_id: str | None) -> None:
     """Hides a stored file once nothing points at it; files still shown in a chat are kept."""
-    if file_id and not await db.messages.find_one({"attachment.file_id": file_id}, {"_id": 1}):
-        await db.files.update_one({"_id": file_id}, {"$set": {"is_deleted": True}})
+    if not file_id:
+        return
+    for coll, field in ((db.messages, "attachment.file_id"), (db.lessons, "pdf_file.file_id"),
+                        (db.banners, "image.file_id"), (db.stickers, "file_id")):
+        if await coll.find_one({field: file_id}, {"_id": 1}):
+            return
+    await db.files.update_one({"_id": file_id}, {"$set": {"is_deleted": True}})

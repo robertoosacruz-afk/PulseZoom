@@ -11,12 +11,14 @@ const ACCEPT = "image/png,image/jpeg,image/webp,image/gif,.zip,application/zip";
 const addFiles = async (files) => {
   let added = 0, skipped = 0;
   for (const f of files) {
-    const fields = await prepareUpload(f);
-    const form = new FormData();
-    if (fields.file) form.append("files", fields.file);
-    else form.append("upload_id", fields.upload_id);
-    const r = await api.post("/stickers", form);
-    added += r.data.added.length; skipped += r.data.skipped;
+    try {
+      const fields = await prepareUpload(f);
+      const form = new FormData();
+      if (fields.file) form.append("files", fields.file);
+      else form.append("upload_id", fields.upload_id);
+      const r = await api.post("/stickers", form);
+      added += r.data.added.length; skipped += r.data.skipped;
+    } catch { skipped += 1; }
   }
   return { added, skipped };
 };
@@ -37,6 +39,7 @@ export const StickerPicker = ({ disabled, onPick, className = "" }) => {
     setBusy(true);
     try {
       const { added, skipped } = await addFiles(files);
+      if (!added) return toast.error("Nenhuma figurinha adicionada — use PNG, JPG, WEBP, GIF ou um ZIP com elas");
       toast.success(`${added} figurinha(s) adicionada(s)${skipped ? ` · ${skipped} ignorada(s)` : ""}`);
       load();
     } catch (err) { toast.error(err.response?.data?.detail || "Não foi possível adicionar as figurinhas"); }
@@ -56,7 +59,7 @@ export const StickerPicker = ({ disabled, onPick, className = "" }) => {
           <Smile className="h-4 w-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="top" data-testid="sticker-picker" className="w-80 p-3 bg-[#0E121B] border-white/[0.08] text-slate-100">
+      <PopoverContent align="start" side="top" collisionPadding={8} data-testid="sticker-picker" className="w-80 p-3 bg-[#0E121B] border-white/[0.08] text-slate-100">
         <div className="flex items-center justify-between mb-2">
           <p className="text-sm font-semibold">Figurinhas</p>
           <input ref={inputRef} type="file" multiple accept={ACCEPT} className="hidden" data-testid="sticker-upload-input" onChange={upload} />
@@ -73,7 +76,7 @@ export const StickerPicker = ({ disabled, onPick, className = "" }) => {
                 <img src={`${API}/media/${s.file_id}`} alt={s.name} loading="lazy" className="w-full h-full object-contain" />
               </button>
               <button data-testid={`sticker-delete-${s.id}`} type="button" onClick={() => remove(s)}
-                className="absolute -top-1 -right-1 hidden group-hover:grid place-items-center h-5 w-5 rounded-full bg-rose-500 text-white">
+                className="absolute -top-1 -right-1 grid sm:hidden sm:group-hover:grid place-items-center h-5 w-5 rounded-full bg-rose-500 text-white">
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>

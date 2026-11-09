@@ -12,6 +12,7 @@ export const BannerFormDialog = ({ open, onOpenChange, onSaved }) => {
   const [file, setFile] = useState(null);
   const [saving, setSaving] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
   useEffect(() => { if (!open) { setTitle(""); setFile(null); } }, [open]);
 
   const save = async () => {

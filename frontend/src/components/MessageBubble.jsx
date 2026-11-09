@@ -112,7 +112,7 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
   if (m.author === "customer")
     return (
       <div className="group flex justify-start items-start gap-1">
-        <div className={`bg-[#1A2130]${ring} text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%] border border-white/[0.05] shadow-sm`}>
+        <div className={`${m.attachment?.sticker ? "bg-transparent border-transparent" : "bg-[#1A2130] border-white/[0.05] shadow-sm"}${ring} text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%] border`}>
           {group && <p data-testid="group-sender-name" className="text-[11px] font-semibold text-sky-300 mb-0.5">{m.author_name}</p>}
           {m.forwarded && <ForwardedTag />}
           {m.reply_to && <ReplyQuote q={m.reply_to} onJump={jump} />}
@@ -126,7 +126,7 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
   return (
     <div className="group flex justify-end items-start gap-1">
       <MessageActions m={m} onReply={onReply} onForward={onForward} align="end" />
-      <div className={`${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%] shadow-md${ring}`}>
+      <div className={`${m.attachment?.sticker ? "bg-transparent text-slate-300" : `${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white shadow-md`} rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%]${ring}`}>
         <p className="text-[10px] opacity-75 mb-0.5 inline-flex items-center gap-1">
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
         </p>

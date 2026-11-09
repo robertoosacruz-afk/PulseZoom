@@ -478,7 +478,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <Contact className="h-4 w-4" />
           </Button>
           </>)}
-          {!voiceActive && <StickerPicker disabled={kind === "note"} onPick={sendSticker} className="w-9 sm:w-11" />}
+          {!voiceActive && <StickerPicker disabled={kind === "note"} onPick={sendSticker} className="w-8 sm:w-11" />}
           <ContactPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onPick={sendContactCard} />
           {!voiceActive && (<>
           <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}

@@ -153,3 +153,11 @@
 ## 2026-06 — Treinamentos (aulas)
 - Menu "Treinamentos" (/treinamentos): lista de aulas + página da aula com 3 blocos empilhados: player de vídeo (YouTube/Vimeo/Drive/Loom/.mp4), texto rico (editor simples, HTML limpo no servidor com nh3, links abrem em nova aba) e PDF (arquivo enviado — em partes se >1 MB — ou link; visualizar/abrir/baixar).
 - Qualquer atendente cria/edita/exclui. API: /api/lessons CRUD, POST /api/lessons/pdf (só PDF real, conferido nos registros do servidor).
+
+## Banners e Figurinhas — iteração 28 (jun/2026)
+- Página "Banners" (abaixo de Treinamentos, /banners): qualquer atendente adiciona/apaga; botões Baixar e Enviar (escolhe conversas ou digita números; vai como imagem assinada)
+- Figurinhas no chat (botão carinha no composer): biblioteca única da equipe; adiciona imagens PNG/JPG/WEBP/GIF ou ZIP; convertidas para WebP 512x512 (GIF vira figurinha animada); envio real como sticker do WhatsApp; figurinhas recebidas aparecem sem balão
+- Arquivos órfãos: PDF trocado/excluído de aula, banner e figurinha apagados são ocultados (só se nenhuma mensagem/aula/banner ainda usa)
+- Backend: stickers.py, banners.py, storage.drop_file; endpoints /api/stickers, /api/conversations/{id}/sticker, /api/banners, /api/banners/{id}/send
+## Backlog
+- Pastas/pacotes de figurinhas; legenda opcional ao enviar banner; busca de banners

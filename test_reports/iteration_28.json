@@ -1,0 +1,43 @@
+{
+  "summary": "Tested Banners, Stickers and lesson PDF soft-delete end to end, on both backend and UI. Backend: 17/17 new pytest cases pass (tests/test_iteration28_banners_stickers.py). The iteration 24, 25 and 27 regression suites also pass (45/45). Uploading stickers and banners in chunks (upload_id) works. UI on desktop and 390px mobile: all requested flows work. Banners appears in the sidebar right under Treinamentos and /banners loads. Creating, downloading, sending and deleting a banner all work. In the chat, the sticker picker opens, accepts several images plus a ZIP, sends a sticker and deletes a sticker. A sticker that was already sent still shows after it is deleted from the library. Forwarding a normal message still works ('Encaminhar mensagem'). Remaining issues are minor UX ones.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/stickers", "issue": "Non-image files inside a ZIP are dropped silently in expand(), so they are not counted in 'skipped'. 'skipped' only counts images that failed to convert. The user sees '3 figurinha(s) adicionada(s)' with no mention of the ignored notes.txt."},
+      {"endpoint": "lessons update/delete drop_file", "issue": "drop_file only checks db.messages for references. If another lesson (or a banner) points at the same file_id, deleting one lesson still soft-deletes that file. This is an edge case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "StickerPicker", "issue": "The delete button only appears on hover ('hidden group-hover:grid'). Touch devices have no hover, so on mobile a sticker cannot be removed, and tapping it sends it instead.", "selector": "[data-testid^=sticker-delete-]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Sticker upload of multiple files", "issue": "addFiles sends one request per file. If any file fails (e.g. a .txt or bad image), the loop throws: the files already added are not reported and the remaining files are not uploaded. The user only sees the error toast.", "affected_selectors": ["[data-testid=sticker-upload-input]"]}
+    ],
+    "design_issues": [
+      {"screen": "Chat sticker bubble", "issues": ["The sticker shows inside the full green outgoing bubble, with the author name and padding. It does not look like a frameless WhatsApp sticker, and transparent stickers sit on the green background."]},
+      {"screen": "Mobile 390px composer", "issues": ["With the extra sticker button, the message textarea is only about 110-160px wide and the placeholder wraps onto 3 lines.", "The sticker popover runs flush against the right edge of the viewport (x+width = 390) with no margin."]},
+      {"screen": "BannerFormDialog", "issues": ["URL.createObjectURL preview is never revoked. This is a small memory leak."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration28_banners_stickers.py", "/app/test_reports/pytest/pytest_iteration28.xml"],
+  "action_items": [
+    "Make sticker delete reachable on touch devices: show the trash icon always on mobile, or add a long-press or edit mode.",
+    "Count ZIP entries that are not images in 'skipped' (or return 'ignored'), so the toast reflects them.",
+    "StickerPicker.addFiles: catch errors per file, keep going with the other files, and report the totals.",
+    "Optional: render sticker messages without the colored bubble frame, as WhatsApp does.",
+    "Optional: give the mobile composer more room (e.g. move sticker/contact/doc buttons into a menu)."
+  ],
+  "critical_code_review_comments": [
+    "drop_file has no reference check across lessons, banners or stickers. It only looks at messages.",
+    "StickerPicker lazily reloads only when it opens. This is fine.",
+    "banner_create sniffs the format with PIL and ignores the client content-type. Verified: PNG bytes sent as image/gif are stored as image/png.",
+    "Static stickers come out at 512x512 WebP and at most 100KB (verified). An animated GIF is flagged animated=true."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration28_banners_stickers.py"],
+  "success_rate": {"backend": "100%", "frontend": "95%"},
+  "seed_data_creation": "Only TEST_ conversations, stickers and banners were created. All were cleaned up by id. Pre-existing banner 'Promo' and stickers 'one' and 'b' were left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run seed_test_session.py and write the tokens to /tmp/qa_tokens.env (ADMIN_/MEMBER_ TOKEN and TICKET). Tickets work only once, so re-seed before each browser run. To set up UI conversations: python tests/fixtures/it24_ui_setup.py setup|cleanup <cid>. The forward menu needs a click on msg-actions-{id} before msg-forward-{id} shows. Deliveries are 'local' because WhatsApp is not paired."
+}

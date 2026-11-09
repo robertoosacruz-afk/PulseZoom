@@ -49,16 +49,19 @@ def to_sticker(raw: bytes) -> tuple[bytes, bool]:
     return out, animated
 
 
-def expand(name: str, data: bytes) -> list[tuple[str, bytes]]:
-    """(name, image bytes) for a single image or every image inside a ZIP."""
+def expand(name: str, data: bytes) -> tuple[list[tuple[str, bytes]], int]:
+    """((name, image bytes) for one image or every image inside a ZIP, count of entries ignored)."""
     if not data.startswith(b"PK\x03\x04"):
-        return [(name, data)]
-    items, total = [], 0
+        return [(name, data)], 0
+    items, total, ignored = [], 0, 0
     try:
         with zipfile.ZipFile(BytesIO(data)) as z:
             for info in z.infolist():
                 n = info.filename
-                if info.is_dir() or "__MACOSX" in n or not n.lower().endswith(IMAGE_EXTS) or info.file_size > MAX_IMAGE_BYTES:
+                if info.is_dir() or "__MACOSX" in n or n.rsplit("/", 1)[-1].startswith("."):
+                    continue
+                if not n.lower().endswith(IMAGE_EXTS) or info.file_size > MAX_IMAGE_BYTES:
+                    ignored += 1
                     continue
                 total += info.file_size
                 if total > MAX_ZIP_TOTAL or len(items) >= MAX_PER_BATCH:
@@ -66,7 +69,7 @@ def expand(name: str, data: bytes) -> list[tuple[str, bytes]]:
                 items.append((n.rsplit("/", 1)[-1], z.read(info)))
     except zipfile.BadZipFile:
         raise HTTPException(400, "Arquivo ZIP inválido")
-    return items
+    return items, ignored
 
 
 def sticker_out(d: dict) -> dict:
@@ -75,16 +78,18 @@ def sticker_out(d: dict) -> dict:
 
 
 async def add_stickers(files: list[tuple[str, bytes]], user: dict) -> dict:
-    items = []
+    items, ignored = [], 0
     for name, data in files:
-        items += expand(name, data)
+        found, n = expand(name, data)
+        items += found
+        ignored += n
     if not items:
         raise HTTPException(400, "Nenhuma imagem encontrada (use PNG, JPG, WEBP, GIF ou um ZIP com elas)")
-    added, skipped = [], 0
+    added, skipped = [], ignored
     for name, data in items[:MAX_PER_BATCH]:
         try:
             webp, animated = await asyncio.to_thread(to_sticker, data)
-        except Exception:
+        except (OSError, ValueError, Image.DecompressionBombError):
             skipped += 1
             continue
         base = name.rsplit(".", 1)[0][:80] or "figurinha"
