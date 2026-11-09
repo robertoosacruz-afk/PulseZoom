@@ -39,6 +39,7 @@ from automation import Inbound, get_settings, save_settings, ingest_customer_mes
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
 from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
+from lessons import LessonIn, create_lesson, router as lessons_router
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
 from wa_bridge import bridge, set_state as set_wa_state
 
@@ -731,6 +732,32 @@ async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_
     return await _deliver_text(conv, user, body.text, stored, job)
 
 
+@api.post("/lessons")
+async def lesson_create(body: LessonIn, user=Depends(approved_user)):
+    return await create_lesson(body, user)
+
+
+@api.post("/lessons/pdf")
+async def lesson_pdf(file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None), user=Depends(approved_user)):
+    """Stores a lesson PDF (direct or from a chunked upload) and returns its attachment."""
+    if upload_id:
+        data, filename, _ = await take_upload(upload_id, str(user["_id"]))
+    elif file:
+        data, filename = file.file, file.filename or "material.pdf"
+    else:
+        raise HTTPException(400, "Nenhum arquivo enviado")
+    head = data.read(5)
+    data.seek(0)
+    if head != b"%PDF-":
+        if upload_id:
+            await release_upload(upload_id)
+        raise HTTPException(400, "O arquivo não é um PDF")
+    attachment = await save_file(data, filename, "application/pdf", uploaded_by=str(user["_id"]))
+    if upload_id:
+        await finish_upload(upload_id)
+    return attachment
+
+
 @api.post("/uploads")
 async def upload_start(body: UploadInit, user=Depends(approved_user)):
     return await start_upload(body, str(user["_id"]))
@@ -1402,6 +1429,7 @@ app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approve
 app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(links_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(billing_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(lessons_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(backups_router, prefix="/api", dependencies=[Depends(admin_user)])
 app.include_router(cron_router)
 
