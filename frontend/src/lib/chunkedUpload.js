@@ -1,9 +1,9 @@
 import { api } from "@/lib/api";
 
-const DIRECT_LIMIT = 4 * 1024 * 1024;
+const DIRECT_LIMIT = 1024 * 1024;
 
-// Sends big files in 4 MB pieces (each with a fresh login token) so long uploads never hit an expired session.
-// Returns form fields to post with the attachment: either the file itself or the finished upload_id.
+// Sends files over 1 MB in 1 MB pieces; the upload id (issued while signed in) authorises each piece, so slow
+// connections never fail with an expired login token. Returns the form fields for the attachment post.
 export async function prepareUpload(file, onProgress) {
   if (file.size <= DIRECT_LIMIT) return { file };
   const { data } = await api.post("/uploads", { filename: file.name, content_type: file.type || "application/octet-stream", size: file.size });

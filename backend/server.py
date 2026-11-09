@@ -38,7 +38,7 @@ from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
-from uploads import UploadInit, put_chunk, start_upload, take_upload
+from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
 from wa_bridge import bridge, set_state as set_wa_state
 
@@ -737,8 +737,14 @@ async def upload_start(body: UploadInit, user=Depends(approved_user)):
 
 
 @api.put("/uploads/{upload_id}/chunks/{index}")
-async def upload_chunk(upload_id: str, index: int, request: Request, user=Depends(approved_user)):
-    return await put_chunk(upload_id, index, await request.body(), str(user["_id"]))
+async def upload_chunk(upload_id: str, index: int, request: Request):
+    expected = await chunk_target(upload_id, index)
+    data = bytearray()
+    async for part in request.stream():
+        data += part
+        if len(data) > expected:
+            raise HTTPException(400, "Tamanho da parte não confere")
+    return await put_chunk(upload_id, index, bytes(data), expected)
 
 
 @api.post("/conversations/{conv_id}/attachments")
@@ -768,7 +774,14 @@ async def send_attachment(conv_id: str, file: Optional[UploadFile] = File(None),
         except VoiceError as e:
             raise HTTPException(422, str(e))
         filename, content_type = f"audio-{int(time.time())}.ogg", "audio/ogg"
-    attachment = await save_file(data, filename, content_type, uploaded_by=str(user["_id"]))
+    try:
+        attachment = await save_file(data, filename, content_type, uploaded_by=str(user["_id"]))
+    except Exception:
+        if upload_id:
+            await release_upload(upload_id)
+        raise
+    if upload_id:
+        await finish_upload(upload_id)
     if voice:
         attachment["seconds"] = seconds
     return await _deliver_file(conv, user, caption, attachment, stored, {
