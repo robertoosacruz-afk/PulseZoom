@@ -5,6 +5,8 @@ const formatSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${M
 
 export const MessageAttachment = ({ a }) => {
   const url = `${API}/media/${a.file_id}`;
+  if (a.sticker)
+    return <img data-testid={`attachment-sticker-${a.file_id}`} src={url} alt="Figurinha" className="h-36 w-36 object-contain" />;
   if (a.kind === "image")
     return (
       <a href={url} target="_blank" rel="noreferrer" data-testid={`attachment-image-${a.file_id}`}>

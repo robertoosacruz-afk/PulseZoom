@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from core import db, new_id, now_iso
+from storage import drop_file
 
 router = APIRouter(prefix="/lessons")
 ALLOWED_TAGS = {"p", "br", "strong", "b", "em", "i", "u", "s", "h2", "h3", "ul", "ol", "li", "blockquote", "a", "div", "span"}
@@ -93,14 +94,20 @@ async def create_lesson(body: LessonIn, user: dict) -> dict:
 
 @router.put("/{lesson_id}")
 async def update_lesson(lesson_id: str, body: LessonIn):
-    r = await db.lessons.find_one_and_update({"_id": lesson_id}, {"$set": await _fields(body)}, return_document=True)
-    if not r:
+    fields = await _fields(body)
+    old = await db.lessons.find_one_and_update({"_id": lesson_id}, {"$set": fields})
+    if not old:
         raise HTTPException(404, "Aula não encontrada")
-    return lesson_out(r)
+    old_pdf = (old.get("pdf_file") or {}).get("file_id")
+    if old_pdf != (fields["pdf_file"] or {}).get("file_id"):
+        await drop_file(old_pdf)
+    return lesson_out({**old, **fields})
 
 
 @router.delete("/{lesson_id}")
 async def delete_lesson(lesson_id: str):
-    if not (await db.lessons.delete_one({"_id": lesson_id})).deleted_count:
+    old = await db.lessons.find_one_and_delete({"_id": lesson_id})
+    if not old:
         raise HTTPException(404, "Aula não encontrada")
+    await drop_file((old.get("pdf_file") or {}).get("file_id"))
     return {"ok": True}

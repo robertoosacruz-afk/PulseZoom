@@ -26,6 +26,7 @@ import { prepareUpload } from "@/lib/chunkedUpload";
 import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
+import { StickerPicker } from "@/components/StickerPicker";
 
 const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.7z,.xml,.json,.apk,.apks,.xapk,application/vnd.android.package-archive";
 
@@ -193,6 +194,15 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
       toast.error(err.response?.data?.detail || "Falha ao enviar contato");
       throw err;
     }
+  };
+
+  const sendSticker = async (s) => {
+    try {
+      const r = await api.post(`/conversations/${conversationId}/sticker`, { sticker_id: s.id, reply_to_id: replyTo?.id });
+      setReplyTo(null);
+      if (r.data.delivery === "failed") toast.error("Figurinha salva, mas não foi entregue no WhatsApp");
+      await load(); onChange?.();
+    } catch (err) { toast.error(err.response?.data?.detail || "Falha ao enviar figurinha"); }
   };
 
   const uploadFile = async (e) => {
@@ -468,6 +478,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <Contact className="h-4 w-4" />
           </Button>
           </>)}
+          {!voiceActive && <StickerPicker disabled={kind === "note"} onPick={sendSticker} className="w-9 sm:w-11" />}
           <ContactPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onPick={sendContactCard} />
           {!voiceActive && (<>
           <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}

@@ -345,6 +345,9 @@ class WhatsAppBridge:
                 await asyncio.to_thread(_write_stream, resp, tmp.name)
             finally:
                 resp.close()
+            if job.get("sticker"):
+                msg = await self.client.build_sticker_message(Path(tmp.name).read_bytes(), passthrough=True)
+                return await self._send(job["jid"], msg, job)
             if job.get("voice"):
                 return await self.send_voice(job["jid"], Path(tmp.name).read_bytes(), int(job.get("seconds") or 0), job)
             return await self.send_file(job["jid"], tmp.name, a["kind"], a["filename"], a["content_type"], job.get("caption") or "", job)
@@ -523,7 +526,10 @@ class WhatsAppBridge:
         _kind, filename, mime, caption = media
         text = text or caption or ""
         try:
-            return text, await self._download_media(c, m, filename, mime), contact
+            att = await self._download_media(c, m, filename, mime)
+            if att and m.HasField("stickerMessage"):
+                att["sticker"] = True
+            return text, att, contact
         except Exception:  # never lose the message itself because the media failed
             log.exception("could not store WhatsApp media %s", filename)
             return (text + "\n" if text else "") + "[Arquivo não pôde ser baixado]", None, contact
@@ -531,7 +537,7 @@ class WhatsAppBridge:
     @staticmethod
     def _quoted(m: Message) -> tuple[str | None, str | None]:
         """(wa_id, text) of the message this one replies to, if any."""
-        for field in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "contactMessage"):
+        for field in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "contactMessage", "stickerMessage"):
             if m.HasField(field) and getattr(m, field).HasField("contextInfo"):
                 ctx = getattr(m, field).contextInfo
                 if ctx.stanzaID:
@@ -642,7 +648,7 @@ class WhatsAppBridge:
     async def _send(self, jid: str, msg: Message, job: dict | None) -> str:
         ctx = await self._context(job)
         if ctx is not None:
-            for field in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "contactMessage"):
+            for field in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage", "contactMessage", "stickerMessage"):
                 if msg.HasField(field):
                     getattr(msg, field).contextInfo.MergeFrom(ctx)
                     break

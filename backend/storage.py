@@ -95,3 +95,9 @@ def attachment_out(record: dict) -> dict:
         "size": record["size"],
         "kind": record["kind"],
     }
+
+
+async def drop_file(file_id: str | None) -> None:
+    """Hides a stored file once nothing points at it; files still shown in a chat are kept."""
+    if file_id and not await db.messages.find_one({"attachment.file_id": file_id}, {"_id": 1}):
+        await db.files.update_one({"_id": file_id}, {"$set": {"is_deleted": True}})

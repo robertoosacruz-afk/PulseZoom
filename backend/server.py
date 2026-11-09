@@ -36,10 +36,14 @@ from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
-from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
+from storage import attachment_out, init_storage, open_stream, save_file, MAX_FILE_BYTES
 from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
 from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
 from lessons import LessonIn, create_lesson, router as lessons_router
+from stickers import MAX_PER_BATCH, add_stickers, router as stickers_router
+from banners import create_banner, get_banner, router as banners_router
+from io import BytesIO
+from PIL import Image
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
 from wa_bridge import bridge, set_state as set_wa_state
 
@@ -853,11 +857,86 @@ async def forward_message(message_id: str, body: ForwardBody, user=Depends(appro
         if src.get("attachment"):
             a = src["attachment"]
             voice = a["kind"] == "audio" and bool(a.get("seconds")) and (a.get("content_type") or "").startswith("audio/ogg")
-            msg = await _deliver_file(conv, user, text, a, stored, {**job, "voice": voice, "seconds": a.get("seconds") or 0})
+            msg = await _deliver_file(conv, user, text, a, stored, {**job, "voice": voice, "seconds": a.get("seconds") or 0,
+                                                                    "sticker": bool(a.get("sticker"))})
         elif src.get("contact"):
             msg = await _deliver_contact(conv, user, src["contact"], stored, job)
         else:
             msg = await _deliver_text(conv, user, text, stored, job)
+        sent.append({"conversation_id": conv["_id"], "message_id": msg["id"], "delivery": msg["delivery"]})
+    return {"sent": sent}
+
+
+class StickerSend(BaseModel):
+    sticker_id: str
+    reply_to_id: Optional[str] = None
+
+
+class BannerSend(ForwardBody):
+    caption: str = Field(default="", max_length=1000)
+
+
+async def _incoming_file(file: Optional[UploadFile], upload_id: Optional[str], user: dict, limit: int):
+    """(bytes, filename) of a small upload sent directly or in chunks."""
+    if upload_id:
+        data, filename, _ = await take_upload(upload_id, str(user["_id"]))
+        await finish_upload(upload_id)
+    elif file:
+        data, filename = file.file, file.filename or "arquivo"
+    else:
+        raise HTTPException(400, "Nenhum arquivo enviado")
+    raw = data.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(413, "Arquivo muito grande")
+    return raw, filename
+
+
+@api.post("/stickers")
+async def sticker_add(files: List[UploadFile] = File(default=[]), upload_id: Optional[str] = Form(None), user=Depends(approved_user)):
+    """Adds images (or ZIP packs of images) to the team's sticker library."""
+    items = []
+    for f, uid in ([(None, upload_id)] if upload_id else []) + [(f, None) for f in files[:MAX_PER_BATCH]]:
+        raw, name = await _incoming_file(f, uid, user, 200 * 1024 * 1024)
+        items.append((name, raw))
+    if not items:
+        raise HTTPException(400, "Nenhum arquivo enviado")
+    return await add_stickers(items, user)
+
+
+@api.post("/conversations/{conv_id}/sticker")
+async def send_sticker(conv_id: str, body: StickerSend, user=Depends(approved_user)):
+    conv = await get_conv_or_404(conv_id)
+    st = await db.stickers.find_one({"_id": body.sticker_id})
+    rec = st and await db.files.find_one({"_id": st["file_id"], "is_deleted": False})
+    if not rec:
+        raise HTTPException(404, "Figurinha não encontrada")
+    stored, job = await _reply_parts(conv, body.reply_to_id)
+    return await _deliver_file(conv, user, "", {**attachment_out(rec), "sticker": True}, stored, {**job, "sticker": True})
+
+
+@api.post("/banners")
+async def banner_create(file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None),
+                        title: str = Form(""), user=Depends(approved_user)):
+    raw, filename = await _incoming_file(file, upload_id, user, 30 * 1024 * 1024)
+    try:
+        fmt = (Image.open(BytesIO(raw)).format or "").lower()
+    except Exception:
+        fmt = ""
+    ctype = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}.get(fmt)
+    if not ctype:
+        raise HTTPException(400, "Envie uma imagem PNG, JPG, WEBP ou GIF")
+    image = await save_file(raw, filename, ctype, uploaded_by=str(user["_id"]))
+    return await create_banner(title.strip()[:150] or filename.rsplit(".", 1)[0][:150], image, user)
+
+
+@api.post("/banners/{banner_id}/send")
+async def banner_send(banner_id: str, body: BannerSend, user=Depends(approved_user)):
+    b = await get_banner(banner_id)
+    if not body.conversation_ids and not body.phones:
+        raise HTTPException(400, "Escolha pelo menos uma conversa ou número")
+    sent = []
+    for conv in await _forward_targets(body, user):
+        msg = await _deliver_file(conv, user, body.caption.strip(), b["image"], {}, {})
         sent.append({"conversation_id": conv["_id"], "message_id": msg["id"], "delivery": msg["delivery"]})
     return {"sent": sent}
 
@@ -1430,6 +1509,8 @@ app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved
 app.include_router(links_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(billing_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(lessons_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(stickers_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(banners_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(backups_router, prefix="/api", dependencies=[Depends(admin_user)])
 app.include_router(cron_router)
 

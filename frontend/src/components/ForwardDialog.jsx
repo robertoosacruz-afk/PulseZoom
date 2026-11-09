@@ -27,7 +27,7 @@ const ChatRow = ({ c, checked, onToggle }) => (
 );
 
 // Pick chats (or type new numbers) to forward a message, photo, video or file to.
-export const ForwardDialog = ({ message, onOpenChange, currentId, onDone }) => {
+export const ForwardDialog = ({ message, onOpenChange, currentId, onDone, sendUrl, title = "Encaminhar mensagem", description = 'Vai marcada como "Encaminhada" no WhatsApp.', actionLabel = "Encaminhar" }) => {
   const [search, setSearch] = useState("");
   const [chats, setChats] = useState([]);
   const [picked, setPicked] = useState({});
@@ -53,10 +53,10 @@ export const ForwardDialog = ({ message, onOpenChange, currentId, onDone }) => {
   const send = async () => {
     setSending(true);
     try {
-      const r = await api.post(`/messages/${message.id}/forward`, { conversation_ids: ids, phones });
+      const r = await api.post(sendUrl || `/messages/${message.id}/forward`, { conversation_ids: ids, phones });
       const failed = r.data.sent.filter((x) => x.delivery === "failed").length;
       if (failed) toast.error(`${failed} encaminhamento(s) não entregue(s) — o WhatsApp está conectado?`);
-      else toast.success(`Encaminhada para ${r.data.sent.length} conversa(s)`);
+      else toast.success(`Enviado para ${r.data.sent.length} conversa(s)`);
       onOpenChange(false);
       onDone?.();
     } catch (e) {
@@ -68,8 +68,8 @@ export const ForwardDialog = ({ message, onOpenChange, currentId, onDone }) => {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-testid="forward-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-md">
         <DialogHeader>
-          <DialogTitle>Encaminhar mensagem</DialogTitle>
-          <DialogDescription className="text-slate-400">Vai marcada como "Encaminhada" no WhatsApp.</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="text-slate-400">{description}</DialogDescription>
         </DialogHeader>
         <div className="flex gap-2">
           <Input data-testid="forward-phone-input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Novo número, ex. 11 98888-7777"
@@ -97,7 +97,7 @@ export const ForwardDialog = ({ message, onOpenChange, currentId, onDone }) => {
         <Button data-testid="forward-send-btn" disabled={sending || (!ids.length && !phones.length)} onClick={send}
           className="w-full bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Forward className="h-4 w-4 mr-1.5" />}
-          Encaminhar{ids.length + phones.length ? ` (${ids.length + phones.length})` : ""}
+          {actionLabel}{ids.length + phones.length ? ` (${ids.length + phones.length})` : ""}
         </Button>
       </DialogContent>
     </Dialog>
