@@ -32,7 +32,7 @@ export const ReplyQuote = ({ q, onJump }) => (
 );
 
 export const ForwardedTag = () => (
-  <p data-testid="forwarded-tag" className="text-[10px] italic opacity-75 inline-flex items-center gap-1 mb-0.5">
+  <p data-testid="forwarded-tag" className="text-[10px] italic opacity-75 flex items-center gap-1 mb-0.5">
     <CornerDownRight className="h-3 w-3" /> Encaminhada
   </p>
 );

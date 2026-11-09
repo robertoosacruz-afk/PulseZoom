@@ -343,7 +343,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
               data-testid={hit.id === m.id ? "chat-search-active" : undefined}>
               <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined}
-                onReply={(msg) => { setReplyTo(msg); setKind("message"); }} onForward={setForwardMsg} />
+                onReply={(msg) => { setReplyTo(msg); setKind("message"); setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 50); }} onForward={setForwardMsg} />
             </motion.div>
           ))}
         </AnimatePresence>

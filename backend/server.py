@@ -582,7 +582,7 @@ def intl_digits(phone: str) -> str:
         digits = digits.lstrip("0")
         if len(digits) in (10, 11):
             digits = "55" + digits
-    if len(digits) < 8:
+    if not 8 <= len(digits) <= 15:  # E.164 numbers have at most 15 digits
         raise HTTPException(400, "Telefone do contato inválido")
     return digits
 
@@ -629,7 +629,10 @@ async def retry_message(message_id: str, user=Depends(approved_user)):
 @api.post("/conversations/start")
 async def start_conversation(body: ContactCardBody, user=Depends(approved_user)):
     """Opens the existing chat with a phone number, or creates one (the real WhatsApp JID is resolved on first send)."""
-    digits = intl_digits(body.phone)
+    return await _open_chat(intl_digits(body.phone), body.name.strip(), user)
+
+
+async def _open_chat(digits: str, name: str, user: dict) -> dict:
     jid = f"{digits}@s.whatsapp.net"
     pk = phone_key("+" + digits)
     conv = await db.conversations.find_one({"$or": [{"customer_jid": jid}, {"phone_key": pk, "is_group": {"$ne": True}}]})
@@ -638,7 +641,7 @@ async def start_conversation(body: ContactCardBody, user=Depends(approved_user))
     saved = await db.contacts.find_one({"phone_key": pk})
     conv_id = new_id()
     await db.conversations.insert_one({
-        "_id": conv_id, "customer_name": (saved or {}).get("name") or body.name.strip(), "customer_phone": "+" + digits,
+        "_id": conv_id, "customer_name": (saved or {}).get("name") or name or "+" + digits, "customer_phone": "+" + digits,
         "phone_key": pk, "customer_jid": jid, "jid_unverified": True, "customer_avatar": None, "is_group": False,
         "status": "in_progress", "assigned_to": str(user["_id"]), "assigned_to_name": user.get("name") or user.get("email"),
         "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
@@ -769,11 +772,14 @@ async def _deliver_file(conv: dict, user: dict, caption: str, attachment: dict, 
 
 
 async def _forward_targets(body: ForwardBody, user: dict) -> list[dict]:
+    digits = [intl_digits(p[:40]) for p in body.phones]  # validate every number before creating any chat
     targets = {c["_id"]: c for c in await db.conversations.find({"_id": {"$in": body.conversation_ids}}).to_list(50)}
-    for phone in body.phones:
-        started = await start_conversation(ContactCardBody(name=phone, phone=phone), user)
+    for d in digits:
+        started = await _open_chat(d, "", user)
         if started["id"] not in targets:
             targets[started["id"]] = await db.conversations.find_one({"_id": started["id"]})
+    if not targets:
+        raise HTTPException(404, "Nenhuma das conversas escolhidas foi encontrada")
     return list(targets.values())
 
 

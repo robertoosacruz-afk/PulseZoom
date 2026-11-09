@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 24: tested APK upload, WhatsApp-style quoted replies and forwarding (to conversations and to new phone numbers). Backend: 21 new pytest cases, 20 pass. 1 bug: a short phone (<6 chars) in the forward request returns 500. Regressions it20/it21/it23: 30/30 pass. Frontend (desktop 1920 and mobile 390): APK document upload, the reply menu, reply bar and cancel, the quoted bubble, jump-to-original, reply with a file, and the forward dialog (search, checkboxes, current chat excluded, phone chips, button count, toasts, 'Encaminhada' tag) all work. No page errors and no horizontal overflow on mobile.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/messages/{id}/forward", "issue": "phones entry shorter than 6 chars (e.g. '123' or '') -> 500. _forward_targets builds ContactCardBody(name=phone, phone=phone) inside the handler; ContactCardBody.phone has min_length=6, so pydantic raises ValidationError -> 500. A phone longer than 40 chars also hits this. A 7-digit phone correctly gives 400 from intl_digits. Fix: call intl_digits/start logic directly, or catch ValidationError -> 400."},
+      {"endpoint": "POST /api/messages/{id}/forward", "issue": "When conversation_ids has only unknown ids and phones is empty, it returns 200 {sent: []}. The UI would then show the success toast 'Encaminhada para 0 conversa(s)'. Should return 400/404 when no target resolves."},
+      {"endpoint": "POST /api/messages/{id}/forward", "issue": "Phone targets are created (start_conversation) one by one before all phones are validated. If a later phone is invalid, the conversations already created for earlier phones stay behind even though the request fails."},
+      {"endpoint": "POST /api/messages/{id}/forward (phone target)", "issue": "A conversation created from a phone gets customer_name = the raw typed text (e.g. '11 96543-2109') instead of the normalized/formatted number. Cosmetic."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Attendant bubble when forwarded", "issues": ["Author name and the ForwardedTag are both inline-flex <p>, so they render on the same line with no gap ('QA Admin↳ Encaminhada'). Put the tag on its own line (block) or add a separator."]},
+      {"screen": "Reply flow", "issues": ["After clicking 'Responder' the composer is not focused (focus stays on the menu/trigger). WhatsApp focuses the input; add composerRef.focus() in onReply."]},
+      {"screen": "Mobile 390px chat", "issues": ["Already existed before this change: the chat header takes about 220px and the composer toolbar about 3 rows. With the reply bar open, the message area is only about 380px tall."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration24_reply_forward_apk.py", "/app/backend/tests/fixtures/it24_ui_setup.py", "/app/test_reports/pytest/pytest_it24.xml"],
+  "action_items": [
+    "Fix 500 on forward with short/overlong phone strings (validate with intl_digits or catch pydantic ValidationError -> 400)",
+    "Return 400/404 from forward when no conversation_ids resolve and no phones are given (avoid 'Encaminhada para 0 conversa(s)')",
+    "Optional: validate all phones before creating any conversation; use the formatted phone as customer_name",
+    "Optional UI: put the 'Encaminhada' tag on its own line or add spacing; auto-focus the composer after 'Responder'"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1379 lines, more than the 700-line guideline. Split the conversations/messages/forward routes into a module.",
+    "_forward_targets calls the route function start_conversation with a hand-built pydantic model. Pull the logic into a helper that takes digits instead, so pydantic errors are not raised inside the handler.",
+    "_reply_parts and forwarding look correct: the cross-conversation reply_to_id gets 404, a note ignores reply_to_id, and forwarding copies the attachment, contact or text with forwarded:true and drops reply_to. Signature skipping on forwards is only checked in code: the outbox jobs cannot be inspected because WhatsApp is not paired.",
+    "In ForwardDialog, picked chats stay selected after the search changes and are still counted. That is acceptable, but the user can no longer see them."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration24_reply_forward_apk.py", "/app/backend/tests/fixtures/it24_ui_setup.py"],
+  "success_rate": {"backend": "95% (20/21 new; 30/30 regression)", "frontend": "100% of the flows tested"},
+  "seed_data_creation": "Created TEST_It24*/TEST_UI24 conversations and phone-target conversations, and deleted them by id afterwards. As E1 asked, I also deleted E1's TEST_Fw A, TEST_Fw B and the '11 97777-6666' conversation (by id). No TEST_ or phone-named conversations remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Clerk tickets are single-use: run 'bash /tmp/newticket.sh' (or seed_test_session.py) before each browser run. It refreshes /tmp/qa_tokens.env and /tmp/ticket.txt. The msg-actions button has opacity 0 on desktop until hover: hover the #msg-<id> wrapper, then click the trigger (force-click without hover sometimes fails to open the menu). WhatsApp is not paired, so phone-target forwards report delivery 'failed' and the UI shows an error toast (expected). Run pytest with '-p no:randomly -n 0'. Not tested by UI this round: forwarding a photo/video or voice from the UI (backend covers attachments), replies in group chats, chat search and presence in the UI (backend regression passed)."
+}

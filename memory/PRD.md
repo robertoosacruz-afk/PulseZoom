@@ -143,3 +143,8 @@
 ## 2026-06 — Instalável pelo Chrome (PWA)
 - manifest.json (standalone, ícones + maskable), sw.js mínimo (rede sempre; página offline simples), botão "Instalar app" no menu lateral (beforeinstallprompt).
 - APK/Play Store: via "Add Mobile App" no painel de Deploy (app Expo nativo, plano pago + conta Google Play + Firebase para push).
+
+## 2026-06 — APK, responder citando e encaminhar
+- Upload aceita qualquer arquivo (APK incluído; botão Documento lista .apk/.apks/.xapk).
+- Responder: menu na bolha → barra de resposta; mensagem salva `reply_to`; no WhatsApp vai com ContextInfo (stanzaID/participant/quotedMessage). Respostas citadas recebidas do cliente também aparecem com a citação.
+- Encaminhar: POST /api/messages/{id}/forward {conversation_ids, phones} → cópia marcada `forwarded` (isForwarded no WhatsApp), sem assinatura; números novos abrem conversa.
