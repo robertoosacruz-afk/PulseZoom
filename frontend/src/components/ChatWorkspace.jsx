@@ -22,6 +22,7 @@ import { usePresence } from "@/lib/usePresence";
 import { Search, FileText, Contact } from "lucide-react";
 import { ContactPickerDialog } from "@/components/ContactPickerDialog";
 import { ForwardDialog } from "@/components/ForwardDialog";
+import { prepareUpload } from "@/lib/chunkedUpload";
 import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
@@ -199,14 +200,16 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     e.target.value = "";
     if (!file) return;
     if (file.size > MAX_FILE_BYTES) return toast.error("Arquivo maior que 2 GB, o limite do WhatsApp.");
-    const form = new FormData();
-    form.append("file", file);
-    form.append("caption", text.trim());
-    if (replyTo) form.append("reply_to_id", replyTo.id);
     setUploadPct(0);
     try {
+      const fields = await prepareUpload(file, setUploadPct);
+      const form = new FormData();
+      if (fields.file) form.append("file", fields.file);
+      else form.append("upload_id", fields.upload_id);
+      form.append("caption", text.trim());
+      if (replyTo) form.append("reply_to_id", replyTo.id);
       const r = await api.post(`/conversations/${conversationId}/attachments`, form, {
-        onUploadProgress: (p) => p.total && setUploadPct(Math.round((p.loaded / p.total) * 100)),
+        onUploadProgress: (p) => fields.file && p.total && setUploadPct(Math.round((p.loaded / p.total) * 100)),
       });
       setText("");
       setReplyTo(null);

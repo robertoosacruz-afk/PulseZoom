@@ -38,6 +38,7 @@ from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import init_storage, open_stream, save_file, MAX_FILE_BYTES
 from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
+from uploads import UploadInit, put_chunk, start_upload, take_upload
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command
 from wa_bridge import bridge, set_state as set_wa_state
 
@@ -730,20 +731,34 @@ async def send_message(conv_id: str, body: MessageCreate, user=Depends(approved_
     return await _deliver_text(conv, user, body.text, stored, job)
 
 
+@api.post("/uploads")
+async def upload_start(body: UploadInit, user=Depends(approved_user)):
+    return await start_upload(body, str(user["_id"]))
+
+
+@api.put("/uploads/{upload_id}/chunks/{index}")
+async def upload_chunk(upload_id: str, index: int, request: Request, user=Depends(approved_user)):
+    return await put_chunk(upload_id, index, await request.body(), str(user["_id"]))
+
+
 @api.post("/conversations/{conv_id}/attachments")
-async def send_attachment(conv_id: str, file: UploadFile = File(...), caption: str = Form(""),
-                          voice: bool = Form(False), seconds: int = Form(0), reply_to_id: Optional[str] = Form(None),
-                          user=Depends(approved_user)):
+async def send_attachment(conv_id: str, file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None),
+                          caption: str = Form(""), voice: bool = Form(False), seconds: int = Form(0),
+                          reply_to_id: Optional[str] = Form(None), user=Depends(approved_user)):
+    """Sends a file: small ones come in this request, big ones were sent before in chunks (upload_id)."""
     conv = await get_conv_or_404(conv_id)
     stored, job = await _reply_parts(conv, reply_to_id)
-    file.file.seek(0, 2)
-    size = file.file.tell()
-    file.file.seek(0)
-    if size > MAX_FILE_BYTES:
-        raise HTTPException(413, "Arquivo maior que 2 GB (limite do WhatsApp)")
-    filename = file.filename or "arquivo"
-    content_type = file.content_type
-    data = file.file
+    if upload_id:
+        data, filename, content_type = await take_upload(upload_id, str(user["_id"]))
+        voice = False
+    elif file:
+        file.file.seek(0, 2)
+        if file.file.tell() > MAX_FILE_BYTES:
+            raise HTTPException(413, "Arquivo maior que 2 GB (limite do WhatsApp)")
+        file.file.seek(0)
+        data, filename, content_type = file.file, file.filename or "arquivo", file.content_type
+    else:
+        raise HTTPException(400, "Nenhum arquivo enviado")
     if voice:
         raw = await file.read(MAX_VOICE_BYTES + 1)
         if len(raw) > MAX_VOICE_BYTES:
@@ -1206,6 +1221,9 @@ INDEXES: dict[str, list[IndexModel]] = {
     "sessions": [IndexModel([("token", ASCENDING)], unique=True, name="token_unique")],
     "events": [IndexModel([("expire_at", ASCENDING)], name="events_ttl", expireAfterSeconds=0),
                IndexModel([("ts", ASCENDING)], name="events_ts")],
+    "upload_chunks": [IndexModel([("created_at", ASCENDING)], name="chunks_ttl", expireAfterSeconds=86400),
+                      IndexModel([("upload_id", ASCENDING), ("index", ASCENDING)], name="chunks_upload")],
+    "uploads": [IndexModel([("created_at", ASCENDING)], name="uploads_ttl", expireAfterSeconds=86400)],
     "presence": [IndexModel([("expire_at", ASCENDING)], name="presence_ttl", expireAfterSeconds=0),
                  IndexModel([("conv_id", ASCENDING)], name="presence_conv")],
     "users": [IndexModel([("email", ASCENDING)], name="email_idx"),
