@@ -54,7 +54,8 @@ async def put_chunk(upload_id: str, index: int, data: bytes, expected: int) -> d
 async def take_upload(upload_id: str, user_id: str):
     """Reassembles a finished chunked upload into a temp file; returns (file, filename, content_type).
     Call finish_upload once the file is stored, or release_upload if storing failed."""
-    up = await db.uploads.find_one({"_id": upload_id, "user_id": user_id, "status": {"$ne": "claimed"}})
+    up = await db.uploads.find_one({"_id": upload_id, "user_id": user_id, "status": {"$ne": "claimed"},
+                                    "created_at": {"$gt": datetime.now(timezone.utc) - UPLOAD_TTL}})
     if not up:
         raise HTTPException(404, "Envio não encontrado ou expirado")
     if await db.upload_chunks.count_documents({"upload_id": upload_id}) != up["chunks"]:

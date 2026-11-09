@@ -1,0 +1,34 @@
+{
+  "summary": "Retest of the large-APK 'Invalid or expired session' bug on a slow link: FIXED. In a real browser (Chromium, CDP Network.emulateNetworkConditions uploadThroughput=110000 B/s, latency 150ms) a 9.5 MB TEST_slow.apk sent via document-input went POST /api/uploads 200 -> 10 chunk PUTs, all 200, about 10s each -> POST /attachments with upload_id 200. Took about 89s in total, longer than the 60s Clerk token life. The APK bubble (9.1 MB) appeared, the toast 'Arquivo enviado' showed, and no expired-session text appeared. 401 retry checked: the first POST /attachments was intercepted with a fake 401 and the app retried it automatically with a different (fresh) Bearer token, got 200 and showed the bubble. Size limits checked: a 1 MB file (exactly 1048576 bytes) went in one direct POST; 1048577 bytes went as POST /uploads + 2 chunks + POST attachments. Backend: the existing iteration25 suite passes 11/11. The new iteration26 suite passes 6/6: chunks need no Authorization, expired (>6h) -> 404, claimed -> 404, oversized streamed body -> 400 with nothing stored, 4 parallel claims -> exactly one 200 and three 404, chunks/upload doc deleted after success, forward of the uploaded APK works.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/conversations/{id}/attachments (take_upload)", "issue": "take_upload does not apply the 6h UPLOAD_TTL that chunk_target uses, so an upload whose chunks were all sent can still be claimed between 6h and 24h (when the Mongo TTL index removes it). The two checks don't match; low impact."},
+      {"endpoint": "uploads / upload_chunks collections", "issue": "Uploads that are started but never finished keep up to 2 GB of chunk data in MongoDB until the 24h TTL runs. 6 uploads and 2 chunks from earlier runs were still there (not created by this run). Consider a smaller TTL on chunks, or limiting how many open uploads one user can have."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat composer during chunked upload", "issues": ["Progress is capped at 99% during chunks, and the final POST (reassembly + storage) has no progress handler, so on large files the bar sits at 99% for a while. Acceptable, but a 'Processando…' label would help."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration25_chunked_uploads.py", "/app/backend/tests/test_iteration26_chunk_noauth.py", "/app/test_reports/pytest/iter26.xml", "/app/test_reports/pytest/iter26b.xml"],
+  "action_items": [
+    "Optional: add the UPLOAD_TTL created_at filter to take_upload so it matches chunk_target",
+    "Optional: lower the TTL for unfinished upload chunks, or cap open uploads per user"
+  ],
+  "critical_code_review_comments": [
+    "Unauthenticated chunk PUT depends only on the 128-bit random upload_id. That is acceptable, but anyone who has the id can overwrite chunks until the upload is claimed. Optionally bind chunks to a hash or size check at finish time.",
+    "release_upload only runs when save_file fails. If _deliver_file fails after finish_upload, the file is stored but no message is created. This is an edge case, not a regression.",
+    "The 401 interceptor retries once with skipCache:true and _freshToken stops loops. Verified in the browser."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration26_chunk_noauth.py"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% (slow APK, 401 retry, 1MB direct, 1MB+1 chunked)"},
+  "seed_data_creation": "TEST_ApkSlow conversation (UI run) and test-suite TEST_ convs, all deleted by id. Leftover TEST_UI24 Src / TEST_Up convs in the inbox are from earlier iterations, not this run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Refresh tokens: run seed_test_session.py, write ADMIN_TOKEN/MEMBER_TOKEN into /tmp/qa_tokens.env, then run both suites with -p no:randomly -n 0. Slow-network UI test: CDP emulateNetworkConditions uploadThroughput 110000 with a 9.5MB os.urandom buffer passed to set_input_files on [data-testid=document-input]; it takes about 95s. Voice note, reply_to and forward were covered at the API level only, not through the UI.",
+  "rca of the issue": "Before the fix, each chunk PUT needed a Clerk JWT, which expires after about 60s. On slow links the ingress buffers the whole chunk body before it reaches the backend, so the token could expire in transit -> 401. Fix: chunk PUTs are authorised by the upload_id (which is only issued to an authenticated user), and any 401 is retried once with a fresh token. Verified fixed."
+}

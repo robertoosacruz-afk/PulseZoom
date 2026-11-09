@@ -148,3 +148,4 @@
 - Upload aceita qualquer arquivo (APK incluído; botão Documento lista .apk/.apks/.xapk).
 - Responder: menu na bolha → barra de resposta; mensagem salva `reply_to`; no WhatsApp vai com ContextInfo (stanzaID/participant/quotedMessage). Respostas citadas recebidas do cliente também aparecem com a citação.
 - Encaminhar: POST /api/messages/{id}/forward {conversation_ids, phones} → cópia marcada `forwarded` (isForwarded no WhatsApp), sem assinatura; números novos abrem conversa.
+- Fix "sessão expirada" em arquivos grandes: arquivos >1 MB vão em partes de 1 MB (POST /api/uploads → PUT /api/uploads/{id}/chunks/{i} sem token, upload_id é a credencial, validade 6h → POST attachments com upload_id, reivindicação atômica). Axios refaz 1x com token novo em qualquer 401.
