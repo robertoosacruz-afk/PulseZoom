@@ -5,6 +5,7 @@ from io import BytesIO
 
 from fastapi import APIRouter, HTTPException
 from PIL import Image, ImageSequence
+from pydantic import BaseModel, Field
 
 from core import db, new_id, now_iso
 from storage import drop_file, save_file
@@ -15,6 +16,7 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_ZIP_TOTAL = 300 * 1024 * 1024
 MAX_PER_BATCH = 300
 MAX_FRAMES = 120
+DEFAULT_PACK = "Geral"
 
 
 def _frame(f: Image.Image) -> Image.Image:
@@ -74,7 +76,22 @@ def expand(name: str, data: bytes) -> tuple[list[tuple[str, bytes]], int]:
 
 def sticker_out(d: dict) -> dict:
     return {"id": d["_id"], "name": d.get("name"), "file_id": d["file_id"], "animated": d.get("animated", False),
+            "pack": d.get("pack") or DEFAULT_PACK, "use_count": d.get("use_count", 0),
             "created_by_name": d.get("created_by_name"), "created_at": d.get("created_at")}
+
+
+class MoveBody(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=MAX_PER_BATCH)
+    pack: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/move")
+async def move_stickers(body: MoveBody):
+    pack = body.pack.strip()
+    if not pack:
+        raise HTTPException(422, "Informe o nome da pasta")
+    r = await db.stickers.update_many({"_id": {"$in": body.ids}}, {"$set": {"pack": pack}})
+    return {"moved": r.modified_count, "pack": pack}
 
 
 async def add_stickers(files: list[tuple[str, bytes]], user: dict) -> dict:
@@ -94,7 +111,7 @@ async def add_stickers(files: list[tuple[str, bytes]], user: dict) -> dict:
             continue
         base = name.rsplit(".", 1)[0][:80] or "figurinha"
         att = await save_file(webp, base + ".webp", "image/webp", uploaded_by=str(user["_id"]))
-        doc = {"_id": new_id(), "name": base, "file_id": att["file_id"], "animated": animated,
+        doc = {"_id": new_id(), "name": base, "file_id": att["file_id"], "animated": animated, "pack": DEFAULT_PACK, "use_count": 0,
                "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso()}
         await db.stickers.insert_one(doc)
         added.append(sticker_out(doc))

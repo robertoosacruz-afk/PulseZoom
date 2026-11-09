@@ -61,6 +61,12 @@ def due_buckets(view: dict | None) -> set[str]:
     return out
 
 
+def due_soon_or_late(view: dict | None, days: int = 7) -> bool:
+    """Late, or due (original or rescheduled date) within the next `days` days."""
+    if not view:
+        return False
+    return view["status"] == "late" or 0 <= (date.fromisoformat(view["shown_date"]) - _today()).days <= days
+
 async def attach_billing(convs: list[dict]) -> list[dict]:
     """Puts each conversation's billing (stored on the contact, or on the chat when it has no phone) on it."""
     keys = [c["phone_key"] for c in convs if c.get("phone_key")]

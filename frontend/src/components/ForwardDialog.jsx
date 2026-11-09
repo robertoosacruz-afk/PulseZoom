@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Forward, Loader2, Plus, Search, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -27,7 +28,8 @@ const ChatRow = ({ c, checked, onToggle }) => (
 );
 
 // Pick chats (or type new numbers) to forward a message, photo, video or file to.
-export const ForwardDialog = ({ message, onOpenChange, currentId, onDone, sendUrl, title = "Encaminhar mensagem", description = 'Vai marcada como "Encaminhada" no WhatsApp.', actionLabel = "Encaminhar" }) => {
+export const ForwardDialog = ({ message, onOpenChange, currentId, onDone, sendUrl, withCaption, title = "Encaminhar mensagem", description = 'Vai marcada como "Encaminhada" no WhatsApp.', actionLabel = "Encaminhar" }) => {
+  const [caption, setCaption] = useState("");
   const [search, setSearch] = useState("");
   const [chats, setChats] = useState([]);
   const [picked, setPicked] = useState({});
@@ -36,7 +38,7 @@ export const ForwardDialog = ({ message, onOpenChange, currentId, onDone, sendUr
   const [sending, setSending] = useState(false);
   const open = !!message;
 
-  useEffect(() => { if (!open) { setSearch(""); setPicked({}); setPhones([]); setPhone(""); } }, [open]);
+  useEffect(() => { if (!open) { setSearch(""); setPicked({}); setPhones([]); setPhone(""); setCaption(""); } }, [open]);
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => fetchChats(search).then((list) => setChats(list.filter((c) => c.id !== currentId))).catch(() => {}), 250);
@@ -53,7 +55,7 @@ export const ForwardDialog = ({ message, onOpenChange, currentId, onDone, sendUr
   const send = async () => {
     setSending(true);
     try {
-      const r = await api.post(sendUrl || `/messages/${message.id}/forward`, { conversation_ids: ids, phones });
+      const r = await api.post(sendUrl || `/messages/${message.id}/forward`, { conversation_ids: ids, phones, ...(withCaption ? { caption } : {}) });
       const failed = r.data.sent.filter((x) => x.delivery === "failed").length;
       if (failed) toast.error(`${failed} encaminhamento(s) não entregue(s) — o WhatsApp está conectado?`);
       else toast.success(`Enviado para ${r.data.sent.length} conversa(s)`);
@@ -94,6 +96,10 @@ export const ForwardDialog = ({ message, onOpenChange, currentId, onDone, sendUr
           {chats.map((c) => <ChatRow key={c.id} c={c} checked={!!picked[c.id]} onToggle={(v) => setPicked((p) => ({ ...p, [c.id]: !!v }))} />)}
           {chats.length === 0 && <p className="text-xs text-slate-500 px-2 py-3">Nenhuma conversa encontrada.</p>}
         </div>
+        {withCaption && (
+          <Textarea data-testid="forward-caption-input" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={1000} rows={2}
+            placeholder="Mensagem junto com a imagem (opcional)" className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
+        )}
         <Button data-testid="forward-send-btn" disabled={sending || (!ids.length && !phones.length)} onClick={send}
           className="w-full bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Forward className="h-4 w-4 mr-1.5" />}

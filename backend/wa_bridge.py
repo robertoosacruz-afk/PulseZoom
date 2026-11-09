@@ -310,7 +310,7 @@ class WhatsAppBridge:
     async def _drain_outbox(self) -> None:
         while self.connected:
             job = await db.wa_outbox.find_one_and_update(
-                {"status": "queued"}, {"$set": {"status": "sending", "pod": POD_ID}}, sort=[("created_at", 1)])
+                {"status": "queued", "created_at": {"$lte": now_iso()}}, {"$set": {"status": "sending", "pod": POD_ID}}, sort=[("created_at", 1)])
             if not job:
                 return
             sent_id = None

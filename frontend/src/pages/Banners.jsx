@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Download, ImageIcon, Plus, Send, Trash2 } from "lucide-react";
+import { Download, ImageIcon, Megaphone, Plus, Send, Trash2 } from "lucide-react";
+import { BroadcastDialog } from "@/components/BroadcastDialog";
 import { toast } from "sonner";
 import { BannerFormDialog } from "@/components/BannerFormDialog";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { downloadMedia } from "@/lib/downloadMedia";
 
-const BannerCard = ({ b, onSend, onDelete }) => {
+const BannerCard = ({ b, onSend, onDelete, onBroadcast }) => {
   const download = () => downloadMedia(b.image.file_id, b.image.filename).catch(() => toast.error("Não foi possível baixar"));
   return (
     <div data-testid={`banner-card-${b.id}`} className="group rounded-xl border border-white/[0.06] bg-[#0E121B] overflow-hidden flex flex-col">
@@ -22,6 +23,8 @@ const BannerCard = ({ b, onSend, onDelete }) => {
           <Button data-testid={`banner-send-${b.id}`} size="sm" onClick={() => onSend(b)} className="h-8 flex-1 bg-emerald-500 hover:bg-emerald-400 text-emerald-950"><Send className="h-3.5 w-3.5 mr-1" /> Enviar</Button>
           <Button data-testid={`banner-delete-${b.id}`} size="icon" variant="ghost" onClick={() => onDelete(b)} className="h-8 w-8 text-slate-400 hover:text-rose-400"><Trash2 className="h-3.5 w-3.5" /></Button>
         </div>
+        <Button data-testid={`banner-broadcast-${b.id}`} size="sm" variant="outline" onClick={() => onBroadcast(b)}
+          className="h-8 bg-transparent border-amber-500/30 text-amber-300 hover:bg-amber-500/10 hover:text-amber-200"><Megaphone className="h-3.5 w-3.5 mr-1" /> Enviar em massa (vencimentos)</Button>
       </div>
     </div>
   );
@@ -31,6 +34,7 @@ export default function Banners() {
   const [items, setItems] = useState([]);
   const [formOpen, setFormOpen] = useState(false);
   const [sending, setSending] = useState(null);
+  const [broadcast, setBroadcast] = useState(null);
   const load = () => api.get("/banners").then((r) => setItems(r.data));
   useEffect(() => { load(); }, []);
 
@@ -51,13 +55,14 @@ export default function Banners() {
           <Button data-testid="banner-new-btn" onClick={() => setFormOpen(true)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950"><Plus className="h-4 w-4 mr-1" /> Novo banner</Button>
         </div>
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((b) => <BannerCard key={b.id} b={b} onSend={setSending} onDelete={remove} />)}
+          {items.map((b) => <BannerCard key={b.id} b={b} onSend={setSending} onDelete={remove} onBroadcast={setBroadcast} />)}
         </div>
         {items.length === 0 && <p data-testid="banners-empty" className="text-sm text-slate-500 py-16 text-center">Nenhum banner ainda. Clique em "Novo banner".</p>}
       </div>
       <BannerFormDialog open={formOpen} onOpenChange={setFormOpen} onSaved={load} />
       <ForwardDialog message={sending} onOpenChange={(o) => !o && setSending(null)}
-        sendUrl={sending && `/banners/${sending.id}/send`} title="Enviar banner" description="Vai como imagem, com sua assinatura." actionLabel="Enviar" />
+        sendUrl={sending && `/banners/${sending.id}/send`} withCaption title="Enviar banner" description="Vai como imagem, com sua assinatura." actionLabel="Enviar" />
+      <BroadcastDialog banner={broadcast} onOpenChange={(o) => !o && setBroadcast(null)} />
     </div>
   );
 }

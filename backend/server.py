@@ -37,7 +37,7 @@ from clerk_auth import clerk_router, require_user
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, init_storage, open_stream, save_file, MAX_FILE_BYTES
-from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
+from billing import DUE_FILTERS, attach_billing, due_buckets, due_soon_or_late, router as billing_router
 from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
 from lessons import LessonIn, create_lesson, router as lessons_router
 from stickers import MAX_PER_BATCH, add_stickers, router as stickers_router
@@ -906,7 +906,7 @@ async def sticker_add(files: List[UploadFile] = File(default=[]), upload_id: Opt
 @api.post("/conversations/{conv_id}/sticker")
 async def send_sticker(conv_id: str, body: StickerSend, user=Depends(approved_user)):
     conv = await get_conv_or_404(conv_id)
-    st = await db.stickers.find_one({"_id": body.sticker_id})
+    st = await db.stickers.find_one_and_update({"_id": body.sticker_id}, {"$inc": {"use_count": 1}, "$set": {"last_used_at": now_iso()}})
     rec = st and await db.files.find_one({"_id": st["file_id"], "is_deleted": False})
     if not rec:
         raise HTTPException(404, "Figurinha não encontrada")
@@ -939,6 +939,39 @@ async def banner_send(banner_id: str, body: BannerSend, user=Depends(approved_us
         msg = await _deliver_file(conv, user, body.caption.strip(), b["image"], {}, {})
         sent.append({"conversation_id": conv["_id"], "message_id": msg["id"], "delivery": msg["delivery"]})
     return {"sent": sent}
+
+
+class BroadcastBody(BaseModel):
+    caption: str = Field(default="", max_length=1000)
+
+
+async def _due_audience() -> list[dict]:
+    """Customer chats that are late or due within 7 days."""
+    convs = await db.conversations.find({"is_group": {"$ne": True}, "customer_jid": {"$nin": [None, ""]}}).to_list(20000)
+    return [c for c in await attach_billing(convs) if due_soon_or_late(c["billing"])]
+
+
+@api.get("/banners/audience")
+async def banner_audience():
+    convs = await _due_audience()
+    return {"count": len(convs), "items": [{"id": c["_id"], "name": c.get("customer_name"), "status": c["billing"]["status"],
+                                            "date": c["billing"]["shown_date"]} for c in convs]}
+
+
+@api.post("/banners/{banner_id}/broadcast")
+async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(approved_user)):
+    """Queues the banner to every late / due-soon customer, one at a time 5-10 s apart."""
+    b = await get_banner(banner_id)
+    if not await wa_paired():
+        raise HTTPException(400, "Conecte o WhatsApp antes de enviar em massa")
+    convs = await _due_audience()
+    if not convs:
+        raise HTTPException(400, "Nenhum cliente vencido ou com vencimento nos próximos 7 dias")
+    at = datetime.now(timezone.utc)
+    for conv in convs:
+        await _deliver_file(conv, user, body.caption.strip(), b["image"], {"broadcast": True}, {"created_at": at.isoformat()})
+        at += timedelta(milliseconds=5000 + secrets.randbelow(5001))
+    return {"queued": len(convs), "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
 
 
 INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}
