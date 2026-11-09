@@ -25,16 +25,18 @@ export default function Lessons() {
 
   const remove = async (l) => {
     if (!window.confirm(`Excluir a aula "${l.title}"?`)) return;
-    await api.delete(`/lessons/${l.id}`);
-    toast.success("Aula excluída");
-    setActive(null);
-    load();
+    try {
+      await api.delete(`/lessons/${l.id}`);
+      toast.success("Aula excluída");
+      setActive(null);
+      load();
+    } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível excluir a aula"); }
   };
 
   return (
     <div data-testid="lessons-page" className="h-full flex">
       <aside className={`${active ? "hidden md:flex" : "flex"} w-full md:w-72 shrink-0 flex-col border-r border-white/[0.06] p-3 gap-2`}>
-        <div className="flex items-center justify-between px-1 py-1">
+        <div className="flex items-center justify-between gap-3 px-1 py-1">
           <h1 className="text-lg font-semibold inline-flex items-center gap-2"><GraduationCap className="h-5 w-5 text-emerald-300" /> Treinamentos</h1>
           <Button data-testid="lesson-new-btn" size="sm" onClick={() => setForm({ open: true, lesson: null })} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950"><Plus className="h-4 w-4 mr-1" /> Nova aula</Button>
         </div>

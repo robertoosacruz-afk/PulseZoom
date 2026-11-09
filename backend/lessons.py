@@ -35,12 +35,19 @@ class LessonIn(BaseModel):
     def links(cls, v: str | None) -> str | None:
         return _url(v)
 
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Informe o título da aula")
+        return v.strip()
+
     @field_validator("pdf_file")
     @classmethod
     def only_pdf(cls, v: dict | None) -> dict | None:
-        if v and not (v.get("file_id") and (v.get("content_type") or "").startswith("application/pdf")):
+        if v and not v.get("file_id"):
             raise ValueError("Envie um arquivo PDF")
-        return v and {k: v[k] for k in ("file_id", "filename", "content_type", "size") if k in v}
+        return v
 
 
 def lesson_out(d: dict) -> dict:
@@ -48,9 +55,20 @@ def lesson_out(d: dict) -> dict:
                                                      "created_by_name", "updated_at", "created_at")}}
 
 
-def _fields(body: LessonIn) -> dict:
-    return {**body.model_dump(), "content": nh3.clean(body.content, tags=ALLOWED_TAGS,
-                                                       url_schemes={"http", "https", "mailto"}), "updated_at": now_iso()}
+async def _pdf_record(pdf: dict | None) -> dict | None:
+    """The stored PDF a lesson points at, taken from our own file records (never trusted from the client)."""
+    if not pdf:
+        return None
+    f = await db.files.find_one({"_id": pdf["file_id"], "is_deleted": False, "content_type": "application/pdf"})
+    if not f:
+        raise HTTPException(400, "Envie um arquivo PDF")
+    return {"file_id": f["_id"], "filename": f["filename"], "content_type": f["content_type"], "size": f.get("size")}
+
+
+async def _fields(body: LessonIn) -> dict:
+    content = nh3.clean(body.content, tags=ALLOWED_TAGS, url_schemes={"http", "https", "mailto"},
+                        set_tag_attribute_values={"a": {"target": "_blank"}})
+    return {**body.model_dump(), "content": content, "pdf_file": await _pdf_record(body.pdf_file), "updated_at": now_iso()}
 
 
 @router.get("")
@@ -67,7 +85,7 @@ async def get_lesson(lesson_id: str):
 
 
 async def create_lesson(body: LessonIn, user: dict) -> dict:
-    doc = {"_id": new_id(), **_fields(body), "created_by": str(user["_id"]),
+    doc = {"_id": new_id(), **(await _fields(body)), "created_by": str(user["_id"]),
            "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso()}
     await db.lessons.insert_one(doc)
     return lesson_out(doc)
@@ -75,7 +93,7 @@ async def create_lesson(body: LessonIn, user: dict) -> dict:
 
 @router.put("/{lesson_id}")
 async def update_lesson(lesson_id: str, body: LessonIn):
-    r = await db.lessons.find_one_and_update({"_id": lesson_id}, {"$set": _fields(body)}, return_document=True)
+    r = await db.lessons.find_one_and_update({"_id": lesson_id}, {"$set": await _fields(body)}, return_document=True)
     if not r:
         raise HTTPException(404, "Aula não encontrada")
     return lesson_out(r)

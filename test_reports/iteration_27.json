@@ -1,0 +1,39 @@
+{
+  "summary": "Tested the Treinamentos (training lessons) feature end to end. BACKEND: the new suite test_iteration27_lessons.py passes 13/13. It covers: 401 without a token; full CRUD done by a MEMBER (non-admin); 404 for unknown ids; HTML cleaning (h2/strong/em/ul/li/blockquote/https links kept; script/img/onerror/onclick/javascript:/iframe removed); 422 for an invalid video_url or pdf_url, an empty title or a title over 150 chars, and a pdf_file with a wrong content_type or no file_id; PDF upload sent directly and in chunks (/api/uploads + chunks + POST /lessons/pdf with upload_id; the upload doc is removed afterwards); non-PDF bytes rejected with 400 'O arquivo não é um PDF' (direct and chunked); /api/media/<id> serves the PDF inline as application/pdf. FRONTEND (Playwright, 1920 and 390 px, member and admin logged in by ticket): nav-lessons goes to /treinamentos. lesson-form: the rich editor toolbar (Título, Negrito, Lista) produces h2/b/ul. A PDF upload attaches the file and disables the URL field; remove clears it and enables the URL field again. Save shows the toast 'Aula salva' and opens the lesson. lesson-view children are exactly [lesson-title, lesson-video, lesson-content, lesson-pdf]. Video embeds: YouTube watch -> /embed/dQw4w9WgXcQ, shorts -> /embed/<id>, Vimeo -> player.vimeo.com/video/<id>, .mp4 -> native <video>; no link -> 'Aula sem vídeo'; no content -> 'Sem explicação para esta aula.'; no PDF -> the PDF section is hidden. The PDF viewer iframe loads /api/media/<id>: a fetch with the cookie returns 200 application/pdf. Headless Chromium shows a blank white box for PDFs, so the rendered PDF could not be checked by eye. A 1.6 MB PDF goes through the chunked path. A fake PDF shows the toast 'O arquivo não é um PDF'. An invalid link shows 'Link inválido' and the form stays open. Edit fills in every field, including the rich HTML, and saving the changes (title, Vimeo link, PDF file swapped for a link) shows the new values. The data is still there after a reload. Delete asks for confirmation, removes the lesson and shows 'Escolha uma aula na lista.' Mobile 390 px: the list shows first; opening a lesson hides the list and shows lesson-back-btn; no horizontal scroll (scrollWidth 390 = clientWidth); video ratio 1.778; the PDF viewer is hidden while Abrir/Baixar stay visible; the back button returns to the list; the form fits the screen.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST/PUT /api/lessons (pdf_file)", "issue": "pdf_file is trusted as the client sends it. The server checks only that file_id is present and that the client-supplied content_type starts with application/pdf. A lesson can therefore point at a file_id that does not exist (the viewer shows a 404) or at any other stored media file (checked: a text/plain WhatsApp file was accepted with 200). Fix: look up db.files by file_id, require content_type application/pdf, and build pdf_file from that record (filename/size/content_type) instead of from the client."},
+      {"endpoint": "POST /api/lessons", "issue": "A title of only spaces ('   ') is accepted (min_length counts the spaces). Strip the title before validating. The frontend blocks this already, so this is only an API gap."},
+      {"endpoint": "PUT/DELETE /api/lessons", "issue": "Replacing or removing an uploaded PDF, or deleting a lesson, leaves the old file in storage and in db.files (orphaned). Low impact."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Delete lesson", "issue": "remove() in Lessons.jsx has no try/catch. If DELETE fails, no error toast appears and the promise rejection is unhandled.", "affected_selectors": ["[data-testid=lesson-delete-btn]"]}
+    ],
+    "design_issues": [
+      {"screen": "Treinamentos list header (desktop, w-72 column)", "issues": ["The title 'Treinamentos' and the 'Nova aula' button have no gap between them; it looks tight."]},
+      {"screen": "Lesson content", "issues": ["Links in the rich text open in the same tab, which leaves the app (nh3 drops target). Consider opening them in a new tab with target=_blank."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration27_lessons.py", "/app/test_reports/pytest/pytest_iter27.xml"],
+  "action_items": [
+    "LOW: check pdf_file on the server against db.files (it must exist and be application/pdf) and rebuild the attachment from that record",
+    "LOW: strip the lesson title before validating it",
+    "LOW: add try/catch and an error toast to Lessons.jsx remove()",
+    "OPTIONAL: soft-delete orphaned lesson PDFs; add a gap between the list header and the button; open content links in a new tab"
+  ],
+  "critical_code_review_comments": [
+    "lessons.py only_pdf validator trusts the client's content_type and file_id (see minor issue above)",
+    "The PDF viewer iframe depends on the Clerk __session cookie, because /api/media needs auth and an iframe cannot send a Bearer token. This works in preview (same origin). It would break if the API and the frontend ever ran on different domains.",
+    "embedOf falls back to putting any unknown URL in an iframe. That is acceptable, but many sites block framing (X-Frame-Options), which shows a blank player."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration27_lessons.py"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "None kept. The TEST_ lessons created by tests and UI runs were deleted by id. The 'TEST Aula 1' lesson created by the main agent was left in place. A few TEST_*.pdf files are left in storage/db.files.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run seed_test_session.py, then write the tokens to /tmp/qa_tokens.env (ADMIN_TOKEN/MEMBER_TOKEN/..._TICKET). The iteration27 tests read that file. Tickets are single-use: re-seed before each browser run. Headless Chromium cannot render the PDF iframe (blank white box), so check the src with fetch instead."
+}
