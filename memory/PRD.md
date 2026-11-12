@@ -182,3 +182,9 @@
 - Envio em massa: painel de progresso (enviados, falhas, restantes) com Pausar/Continuar/Cancelar (db.broadcasts; jobs com broadcast_id)
 - Legenda personalizada: {primeiro_nome}, {nome}, {vencimento} com prévia
 - Player de áudio com barra para avançar/retroceder, ±10 s e velocidade 1x/1,5x/2x
+
+## Iteração 32 (jun/2026) — Visualizar documentos
+- PDF abre dentro do app (leitor próprio react-pdf 7.7/pdfjs 3.11, worker em public/pdf.worker.min.js): páginas roláveis, "Página x de n", zoom, baixar; botão voltar do celular fecha
+- Outros arquivos (APK, Word, Excel, ZIP): tocar abre tela com nome, tamanho, tipo e "Baixar arquivo"; seta no balão baixa direto
+- Material PDF das aulas (Treinamentos) também abre no leitor do app
+- Base comum: MediaOverlay + useBackClose (foto, PDF, arquivo)
