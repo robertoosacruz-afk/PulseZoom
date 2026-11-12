@@ -42,6 +42,7 @@ from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_
 from lessons import LessonIn, create_lesson, router as lessons_router
 from stickers import MAX_PER_BATCH, add_stickers, router as stickers_router
 from banners import create_banner, get_banner, router as banners_router
+from broadcasts import personalize, router as broadcasts_router, spacing, start_broadcast
 from io import BytesIO
 from PIL import Image
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command, enqueue_action
@@ -637,7 +638,10 @@ DELETE_WINDOW = timedelta(hours=48)
 
 
 class EditBody(BaseModel):
-    text: str = Field(min_length=1, max_length=4096)
+    text: str = Field(max_length=4096)
+
+
+CAPTION_KINDS = ("image", "video", "document")
 
 
 async def _own_sent_message(message_id: str, window: timedelta, verb: str) -> dict:
@@ -676,10 +680,11 @@ async def _wa_text(msg: dict, user: dict, text: str) -> str:
 async def edit_message(message_id: str, body: EditBody, user=Depends(approved_user)):
     """Fixes the text of a sent text message (also on the customer's WhatsApp)."""
     msg = await _own_sent_message(message_id, EDIT_WINDOW, "editar")
-    if msg.get("attachment") or msg.get("contact"):
-        raise HTTPException(400, "Só dá para editar mensagens de texto")
+    att = msg.get("attachment")
+    if msg.get("contact") or (att and (att.get("sticker") or att.get("kind") not in CAPTION_KINDS)):
+        raise HTTPException(400, "Só dá para editar textos e legendas de fotos, vídeos e documentos")
     text = body.text.strip()
-    if not text:
+    if not text and not att:
         raise HTTPException(422, "A mensagem não pode ficar vazia")
     conv = await get_conv_or_404(msg["conversation_id"])
     await _in_flight(message_id)
@@ -691,7 +696,8 @@ async def edit_message(message_id: str, body: EditBody, user=Depends(approved_us
         if not await wa_paired():
             raise HTTPException(409, "O WhatsApp não está conectado")
         patch["edit_delivery"] = "queued"
-        await enqueue_action(conv["_id"], message_id, conv["customer_jid"], "edit", msg["wa_id"], wa_text)
+        await enqueue_action(conv["_id"], message_id, conv["customer_jid"], "edit", msg["wa_id"], wa_text,
+                             att.get("kind") if att else None)
     await db.messages.update_one({"_id": message_id}, {"$set": patch})
     await _sync_copies(conv["_id"], message_id, text, {"text": text[:300]})
     await notify(conv["_id"], "delivery")
@@ -1054,22 +1060,21 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
     b = await get_banner(banner_id)
     if not await wa_paired():
         raise HTTPException(400, "Conecte o WhatsApp antes de enviar em massa")
-    if await db.wa_outbox.find_one({"broadcast_id": banner_id, "status": {"$in": ["queued", "sending"]}}, {"_id": 1}):
-        raise HTTPException(409, "Este banner já está sendo enviado em massa. Aguarde terminar.")
     convs = await _due_audience()
     if not convs:
         raise HTTPException(400, "Nenhum cliente vencido ou com vencimento nos próximos 7 dias")
-    at, seen, queued = datetime.now(timezone.utc), set(), 0
+    at, seen, targets = datetime.now(timezone.utc), set(), []
     for conv in convs:
         key = conv.get("phone_key") or conv["customer_jid"]
-        if key in seen:
-            continue
-        seen.add(key)
-        await _deliver_file(conv, user, body.caption.strip(), b["image"], {"broadcast": True},
-                            {"created_at": at.isoformat(), "broadcast_id": banner_id})
-        queued += 1
-        at += timedelta(milliseconds=5000 + secrets.randbelow(5001))
-    return {"queued": queued, "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
+        if key not in seen:
+            seen.add(key)
+            targets.append(conv)
+    bc = await start_broadcast(b, len(targets), body.caption.strip(), user)
+    for conv in targets:
+        await _deliver_file(conv, user, personalize(bc["caption"], conv), b["image"], {"broadcast": True},
+                            {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
+        at += spacing()
+    return {"queued": len(targets), "broadcast_id": bc["_id"], "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
 
 
 INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}
@@ -1642,6 +1647,7 @@ app.include_router(billing_router, prefix="/api", dependencies=[Depends(approved
 app.include_router(lessons_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(stickers_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(banners_router, prefix="/api", dependencies=[Depends(approved_user)])
+app.include_router(broadcasts_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(backups_router, prefix="/api", dependencies=[Depends(admin_user)])
 app.include_router(cron_router)
 

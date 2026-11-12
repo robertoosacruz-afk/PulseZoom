@@ -26,6 +26,7 @@ async def enqueue_command(cmd: str, **extra) -> None:
     await db.wa_commands.insert_one({"_id": uuid.uuid4().hex, "cmd": cmd, "status": "queued", "created_at": now_iso(), **extra})
 
 
-async def enqueue_action(conv_id: str, message_id: str, jid: str, action: str, target_wa_id: str, text: str = "") -> None:
+async def enqueue_action(conv_id: str, message_id: str, jid: str, action: str, target_wa_id: str, text: str = "",
+                         media_kind: str | None = None) -> None:
     """Edit ("edit") or delete for everyone ("revoke") a message already on WhatsApp."""
-    await _queue(conv_id, message_id, jid, action=action, target_wa_id=target_wa_id, text=text)
+    await _queue(conv_id, message_id, jid, action=action, target_wa_id=target_wa_id, text=text, media_kind=media_kind)

@@ -118,12 +118,20 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
   if (m.author === "customer")
     return (
       <div className="group flex justify-start items-start gap-1">
-        <div className={`${m.attachment?.sticker ? "bg-transparent border-transparent" : "bg-[#1A2130] border-white/[0.05] shadow-sm"}${ring} text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%] border`}>
+        <div className={`${m.customer_deleted ? "bg-rose-950/30 border-rose-500/25" : m.attachment?.sticker ? "bg-transparent border-transparent" : "bg-[#1A2130] border-white/[0.05] shadow-sm"}${ring} text-slate-100 rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%] border`}>
           {group && <p data-testid="group-sender-name" className="text-[11px] font-semibold text-sky-300 mb-0.5">{m.author_name}</p>}
+          {m.customer_deleted && (
+            <p data-testid={`msg-customer-deleted-${m.id}`} className="text-[10px] font-medium text-rose-300 mb-1 inline-flex items-center gap-1">
+              <Ban className="h-3 w-3" /> Apagada pelo cliente · só a equipe vê
+            </p>
+          )}
           {m.forwarded && <ForwardedTag />}
           {m.reply_to && <ReplyQuote q={m.reply_to} onJump={jump} />}
           <Body m={m} hl={hl} onOpenContact={onOpenContact} />
-          <Time at={m.created_at} className="text-slate-500" />
+          <div className="flex items-center gap-1">
+            {m.edited && <span data-testid={`msg-edited-${m.id}`} className="text-[10px] italic text-slate-500">Editada</span>}
+            <Time at={m.created_at} className="text-slate-500" />
+          </div>
         </div>
         <MessageActions m={m} onReply={onReply} onForward={onForward} />
       </div>

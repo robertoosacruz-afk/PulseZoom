@@ -16,11 +16,14 @@ from neonize.aioze.client import NewAClient
 from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv, ReceiptEv
 from neonize.proto.Neonize_pb2 import Receipt
 from neonize.proto.Neonize_pb2 import JID
-from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, ContactMessage, ContextInfo, ExtendedTextMessage, Message
+from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
+    AudioMessage, ContactMessage, ContextInfo, DocumentMessage, ExtendedTextMessage, ImageMessage, Message, ProtocolMessage,
+    VideoMessage,
+)
 from neonize.utils import gen_vcard
 from neonize.utils.enum import MediaType
 
-from automation import Inbound, get_settings, ingest_customer_message, store_system_message
+from automation import Inbound, apply_remote_change, get_settings, ingest_customer_message, store_system_message
 from contacts import import_entries
 from core import db, now_iso
 from realtime import notify
@@ -98,6 +101,17 @@ def extract_media(m):
     if m.HasField("stickerMessage"):
         return "image", "figurinha.webp", "image/webp", ""
     return None
+
+
+def _edited(kind: str | None, text: str) -> Message:
+    """New content for an edit: plain text, or the caption of a photo / video / document."""
+    if kind == "image":
+        return Message(imageMessage=ImageMessage(caption=text))
+    if kind == "video":
+        return Message(videoMessage=VideoMessage(caption=text))
+    if kind == "document":
+        return Message(documentMessage=DocumentMessage(caption=text))
+    return Message(conversation=text)
 
 
 class WhatsAppBridge:
@@ -342,7 +356,7 @@ class WhatsAppBridge:
         """Edits the text of, or deletes for everyone, a message we already sent."""
         chat = make_jid(job["jid"])
         if job["action"] == "edit":
-            resp = await self.client.edit_message(chat, job["target_wa_id"], Message(conversation=job["text"]))
+            resp = await self.client.edit_message(chat, job["target_wa_id"], _edited(job.get("media_kind"), job["text"]))
         else:
             me = await self.client.get_me()
             resp = await self.client.revoke_message(chat, me.JID, job["target_wa_id"])
@@ -582,6 +596,8 @@ class WhatsAppBridge:
         if ev.Info.MessageSource.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
+            if await self._apply_protocol(ev.Message):
+                return
             text, attachment, contact = await self._read_content(c, ev.Message)
             if not text and not attachment:
                 return
@@ -591,6 +607,23 @@ class WhatsAppBridge:
                 await self._send_auto(conv_id, msg.jid, auto_reply)
         except Exception:
             log.exception("failed to ingest WhatsApp message")
+
+    @staticmethod
+    async def _apply_protocol(m: Message) -> bool:
+        """Handles edits / deletes-for-everyone; True when the event was such a control message."""
+        if m.HasField("editedMessage"):
+            m = m.editedMessage.message
+        if not m.HasField("protocolMessage"):
+            return False
+        p = m.protocolMessage
+        if p.type == ProtocolMessage.REVOKE:
+            await apply_remote_change(p.key.ID, None)
+        elif p.type == ProtocolMessage.MESSAGE_EDIT:
+            e = p.editedMessage
+            text = (e.conversation or e.extendedTextMessage.text or e.imageMessage.caption
+                    or e.videoMessage.caption or e.documentMessage.caption)
+            await apply_remote_change(p.key.ID, text)
+        return True
 
     async def _on_call(self, c, ev: CallOfferEv) -> None:
         settings = await get_settings()

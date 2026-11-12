@@ -1,4 +1,5 @@
 import copy
+import re
 from dataclasses import dataclass
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -231,3 +232,24 @@ async def store_system_message(conv_id: str, text: str, author: str = "bot", del
     if author == "bot":
         await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_message": text, "last_message_at": created}})
     await notify(conv_id, "message", author)
+
+
+SIGNATURE_PREFIX = re.compile(r"^\*[^*\n]{1,80} \| [^*\n]{1,40}:\*\n?")
+
+
+async def apply_remote_change(wa_id: str, new_text: str | None) -> None:
+    """A message was edited (new_text) or deleted for everyone (None) on WhatsApp itself."""
+    msg = await db.messages.find_one({"wa_id": wa_id})
+    if not msg or msg.get("deleted"):
+        return
+    if new_text is not None:
+        text = SIGNATURE_PREFIX.sub("", new_text, count=1)
+        if text == msg.get("text"):
+            return
+        patch = {"text": text, "edited": True, "edited_at": now_iso()}
+    elif msg.get("author") == "customer":
+        patch = {"customer_deleted": True, "deleted_at": now_iso()}
+    else:
+        patch = {"deleted": True, "deleted_at": now_iso(), "text": ""}
+    await db.messages.update_one({"_id": msg["_id"]}, {"$set": patch})
+    await notify(msg["conversation_id"], "delivery")

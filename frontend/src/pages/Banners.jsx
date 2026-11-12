@@ -3,6 +3,7 @@ import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Download, ImageIcon, Megaphone, Plus, Send, Trash2 } from "lucide-react";
 import { BroadcastDialog } from "@/components/BroadcastDialog";
+import { BroadcastProgress } from "@/components/BroadcastProgress";
 import { toast } from "sonner";
 import { BannerFormDialog } from "@/components/BannerFormDialog";
 import { ForwardDialog } from "@/components/ForwardDialog";
@@ -35,6 +36,7 @@ export default function Banners() {
   const [formOpen, setFormOpen] = useState(false);
   const [sending, setSending] = useState(null);
   const [broadcast, setBroadcast] = useState(null);
+  const [progressKey, setProgressKey] = useState(0);
   const load = () => api.get("/banners").then((r) => setItems(r.data));
   useEffect(() => { load(); }, []);
 
@@ -54,6 +56,7 @@ export default function Banners() {
           </div>
           <Button data-testid="banner-new-btn" onClick={() => setFormOpen(true)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950"><Plus className="h-4 w-4 mr-1" /> Novo banner</Button>
         </div>
+        <BroadcastProgress refreshKey={progressKey} />
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((b) => <BannerCard key={b.id} b={b} onSend={setSending} onDelete={remove} onBroadcast={setBroadcast} />)}
         </div>
@@ -62,7 +65,7 @@ export default function Banners() {
       <BannerFormDialog open={formOpen} onOpenChange={setFormOpen} onSaved={load} />
       <ForwardDialog message={sending} onOpenChange={(o) => !o && setSending(null)}
         sendUrl={sending && `/banners/${sending.id}/send`} withCaption title="Enviar banner" description="Vai como imagem, com sua assinatura." actionLabel="Enviar" />
-      <BroadcastDialog banner={broadcast} onOpenChange={(o) => !o && setBroadcast(null)} />
+      <BroadcastDialog banner={broadcast} onOpenChange={(o) => !o && setBroadcast(null)} onStarted={() => setProgressKey((k) => k + 1)} />
     </div>
   );
 }

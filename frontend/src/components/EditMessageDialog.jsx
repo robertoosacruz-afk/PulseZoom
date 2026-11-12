@@ -12,6 +12,7 @@ export const EditMessageDialog = ({ message, onOpenChange, onDone }) => {
   const [saving, setSaving] = useState(false);
   useEffect(() => { if (message) setText(message.text || ""); }, [message]);
 
+  const media = !!message?.attachment;
   const save = async () => {
     setSaving(true);
     try {
@@ -27,13 +28,14 @@ export const EditMessageDialog = ({ message, onOpenChange, onDone }) => {
     <Dialog open={!!message} onOpenChange={onOpenChange}>
       <DialogContent data-testid="edit-message-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-md">
         <DialogHeader>
-          <DialogTitle>Editar mensagem</DialogTitle>
+          <DialogTitle>{message?.attachment ? "Editar legenda" : "Editar mensagem"}</DialogTitle>
           <DialogDescription className="text-slate-400">O WhatsApp permite editar até 15 minutos depois do envio.</DialogDescription>
         </DialogHeader>
         <Textarea data-testid="edit-message-input" value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={4096} autoFocus
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && text.trim()) { e.preventDefault(); save(); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && (media || text.trim())) { e.preventDefault(); save(); } }}
+          placeholder={media ? "Legenda (pode deixar vazio)" : ""}
           className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
-        <Button data-testid="edit-message-save" disabled={saving || !text.trim() || text.trim() === message?.text} onClick={save}
+        <Button data-testid="edit-message-save" disabled={saving || (!media && !text.trim()) || text.trim() === (message?.text || "")} onClick={save}
           className="w-full bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
           {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />} Salvar
         </Button>

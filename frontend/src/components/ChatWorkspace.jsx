@@ -28,6 +28,7 @@ import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
 import { EditMessageDialog } from "@/components/EditMessageDialog";
+import { ImageCropDialog, CROPPABLE } from "@/components/ImageCropDialog";
 
 const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.7z,.xml,.json,.apk,.apks,.xapk,application/vnd.android.package-archive";
 
@@ -57,6 +58,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [replyTo, setReplyTo] = useState(null);
   const [forwardMsg, setForwardMsg] = useState(null);
   const [editMsg, setEditMsg] = useState(null);
+  const [cropFile, setCropFile] = useState(null);
   useEffect(() => { setReplyTo(null); }, [conversationId]);
   const docRef = useRef(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -220,6 +222,11 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (CROPPABLE.includes(file.type) && file.size < 25 * 1024 * 1024) return setCropFile(file);
+    sendFile(file);
+  };
+
+  const sendFile = async (file) => {
     if (file.size > MAX_FILE_BYTES) return toast.error("Arquivo maior que 2 GB, o limite do WhatsApp.");
     setUploadPct(0);
     try {
@@ -455,6 +462,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
         )}
         <ForwardDialog message={forwardMsg} onOpenChange={(o) => !o && setForwardMsg(null)} currentId={conversationId} onDone={onChange} />
         <EditMessageDialog message={editMsg} onOpenChange={(o) => !o && setEditMsg(null)} onDone={() => { load(); onChange?.(); }} />
+        <ImageCropDialog file={cropFile} onCancel={() => setCropFile(null)} onSend={(f) => { setCropFile(null); sendFile(f); }} />
         <div className="flex items-end gap-2">
           <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input" onChange={uploadFile} />
           <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}

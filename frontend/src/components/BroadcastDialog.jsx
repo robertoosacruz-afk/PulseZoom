@@ -10,7 +10,11 @@ const fmt = (d) => d.split("-").reverse().join("/");
 const minutes = (s) => (s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`);
 
 // Sends a banner to every customer that is late or due within 7 days, one by one 5-10 s apart.
-export const BroadcastDialog = ({ banner, onOpenChange }) => {
+const TAGS = [["{primeiro_nome}", "Primeiro nome"], ["{nome}", "Nome completo"], ["{vencimento}", "Vencimento"]];
+const fill = (t, c) => t.replaceAll("{primeiro_nome}", (c.name || "").trim().split(/\s+/)[0] || "")
+  .replaceAll("{nome}", (c.name || "").trim()).replaceAll("{vencimento}", fmt(c.date));
+
+export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   const [audience, setAudience] = useState(null);
   const [caption, setCaption] = useState("");
   const [sending, setSending] = useState(false);
@@ -27,6 +31,7 @@ export const BroadcastDialog = ({ banner, onOpenChange }) => {
       const r = await api.post(`/banners/${banner.id}/broadcast`, { caption });
       toast.success(`${r.data.queued} envio(s) na fila · termina em cerca de ${minutes(r.data.eta_seconds)}`);
       onOpenChange(false);
+      onStarted?.();
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível enviar em massa"); }
     finally { setSending(false); }
   };
@@ -54,8 +59,19 @@ export const BroadcastDialog = ({ banner, onOpenChange }) => {
             </div>
           </>
         )}
-        <Textarea data-testid="broadcast-caption-input" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={1000} rows={2}
-          placeholder="Mensagem junto com o banner (opcional)" className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
+        <Textarea data-testid="broadcast-caption-input" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={1000} rows={3}
+          placeholder="Ex.: Olá {primeiro_nome}, sua mensalidade vence em {vencimento}." className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
+        <div className="flex flex-wrap gap-1.5 -mt-1">
+          {TAGS.map(([tag, label]) => (
+            <button key={tag} type="button" data-testid={`broadcast-tag-${tag.slice(1, -1)}`} onClick={() => setCaption((c) => `${c}${c && !c.endsWith(" ") ? " " : ""}${tag}`)}
+              className="px-2 py-0.5 rounded-full text-[11px] border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 transition-colors">+ {label}</button>
+          ))}
+        </div>
+        {caption.includes("{") && audience?.items[0] && (
+          <p data-testid="broadcast-preview" className="text-xs text-slate-400 bg-white/[0.03] border border-white/[0.06] rounded-lg px-3 py-2 whitespace-pre-wrap">
+            <span className="text-slate-500">Exemplo para {audience.items[0].name}: </span>{fill(caption, audience.items[0])}
+          </p>
+        )}
         <Button data-testid="broadcast-send-btn" disabled={sending || !audience?.count} onClick={send}
           className="w-full bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
           {sending ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <Megaphone className="h-4 w-4 mr-1.5" />}
