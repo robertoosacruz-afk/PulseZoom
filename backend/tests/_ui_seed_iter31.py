@@ -32,6 +32,7 @@ with wave.open(w, "wb") as f:
     f.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 10))) for i in range(8000 * 30)))
 aud = requests.post(f"{API}/conversations/{cid}/attachments", headers=H, files={"file": ("som.wav", w.getvalue(), "audio/wav")}, data={"caption": ""}).json()
 txt = requests.post(f"{API}/conversations/{cid}/messages", headers=H, json={"text": "TEST_texto_meu"}).json()
+dele = edi = None
 for m in mdb.messages.find({"conversation_id": cid, "author": "customer"}):
     if m["text"] == "TEST_cliente_apagou":
         mdb.messages.update_one({"_id": m["_id"]}, {"$set": {"customer_deleted": True}}); dele = m["_id"]
