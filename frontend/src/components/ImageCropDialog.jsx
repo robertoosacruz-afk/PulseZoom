@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import ReactCrop, { centerCrop, convertToPixelCrop, makeAspectCrop } from "react-image-crop";
+import ReactCrop, { centerCrop, makeAspectCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -25,12 +25,13 @@ const rotated = (src, turns) => new Promise((resolve) => {
   img.src = src;
 });
 
+// `crop` is in percent of the image, so it maps straight onto the full-resolution pixels.
 const cropToFile = (img, crop, file) => new Promise((resolve) => {
-  const sx = img.naturalWidth / img.width, sy = img.naturalHeight / img.height;
+  const W = img.naturalWidth, H = img.naturalHeight;
   const c = document.createElement("canvas");
-  c.width = Math.max(1, Math.round(crop.width * sx));
-  c.height = Math.max(1, Math.round(crop.height * sy));
-  c.getContext("2d").drawImage(img, crop.x * sx, crop.y * sy, c.width, c.height, 0, 0, c.width, c.height);
+  c.width = Math.max(1, Math.round((crop.width / 100) * W));
+  c.height = Math.max(1, Math.round((crop.height / 100) * H));
+  c.getContext("2d").drawImage(img, (crop.x / 100) * W, (crop.y / 100) * H, c.width, c.height, 0, 0, c.width, c.height);
   const type = file.type === "image/png" ? "image/png" : "image/jpeg";
   c.toBlob((b) => resolve(new File([b], file.name.replace(/\.\w+$/, "") + (type === "image/png" ? ".png" : ".jpg"), { type })), type, 0.92);
 });
@@ -42,13 +43,13 @@ export const ImageCropDialog = ({ file, onCancel, onSend }) => {
   const [turns, setTurns] = useState(0);
   const [aspect, setAspect] = useState(undefined);
   const [crop, setCrop] = useState();
-  const [px, setPx] = useState(null);
+  const [touched, setTouched] = useState(false);
   const imgRef = useRef(null);
 
   useEffect(() => {
     if (!file) return undefined;
     const url = URL.createObjectURL(file);
-    setOriginal(url); setTurns(0); setAspect(undefined); setCrop(undefined); setPx(null);
+    setOriginal(url); setTurns(0); setAspect(undefined); setCrop(undefined); setTouched(false);
     return () => URL.revokeObjectURL(url);
   }, [file]);
   useEffect(() => { if (original) rotated(original, turns).then(setSrc); }, [original, turns]);
@@ -58,13 +59,12 @@ export const ImageCropDialog = ({ file, onCancel, onSend }) => {
     const c = a ? centerCrop(makeAspectCrop({ unit: "%", width: 90 }, a, img.width, img.height), img.width, img.height)
       : { unit: "%", x: 0, y: 0, width: 100, height: 100 };
     setCrop(c);
-    setPx(a ? convertToPixelCrop(c, img.width, img.height) : null);
   };
-  const pickRatio = (v) => { setAspect(v); fit(v); };
+  const pickRatio = (v) => { setAspect(v); setTouched(!!v); fit(v); };
   const send = async () => {
-    const img = imgRef.current;
-    const whole = !px || (px.width >= img.width - 1 && px.height >= img.height - 1);
-    onSend(whole && !turns ? file : await cropToFile(img, whole ? { x: 0, y: 0, width: img.width, height: img.height } : px, file));
+    const full = { x: 0, y: 0, width: 100, height: 100 };
+    if (!touched && !turns) return onSend(file);
+    onSend(await cropToFile(imgRef.current, touched && crop ? crop : full, file));
   };
 
   return (
@@ -84,8 +84,8 @@ export const ImageCropDialog = ({ file, onCancel, onSend }) => {
         </div>
         <div className="bg-black/40 rounded-lg grid place-items-center overflow-hidden max-h-[60vh]">
           {src && (
-            <ReactCrop crop={crop} onChange={(c) => setCrop(c)} onComplete={(c) => setPx(c.width && c.height ? c : null)} aspect={aspect} keepSelection>
-              <img ref={imgRef} src={src} alt="Recorte" onLoad={(e) => fit(aspect, e.currentTarget)} className="max-h-[55vh] w-auto object-contain" />
+            <ReactCrop crop={crop} onChange={(_, pc) => { setCrop(pc); setTouched(true); }} aspect={aspect} keepSelection>
+              <img ref={imgRef} src={src} alt="Recorte" onLoad={(e) => fit(aspect, e.currentTarget)} style={{ maxHeight: "55vh" }} className="w-auto object-contain" />
             </ReactCrop>
           )}
         </div>

@@ -173,3 +173,12 @@
 - Equipe vê só o aviso ("Editada" / "Mensagem apagada"), sem texto antigo; citações e prévia da lista de conversas acompanham
 - Se a mensagem ainda estava na fila, editar troca o texto do envio e apagar cancela; durante o envio em andamento retorna "Aguarde"
 - Endpoints: PUT/DELETE /api/messages/{id}; fila wa_outbox com action edit/revoke (edit_delivery/revoke_delivery)
+
+## Iteração 31 (jun/2026)
+- Visualizador de foto dentro do app (botão voltar do celular/PWA fecha), com baixar
+- Recorte ao anexar foto: livre, 1:1, 4:3, 16:9 e girar; sem mexer, envia a original
+- Editar legenda de foto/vídeo/documento/banner já enviados (até 15 min)
+- Cliente editou/apagou no WhatsApp: chat mostra "Editada" / "Apagada pelo cliente · só a equipe vê" (texto mantido para a equipe)
+- Envio em massa: painel de progresso (enviados, falhas, restantes) com Pausar/Continuar/Cancelar (db.broadcasts; jobs com broadcast_id)
+- Legenda personalizada: {primeiro_nome}, {nome}, {vencimento} com prévia
+- Player de áudio com barra para avançar/retroceder, ±10 s e velocidade 1x/1,5x/2x

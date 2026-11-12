@@ -1,0 +1,30 @@
+{
+  "summary": "Iteration 31 UI test (frontend only, desktop 1920 + mobile 390). Passing: lightbox (opens in the app with no new tab; close button, Escape and page.go_back() all close it; the URL stays '/' and the chat stays open; two open/back cycles leave history.length unchanged (5 to 5); download returns foto.png), crop dialog (opens for png/jpg; 1:1, 4:3, 16:9 and Livre selections and active chip correct; rotate turns 800x400 into 400x800; cancel closes without sending; 1:1 crop of 600x900 jpg uploaded as 540x540; PDF skips the dialog and is sent as a document), audio player (play/pause, seek to 0:15, +10/-10, speed 1x->1.5x->2x->1x, duration 0:30), 'Editar legenda' on own image and none on audio, empty caption saves (caption removed, 'Editada' shown), incoming 'Editada' and 'Apagada pelo cliente · só a equipe vê' with the text still visible, broadcast dialog (count, 3 tag chips insert placeholders with spacing, preview fills in the name and date dd/mm/yyyy, preview hidden when there is no tag), broadcast progress row (Enviando, then Pausar to Pausado, Continuar to Enviando, Cancelar with confirm to Cancelado and 0 restantes, buttons hidden). No horizontal overflow at 390px for chat, lightbox, crop dialog, banners or broadcast dialog. One HIGH bug: crop dialog cuts the photo even when the user changes nothing. One MEDIUM bug: tall (portrait) photos are cut off inside the crop dialog.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ImageCropDialog send()", "issue": "Opening a photo and clicking Enviar without touching anything (Livre) still sends a cropped, re-encoded image. An 800x400 png (1887 B) was stored as 760x380 (7258 B), so about 5% of the right and bottom edges is lost. Reproduced on a fresh page.", "selector": "[data-testid=crop-send-btn]", "priority": "HIGH"},
+      {"component": "ImageCropDialog image sizing", "issue": "The img class max-h-[55vh] has no effect: react-image-crop CSS '.ReactCrop__child-wrapper > img {max-height: inherit}' is more specific, so the computed max-height is 'none'. Portrait photos are taller than the max-h-[60vh] overflow-hidden box. Desktop 600x900 jpg: image 693px tall in a 648px box, bottom 45px hidden along with the bottom crop handles. Mobile: 510px image in a 506px box. A 9:16 phone photo would lose about 100px.", "selector": "[data-testid=image-crop-dialog] img", "priority": "MEDIUM"},
+      {"component": "ImageLightbox", "issue": "The sonner toast (e.g. 'Arquivo enviado') sits above the lightbox (z-[100]) and covers the close/download buttons on mobile until it disappears.", "selector": "[data-testid=lightbox-close-btn]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/_ui_seed_iter31.py", "/app/backend/tests/_ui_seed_bc31.py"],
+  "action_items": [
+    "Fix the crop dialog cutting photos the user did not crop. RCA: ReactCrop's onComplete fires while shadcn DialogContent is still in its zoom-in-95 animation, so the crop is measured at 0.95 scale. px is then about 95% of img.width, send() treats it as a partial crop, and cropToFile cuts and re-encodes the photo. Fix: in send() use the percentCrop from onComplete's 2nd argument (or the crop state in %) and convert it with naturalWidth/naturalHeight; treat any crop of 99% or more as the whole image; only set px from user drags.",
+    "Make the crop image limit actually apply: use an inline style={{maxHeight:'55vh'}} on the img (or set maxHeight via ReactCrop's className/style) so portrait photos fit the box and every handle can be reached.",
+    "Optional: raise the lightbox above toasts, or dismiss toasts when it opens."
+  ],
+  "critical_code_review_comments": [
+    "ImageCropDialog: decide whether the image is 'whole' from percent or natural units, not from rendered pixels measured during the animation.",
+    "BroadcastProgress cancel uses window.confirm, a native dialog. Works, but it does not match the app's shadcn AlertDialog style.",
+    "AudioPlayer shows 0:00 duration until metadata loads when the attachment has no 'seconds'; acceptable."
+  ],
+  "updated_files": ["/app/backend/tests/_ui_seed_bc31.py (new seed helper)"],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "~92% (25/27 checks; crop sends as-is = FAIL, portrait fit = FAIL)"},
+  "seed_data_creation": "TEST_UI31 conversation via _ui_seed_iter31.py (customer_jid and a due date of today+3 set so the broadcast audience has 1 client) and TEST_bc_* broadcast plus 4 wa_outbox jobs via _ui_seed_bc31.py. All removed afterwards. wa_connection was not touched (paired=false). The broadcast send button was not clicked.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Clerk tickets are single-use: regenerate before each browser run (seed_test_session.py, then write ADMIN_TOKEN/ADMIN_TICKET to /tmp/qa_tokens.env). Inbox has no per-chat URL: click conv-item-{cid}. Playwright dialog handler must be async and await d.accept(), otherwise the page hangs. To get a broadcast audience, the conv needs customer_jid plus PUT /api/conversations/{cid}/billing {due_date}. Retest crop: attach an 800x400 png, click send right away, and check that the stored /api/media file is still 800x400 and the original size; then attach a 600x900 jpg and check img height <= box height."
+}

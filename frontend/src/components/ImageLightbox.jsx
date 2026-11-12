@@ -10,6 +10,7 @@ let openCount = 0;
 export const ImageLightbox = ({ src, fileId, filename, onClose }) => {
   useEffect(() => {
     openCount += 1;
+    toast.dismiss();
     if (!window.history.state?.lightbox) window.history.pushState({ lightbox: true }, "");
     const onPop = () => onClose();
     const onKey = (e) => e.key === "Escape" && window.history.back();
