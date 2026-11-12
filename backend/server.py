@@ -691,7 +691,7 @@ async def edit_message(message_id: str, body: EditBody, user=Depends(approved_us
     wa_text = await _wa_text(msg, user, text)
     patch = {"text": text, "edited": True, "edited_at": now_iso(), "edited_by_name": user.get("name") or user.get("email")}
     pending = await db.wa_outbox.update_many({"message_id": message_id, "status": {"$in": ["queued", "failed"]}, "action": {"$exists": False}},
-                                             {"$set": {"text": wa_text}})
+                                             {"$set": {"caption" if att else "text": wa_text}})
     if not pending.modified_count and msg.get("wa_id") and conv.get("customer_jid"):
         if not await wa_paired():
             raise HTTPException(409, "O WhatsApp não está conectado")

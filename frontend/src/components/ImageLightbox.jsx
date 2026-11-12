@@ -4,15 +4,23 @@ import { Download, X } from "lucide-react";
 import { downloadMedia } from "@/lib/downloadMedia";
 import { toast } from "sonner";
 
+let openCount = 0;
+
 // Full-screen photo viewer; the phone's back button (also in the installed app) closes it.
 export const ImageLightbox = ({ src, fileId, filename, onClose }) => {
   useEffect(() => {
-    window.history.pushState({ lightbox: true }, "");
+    openCount += 1;
+    if (!window.history.state?.lightbox) window.history.pushState({ lightbox: true }, "");
     const onPop = () => onClose();
     const onKey = (e) => e.key === "Escape" && window.history.back();
     window.addEventListener("popstate", onPop);
     window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("keydown", onKey); };
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("keydown", onKey);
+      openCount -= 1;
+      setTimeout(() => { if (!openCount && window.history.state?.lightbox) window.history.back(); }, 0);
+    };
   }, [onClose]);
   const close = () => window.history.back();
   const download = (e) => { e.stopPropagation(); downloadMedia(fileId, filename).catch(() => toast.error("Não foi possível baixar")); };

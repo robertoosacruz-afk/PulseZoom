@@ -13,7 +13,7 @@ export const AudioPlayer = ({ src, id, seconds = 0 }) => {
   const [speed, setSpeed] = useState(1);
   useEffect(() => { if (ref.current) ref.current.playbackRate = speed; }, [speed]);
 
-  const toggle = () => (ref.current.paused ? ref.current.play() : ref.current.pause());
+  const toggle = () => (ref.current.paused ? ref.current.play().catch(() => setPlaying(false)) : ref.current.pause());
   const seek = (t) => { const a = ref.current; a.currentTime = Math.min(Math.max(0, t), dur || a.duration || 0); setTime(a.currentTime); };
   const onMeta = () => { const d = ref.current.duration; if (Number.isFinite(d) && d > 0) setDur(d); };
   const pct = dur ? (time / dur) * 100 : 0;
