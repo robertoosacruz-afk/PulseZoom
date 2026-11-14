@@ -528,6 +528,34 @@ async def due_counts(status: Optional[str] = None, assigned: Optional[str] = Non
     return counts
 
 
+@api.get("/conversations/status-counts")
+async def status_counts(assigned: Optional[str] = None, search: Optional[str] = None, user=Depends(approved_user)):
+    """Conversations per status under the current tab/search (ignores the status filter itself)."""
+    q = _list_query(None, assigned, search, user)
+    counts = dict.fromkeys(("open", "in_progress", "pending", "resolved"), 0)
+    async for r in db.conversations.aggregate([{"$match": q}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
+        if r["_id"] in counts:
+            counts[r["_id"]] = r["n"]
+    return counts
+
+
+MEDIA_TABS = {
+    "photos": {"attachment.kind": {"$in": ["image", "video"]}, "attachment.sticker": {"$ne": True}},
+    "pdfs": {"attachment.content_type": "application/pdf"},
+    "files": {"attachment.kind": "document", "attachment.content_type": {"$ne": "application/pdf"}},
+}
+
+
+@api.get("/conversations/{conv_id}/media")
+async def conversation_media(conv_id: str, tab: Literal["photos", "pdfs", "files"] = "photos", user=Depends(approved_user)):
+    """Gallery: photos/videos, PDFs or other files exchanged with this customer (newest first)."""
+    await get_conv_or_404(conv_id)
+    q = {"conversation_id": conv_id, "deleted": {"$ne": True}, "attachment.file_id": {"$exists": True}, **MEDIA_TABS[tab]}
+    docs = await db.messages.find(q, {"attachment": 1, "author": 1, "author_name": 1, "created_at": 1, "text": 1}) \
+        .sort("created_at", -1).to_list(500)
+    return [msg_out(d) for d in docs]
+
+
 @api.get("/conversations/{conv_id}")
 async def get_conversation(conv_id: str, user=Depends(approved_user)):
     doc = await db.conversations.find_one({"_id": conv_id})

@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Search, Plus, Upload, Trash2, ChevronLeft, ChevronRight, BookUser } from "lucide-react";
+import { Search, Plus, Upload, Trash2, ChevronLeft, ChevronRight, BookUser, MessageCircle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { ContactFormDialog } from "@/components/ContactFormDialog";
+import { ContactFormDialog, CLIENT_TYPES, typeTone } from "@/components/ContactFormDialog";
+
+const TONE = { cyan: "border-cyan-500/40 text-cyan-300", fuchsia: "border-fuchsia-500/40 text-fuchsia-300", amber: "border-amber-500/40 text-amber-300" };
 import { ImportContactsDialog } from "@/components/ImportContactsDialog";
 import { WhatsAppImportStatus } from "@/components/WhatsAppImportStatus";
 
@@ -18,6 +21,15 @@ export default function Contacts() {
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null); // null closed, {} new, contact edit
   const [importOpen, setImportOpen] = useState(false);
+  const [calling, setCalling] = useState(null);
+  const navigate = useNavigate();
+  const chat = async (c) => {
+    setCalling(c.id);
+    try {
+      const r = await api.post("/conversations/start", { name: c.name, phone: c.phone });
+      navigate("/", { state: { open: r.data.id } });
+    } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível abrir o chat"); setCalling(null); }
+  };
   const [waKick, setWaKick] = useState(0);
 
   const load = async () => {
@@ -61,7 +73,7 @@ export default function Contacts() {
             <Input data-testid="contacts-search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder="Buscar por nome, telefone, MAC ou key…" className="pl-9 bg-[#111622] border-white/[0.08]" />
           </div>
-          {[["", "Todos"], ["P2P", "P2P"], ["IPTV", "IPTV"]].map(([v, l]) => (
+          {[["", "Todos"], ...CLIENT_TYPES.map((t) => [t, t])].map(([v, l]) => (
             <button key={l} data-testid={`filter-type-${l}`} onClick={() => { setType(v); setPage(1); }}
               className={`text-xs px-3 py-2 rounded-lg border ${type === v ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{l}</button>
           ))}
@@ -70,7 +82,7 @@ export default function Contacts() {
         <div className="mt-4 bg-[#111622]/90 border border-white/[0.08] rounded-2xl overflow-x-auto">
           <table className="w-full text-sm min-w-[760px]">
             <thead className="text-[11px] uppercase tracking-wider text-slate-500 border-b border-white/[0.06]">
-              <tr>{["Nome", "Telefone", "Dispositivo", "Aplicativo", "MAC", "Tipo", "Ponto celular", ""].map((h) => <th key={h} className="text-left font-medium px-4 py-3">{h}</th>)}</tr>
+              <tr>{["Nome", "Telefone", "Dispositivo", "Aplicativo", "MAC", "Tipo", "Pontos", "Ponto celular", ""].map((h) => <th key={h} className="text-left font-medium px-4 py-3">{h}</th>)}</tr>
             </thead>
             <tbody>
               {data.items.map((c) => (
@@ -80,9 +92,14 @@ export default function Contacts() {
                   <td className="px-4 py-3 text-slate-400">{c.device || "—"}</td>
                   <td className="px-4 py-3 text-slate-400">{c.app || "—"}</td>
                   <td className="px-4 py-3 text-slate-400 font-mono text-xs">{c.mac || "—"}</td>
-                  <td className="px-4 py-3">{c.client_type ? <Badge variant="outline" className={c.client_type === "IPTV" ? "border-cyan-500/40 text-cyan-300" : "border-fuchsia-500/40 text-fuchsia-300"}>{c.client_type}</Badge> : <span className="text-slate-600">—</span>}</td>
+                  <td className="px-4 py-3">{c.client_type ? <Badge variant="outline" className={`whitespace-nowrap ${TONE[typeTone(c.client_type)]}`}>{c.client_type}</Badge> : <span className="text-slate-600">—</span>}</td>
+                  <td data-testid={`contact-points-${c.id}`} className="px-4 py-3 text-slate-300 tabular-nums">{c.points ?? "—"}</td>
                   <td className="px-4 py-3 text-slate-300">{c.has_cell_point === null || c.has_cell_point === undefined ? "—" : c.has_cell_point ? "Sim" : "Não"}</td>
-                  <td className="px-2 py-3 text-right">
+                  <td className="px-2 py-3 text-right whitespace-nowrap">
+                    <button data-testid={`contact-chat-${c.id}`} title="Chamar no chat" disabled={calling === c.id} onClick={(e) => { e.stopPropagation(); chat(c); }}
+                      className="p-1.5 rounded-md text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 mr-1 inline-flex items-center gap-1 text-xs">
+                      {calling === c.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}<span className="hidden xl:inline">Chamar</span>
+                    </button>
                     <button data-testid={`contact-delete-${c.id}`} onClick={(e) => { e.stopPropagation(); remove(c); }} className="p-1.5 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-500/10"><Trash2 className="h-4 w-4" /></button>
                   </td>
                 </tr>

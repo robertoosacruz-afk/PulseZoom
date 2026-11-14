@@ -13,7 +13,9 @@ import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Ta
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
-import { ContactFormDialog } from "@/components/ContactFormDialog";
+import { ContactFormDialog, typeTone } from "@/components/ContactFormDialog";
+import { MediaGallery } from "@/components/MediaGallery";
+const TYPE_CHIP = { cyan: "bg-cyan-500/10 text-cyan-300", fuchsia: "bg-fuchsia-500/10 text-fuchsia-300", amber: "bg-amber-500/10 text-amber-300" };
 import { BookUser, ArrowLeft, ClipboardList, Users } from "lucide-react";
 import { PendingNoteDialog } from "@/components/PendingNoteDialog";
 import { ChatSearch } from "@/components/ChatSearch";
@@ -81,7 +83,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   };
   useEffect(() => {
     setContact(null);
-    if (conv?.customer_phone) api.get("/contacts/by-phone", { params: { phone: conv.customer_phone } }).then((r) => setContact(r.data)).catch(() => {});
+    if (conv?.customer_phone || conv?.phone_key) api.get("/contacts/by-phone", { params: { phone: conv.customer_phone || conv.phone_key } }).then((r) => setContact(r.data)).catch(() => {});
   }, [conv?.id, conv?.customer_phone]);
   const liveTimer = useRef(null);
   useLiveEvents((ev) => {
@@ -262,7 +264,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
 
   return (
     <section className={`flex-1 flex-col min-w-0 chat-bg ${conversationId ? "flex" : "hidden lg:flex"}`}>
-      <ContactFormDialog open={contactOpen} onOpenChange={setContactOpen} contact={contact}
+      <ContactFormDialog open={contactOpen} onOpenChange={setContactOpen} contact={contact} conversationId={conversationId}
         defaults={{ name: conv.customer_name, phone: conv.customer_phone }}
         onSaved={(c) => { setContact(c); load(); onChange?.(); }} />
       {/* Header */}
@@ -279,7 +281,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <p className="font-semibold truncate">{conv.customer_name}</p>
             <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate">
               {conv.is_group ? <><Users className="h-3 w-3" /> Grupo do WhatsApp</> : <><Phone className="h-3 w-3" /> {conv.customer_phone}</>}
-              {contact?.client_type && <span data-testid="chat-contact-type" className={`ml-1 px-1.5 rounded text-[10px] ${contact.client_type === "IPTV" ? "bg-cyan-500/10 text-cyan-300" : "bg-fuchsia-500/10 text-fuchsia-300"}`}>{contact.client_type}</span>}
+              {contact?.client_type && <span data-testid="chat-contact-type" className={`ml-1 px-1.5 rounded text-[10px] ${TYPE_CHIP[typeTone(contact.client_type)]}`}>{contact.client_type}{contact.points ? ` · ${contact.points} pt${contact.points > 1 ? "s" : ""}` : ""}</span>}
             </p>
           </div>
         </div>
@@ -288,6 +290,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             className={`h-9 w-9 ${searchOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-300"}`}>
             <Search className="h-4 w-4" />
           </Button>
+          <MediaGallery conversationId={conversationId} />
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
           {!conv.is_group && (
           <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}

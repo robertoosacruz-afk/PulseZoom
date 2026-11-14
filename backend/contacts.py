@@ -24,7 +24,8 @@ class ContactIn(BaseModel):
     app: str = Field("", max_length=120)
     mac: str = Field("", max_length=60)
     key: str = Field("", max_length=200)
-    client_type: Optional[Literal["P2P", "IPTV"]] = None
+    client_type: Optional[Literal["P2P", "IPTV", "IPTV + P2P"]] = None
+    points: Optional[int] = Field(None, ge=0, le=999)
     has_cell_point: Optional[bool] = None
     notes: str = Field("", max_length=10000)
 
@@ -56,7 +57,7 @@ async def list_contacts(search: str = "", client_type: str = "", page: int = Que
                 q["$or"].append({"phone_key": norm})
             if len(digits) >= 9 and digits[-9] == "9":  # BR mobile typed with the 9th digit
                 q["$or"].append({"phone_key": {"$regex": digits[-8:] + "$"}})
-    if client_type in ("P2P", "IPTV"):
+    if client_type in ("P2P", "IPTV", "IPTV + P2P"):
         q["client_type"] = client_type
     total = await db.contacts.count_documents(q)
     docs = await db.contacts.find(q).sort("name", 1).skip((page - 1) * limit).limit(limit).to_list(limit)
@@ -70,22 +71,32 @@ async def get_by_phone(phone: str):
     return contact_out(doc) if doc else None
 
 
+async def _link_conversation(conversation_id: str | None, name: str) -> None:
+    """The chat the form was opened from takes the saved name, even if its number is stored differently."""
+    if conversation_id:
+        await db.conversations.update_one({"_id": conversation_id, "is_group": {"$ne": True}},
+                                          {"$set": {"customer_name": name}})
+
+
 @router.post("")
-async def create_contact(body: ContactIn):
+async def create_contact(body: ContactIn, conversation_id: Optional[str] = None):
     k = phone_key(body.phone)
     if not k:
         raise HTTPException(422, "Telefone inválido")
-    if await db.contacts.find_one({"phone_key": k}):
-        raise HTTPException(409, "Já existe um cliente com esse telefone")
+    existing = await db.contacts.find_one({"phone_key": k}, {"name": 1})
+    if existing:
+        raise HTTPException(409, {"message": "Já existe um cliente com esse telefone", "contact_id": existing["_id"],
+                                  "name": existing.get("name")})
     doc = {"_id": new_id(), **body.model_dump(), "mac": body.mac.upper().strip(), "phone_key": k,
            "source": "manual", "created_at": now_iso(), "updated_at": now_iso()}
     await db.contacts.insert_one(doc)
     await sync_conversation_names({k: body.name})
+    await _link_conversation(conversation_id, body.name)
     return contact_out(doc)
 
 
 @router.put("/{contact_id}")
-async def update_contact(contact_id: str, body: ContactIn):
+async def update_contact(contact_id: str, body: ContactIn, conversation_id: Optional[str] = None):
     k = phone_key(body.phone)
     if not k:
         raise HTTPException(422, "Telefone inválido")
@@ -99,6 +110,7 @@ async def update_contact(contact_id: str, body: ContactIn):
     if not res.matched_count:
         raise HTTPException(404, "Cliente não encontrado")
     await sync_conversation_names({k: body.name})
+    await _link_conversation(conversation_id, body.name)
     return contact_out(await db.contacts.find_one({"_id": contact_id}))
 
 

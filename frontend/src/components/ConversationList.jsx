@@ -42,17 +42,20 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
   const [search, setSearch] = useState("");
   const [due, setDue] = useState(null);
   const [dueCounts, setDueCounts] = useState({});
+  const [statusCounts, setStatusCounts] = useState({});
   const filterName = !TABS.some((t) => t.key === tab) ? params.get("name") : null;
   const clearFilter = () => { setTab("all"); setStatus("all"); setParams({}); };
 
   const load = async () => {
     const params = { status, assigned: tab, search: search || undefined };
-    const [r, counts] = await Promise.all([
+    const [r, counts, sc] = await Promise.all([
       api.get("/conversations", { params: { ...params, due: tab === "groups" ? undefined : due || undefined } }),
       tab === "groups" ? Promise.resolve({ data: {} }) : api.get("/conversations/due-counts", { params }),
+      api.get("/conversations/status-counts", { params: { assigned: tab, search: search || undefined } }).catch(() => ({ data: {} })),
     ]);
     setConvs(r.data);
     setDueCounts(counts.data);
+    setStatusCounts(sc.data);
   };
   const [sound, setSound] = useState(() => localStorage.getItem("pz-sound") !== "off");
   const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem("pz-sound", v ? "on" : "off"); if (v) playNewMessageSound(); };
@@ -106,6 +109,9 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
             <button key={s} data-testid={`status-${s}`} onClick={() => setStatus(s)}
               className={`px-2 py-1 rounded-md border ${status === s ? (s === "pending" ? "border-orange-500/40 text-orange-300 bg-orange-500/10" : "border-emerald-500/40 text-emerald-300 bg-emerald-500/10") : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>
               {s === "all" ? "Todos status" : STATUS_LABELS[s]}
+              {["open", "in_progress", "pending"].includes(s) && (
+                <span data-testid={`status-count-${s}`} className={`ml-1 tabular-nums px-1 rounded ${statusCounts[s] ? (s === "pending" ? "bg-orange-500/20 text-orange-200" : "bg-white/10 text-slate-200") : "opacity-60"}`}>{statusCounts[s] ?? 0}</span>
+              )}
             </button>
           ))}
         </div>
