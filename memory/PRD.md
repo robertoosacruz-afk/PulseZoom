@@ -188,3 +188,10 @@
 - Outros arquivos (APK, Word, Excel, ZIP): tocar abre tela com nome, tamanho, tipo e "Baixar arquivo"; seta no balão baixa direto
 - Material PDF das aulas (Treinamentos) também abre no leitor do app
 - Base comum: MediaOverlay + useBackClose (foto, PDF, arquivo)
+
+## Iteração 33 (jun/2026)
+- Galeria do cliente no chat (ícone de imagens): abas Fotos e vídeos / PDFs / Arquivos; abre foto, PDF, vídeo ou detalhes do arquivo e volta para a galeria
+- Cadastro: tipo "IPTV + P2P" e campo "Quantos pontos" (0–999) para todos os tipos; aparece na lista de clientes e no chip do chat
+- Contadores nas abas de status (Aberto, Em Atendimento, Pendências) — GET /api/conversations/status-counts
+- Clientes: botão "Chamar" abre/cria o chat e leva ao Inbox
+- Bug corrigido: renomear no chat contato salvo com o número como nome — se o telefone já existe, confirma e atualiza esse cadastro; chat sem telefone passa a ficar vinculado (customer_phone/phone_key)

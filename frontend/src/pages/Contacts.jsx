@@ -74,7 +74,7 @@ export default function Contacts() {
               placeholder="Buscar por nome, telefone, MAC ou key…" className="pl-9 bg-[#111622] border-white/[0.08]" />
           </div>
           {[["", "Todos"], ...CLIENT_TYPES.map((t) => [t, t])].map(([v, l]) => (
-            <button key={l} data-testid={`filter-type-${l}`} onClick={() => { setType(v); setPage(1); }}
+            <button key={l} data-testid={`filter-type-${l.replace(/\W+/g, "-")}`} onClick={() => { setType(v); setPage(1); }}
               className={`text-xs px-3 py-2 rounded-lg border ${type === v ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{l}</button>
           ))}
         </div>

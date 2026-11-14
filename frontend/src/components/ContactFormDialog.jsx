@@ -45,7 +45,7 @@ export function ContactFormDialog({ open, onOpenChange, contact, defaults, onSav
       done(contact?.id ? await api.put(`/contacts/${contact.id}`, body, { params }) : await api.post("/contacts", body, { params }));
     } catch (e) {
       const d = e.response?.data?.detail;
-      if (e.response?.status === 409 && d?.contact_id) return updateExisting(d, body, params, done);
+      if (e.response?.status === 409 && d?.contact_id && !contact?.id) return updateExisting(d, body, params, done);
       toast.error(typeof d === "string" ? d : d?.message || "Verifique os campos");
     } finally { setSaving(false); }
   };

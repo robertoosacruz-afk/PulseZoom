@@ -71,11 +71,13 @@ async def get_by_phone(phone: str):
     return contact_out(doc) if doc else None
 
 
-async def _link_conversation(conversation_id: str | None, name: str) -> None:
-    """The chat the form was opened from takes the saved name, even if its number is stored differently."""
-    if conversation_id:
-        await db.conversations.update_one({"_id": conversation_id, "is_group": {"$ne": True}},
-                                          {"$set": {"customer_name": name}})
+async def _link_conversation(conversation_id: str | None, body: ContactIn, k: str) -> None:
+    """The chat the form was opened from takes the saved name (and the phone, if it had none)."""
+    if not conversation_id:
+        return
+    q = {"_id": conversation_id, "is_group": {"$ne": True}}
+    await db.conversations.update_one(q, {"$set": {"customer_name": body.name}})
+    await db.conversations.update_one({**q, "customer_phone": {"$in": [None, ""]}}, {"$set": {"customer_phone": body.phone, "phone_key": k}})
 
 
 @router.post("")
@@ -91,7 +93,7 @@ async def create_contact(body: ContactIn, conversation_id: Optional[str] = None)
            "source": "manual", "created_at": now_iso(), "updated_at": now_iso()}
     await db.contacts.insert_one(doc)
     await sync_conversation_names({k: body.name})
-    await _link_conversation(conversation_id, body.name)
+    await _link_conversation(conversation_id, body, k)
     return contact_out(doc)
 
 
@@ -100,9 +102,9 @@ async def update_contact(contact_id: str, body: ContactIn, conversation_id: Opti
     k = phone_key(body.phone)
     if not k:
         raise HTTPException(422, "Telefone inválido")
-    other = await db.contacts.find_one({"phone_key": k, "_id": {"$ne": contact_id}})
+    other = await db.contacts.find_one({"phone_key": k, "_id": {"$ne": contact_id}}, {"name": 1})
     if other:
-        raise HTTPException(409, "Já existe outro cliente com esse telefone")
+        raise HTTPException(409, {"message": "Já existe outro cliente com esse telefone", "contact_id": other["_id"], "name": other.get("name")})
     res = await db.contacts.update_one(
         {"_id": contact_id},
         {"$set": {**body.model_dump(), "mac": body.mac.upper().strip(), "phone_key": k, "updated_at": now_iso()}},
@@ -110,7 +112,7 @@ async def update_contact(contact_id: str, body: ContactIn, conversation_id: Opti
     if not res.matched_count:
         raise HTTPException(404, "Cliente não encontrado")
     await sync_conversation_names({k: body.name})
-    await _link_conversation(conversation_id, body.name)
+    await _link_conversation(conversation_id, body, k)
     return contact_out(await db.contacts.find_one({"_id": contact_id}))
 
 

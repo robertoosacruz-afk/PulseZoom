@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 32, backend and frontend (desktop 1920 and mobile 390). Backend: 10/10 pytest pass. Covered: client_type 'IPTV + P2P' and points (0, 2 and 999 ok; null ok; 1000 and -1 give 422; an invalid type gives 422); the client_type filter; POST with a duplicate phone gives 409 with detail {message, contact_id, name}; ?conversation_id on POST and PUT sets the chat's customer_name with no duplicate contact; status-counts match the list filtered by each status, change after a status change to pending, follow search, and return 401 without auth; media tabs photos/pdfs/files are correct, deleted messages are left out, a bad tab gives 422 and an unknown conversation gives 404. UI: all checks pass. Status counts match the API and update after changing a chat from Em Atendimento to Aberto (3/3 became 4/2). Contact form: the 3 type radios work, points are capped at 999, and the saved type and points show in the Contacts row, the filter and the chat chip ('IPTV + P2P · 3 pts'). 'Chamar no chat' opens the existing chat, or creates one and opens it. Bug fix: in a chat named after a phone with no phone, the button shows Cadastrar; saving shows the confirm 'Esse telefone já está cadastrado como ...'; accepting updates the same contact (no duplicate) and renames the chat header. The normal rename through Cadastro also works. Gallery: the photo opens the lightbox and Escape or browser back returns to the gallery; the PDF opens the PDF viewer; the txt file opens file details; each returns to the gallery. Mobile: no horizontal overflow, the gallery sheet is full width, and the contact form is usable. No page errors.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "PUT /api/contacts/{id}", "issue": "PUT still returns a plain-string 409 detail ('Já existe outro cliente com esse telefone'), while POST now returns an object. The UI handles both, but the API is inconsistent."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ChatWorkspace contact lookup", "issue": "After the bug-fix flow (a chat with no customer_phone is linked to an existing contact via 409 and confirm), the conversation still has no customer_phone or phone_key. After a reload the header goes back to 'Cadastrar', with no type chip and an empty phone line. Suggestion: when conversation_id is given and the chat has no phone, also set customer_phone and phone_key from the contact.", "selector": "[data-testid=open-contact-btn]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat header mobile 390", "issues": ["The header wraps to 3 rows (~190px) with the new gallery button. It still fits with no overflow, but it takes vertical space; consider moving some buttons into the overflow menu."]},
+      {"screen": "Contacts filters", "issues": ["The data-testid 'filter-type-IPTV + P2P' has spaces and '+'. It works, but it is fragile; slugify it like the radios (IPTV-P2P)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration32_gallery_contacts_counts.py", "/app/backend/tests/_ui_seed_iter32.py", "/app/test_reports/pytest/pytest_iter32.xml"],
+  "action_items": [
+    "Optional: link the phone of a chat that has none (customer_phone/phone_key) when saving a contact with conversation_id, so 'Cadastro' and the type chip stay after a reload.",
+    "Optional: return a 409 detail object from PUT /contacts too, for consistency."
+  ],
+  "critical_code_review_comments": [
+    "ContactFormDialog.updateExisting fills any empty or null field with the existing contact's value, so the user cannot clear fields such as points or notes through the 'já cadastrado' path.",
+    "updateExisting uses window.confirm (a native dialog) rather than a shadcn AlertDialog.",
+    "The gallery is capped at 500 items with no pagination, and audio and voice notes are not in any tab. This may be intended.",
+    "status-counts has no limit, but the list is capped at 1000, so counts can exceed the rows shown when there are more than 1000 chats."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration32_gallery_contacts_counts.py (new)", "/app/backend/tests/_ui_seed_iter32.py (new)"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "100% of requested flows (one LOW follow-up)"},
+  "seed_data_creation": "_ui_seed_iter32.py made 3 contacts (2 named with their phone, 1 TEST_I32UI) and 2 simulated chats (one with its phone cleared in Mongo for the bug repro) with png, pdf and txt attachments. The UI also created 1 contact and 1 chat via 'Chamar no chat'. Everything was removed with 'cleanup' and checked: 0 left. Pytest data cleaned up by fixture.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Clerk tickets are single-use: rerun seed_test_session.py and write ADMIN_TOKEN/ADMIN_TICKET to /tmp/qa_tokens.env before each browser run. Run python tests/_ui_seed_iter32.py to seed (state saved in /tmp/iter32_seed.json) and run it with 'cleanup' to remove. Playwright dialog handler must be async and await d.accept()."
+}
