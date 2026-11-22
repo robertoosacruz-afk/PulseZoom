@@ -13,7 +13,9 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from neonize.aioze.client import NewAClient
-from neonize.aioze.events import CallOfferEv, ConnectedEv, LoggedOutEv, MessageEv, PairStatusEv, ReceiptEv
+from neonize.aioze.events import (
+    CallOfferEv, ConnectedEv, DisconnectedEv, LoggedOutEv, MessageEv, PairStatusEv, ReceiptEv, StreamReplacedEv,
+)
 from neonize.proto.Neonize_pb2 import Receipt
 from neonize.proto.Neonize_pb2 import JID
 from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
@@ -39,6 +41,7 @@ LEASE_RENEW = 5  # seconds; renewal runs in its own loop so slow work never dela
 LEASE_SAFETY = 20  # an owner that could not renew for TTL - SAFETY seconds drops its socket first
 SOCKET_STALE = timedelta(seconds=90)  # a socket not refreshed for this long is considered gone
 OUTBOX_MAX_AGE = timedelta(minutes=10)
+RECONNECT_GRACE = 45  # seconds to wait for the library's own reconnect before rebuilding the client
 POD_ID = uuid.uuid4().hex  # one per backend process/replica
 DELIVERY_ORDER = ["queued", "sent", "delivered", "read"]
 RECEIPT_STATES = {Receipt.DELIVERED: "delivered", Receipt.READ: "read", Receipt.PLAYED: "read"}
@@ -122,6 +125,7 @@ class WhatsAppBridge:
         self._last_backup_mtime = 0.0
         self._watchdog: asyncio.Task | None = None
         self._outbox_task: asyncio.Task | None = None
+        self._down_since: float | None = None  # set when a live socket dropped; cleared on reconnect
         self._group_names: dict = {}
         self.is_owner = False
         self._lease_at: float | None = None
@@ -250,6 +254,10 @@ class WhatsAppBridge:
                             log.info("waiting for the previous replica to release the WhatsApp socket")
                         elif await self.restore_session():
                             await self.start()
+                    elif await self._socket_dead():
+                        log.warning("WhatsApp socket is down and did not recover, rebuilding the client")
+                        self.connected, self._down_since = False, None
+                        await self.stop(release=False)  # next tick restores the session and reconnects
                     elif self.connected:
                         await set_state(heartbeat_at=now_iso())
                         if asyncio.get_running_loop().time() - last_backup > 60:
@@ -258,6 +266,28 @@ class WhatsAppBridge:
             except Exception:
                 log.exception("WhatsApp watchdog error")
             await asyncio.sleep(WATCHDOG_TICK)
+
+    async def _socket_dead(self) -> bool:
+        """A socket that dropped (or reports disconnected) and was not brought back by the library."""
+        if not self.client:
+            return False
+        now = asyncio.get_running_loop().time()
+        if self.connected:
+            try:
+                alive = self.client.is_connected
+            except Exception:
+                alive = False
+            if alive:
+                return False
+            self.connected = False
+            self._down_since = self._down_since or now
+            await set_state(status="connecting")
+        return self._down_since is not None and now - self._down_since > RECONNECT_GRACE
+
+    def _mark_dead(self) -> None:
+        """Send failed because the client is gone: stop sending and rebuild on the next watchdog tick."""
+        self.connected = False
+        self._down_since = float("-inf")
 
     async def _run_commands(self) -> None:
         while True:
@@ -329,6 +359,10 @@ class WhatsAppBridge:
             if not job:
                 return
             sent_id = None
+            if not self._client_alive():
+                await db.wa_outbox.update_one({"_id": job["_id"], "status": "sending"}, {"$set": {"status": "queued"}})
+                self._mark_dead()
+                return
             try:
                 if datetime.fromisoformat(job["created_at"]) > datetime.now(timezone.utc) - OUTBOX_MAX_AGE:
                     await self._verify_conv_jid(job)
@@ -340,7 +374,12 @@ class WhatsAppBridge:
                         sent_id = await self._send_stored_file(job)
                     else:
                         sent_id = await self.send_text(job["jid"], job["text"], job)
-            except Exception:
+            except Exception as e:
+                if "client is nil" in str(e) or not self._client_alive():
+                    log.warning("WhatsApp client is gone (%s); message kept in queue until it reconnects", e)
+                    await db.wa_outbox.update_one({"_id": job["_id"], "status": "sending"}, {"$set": {"status": "queued"}})
+                    self._mark_dead()
+                    return
                 log.exception("outbox send failed")
             delivery = "sent" if sent_id else "failed"
             patch = {"delivery": delivery}
@@ -351,6 +390,12 @@ class WhatsAppBridge:
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso(), "finished_at": datetime.now(timezone.utc)}})
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": patch})
             await notify(job.get("conversation_id"), "delivery")
+
+    def _client_alive(self) -> bool:
+        try:
+            return bool(self.client and self.client.is_connected)
+        except Exception:
+            return False
 
     async def _edit_or_revoke(self, job: dict) -> str | None:
         """Edits the text of, or deletes for everyone, a message we already sent."""
@@ -439,6 +484,8 @@ class WhatsAppBridge:
         c.event(ConnectedEv)(self._on_connected)
         c.event(PairStatusEv)(self._on_paired)
         c.event(LoggedOutEv)(self._on_logged_out)
+        c.event(DisconnectedEv)(self._on_disconnected)
+        c.event(StreamReplacedEv)(self._on_disconnected)
         c.event(MessageEv)(self._on_message)
         c.event(CallOfferEv)(self._on_call)
         c.event(ReceiptEv)(self._on_receipt)
@@ -497,8 +544,15 @@ class WhatsAppBridge:
     async def _on_paired(self, _c, ev: PairStatusEv) -> None:
         await set_state(phone=f"+{ev.ID.User}")
 
+    async def _on_disconnected(self, _c, _ev) -> None:
+        if self.connected:
+            log.warning("WhatsApp socket disconnected, waiting for reconnect")
+        self.connected = False
+        self._down_since = self._down_since or asyncio.get_running_loop().time()
+        await set_state(status="connecting")
+
     async def _on_connected(self, c, _ev) -> None:
-        self.connected = True
+        self.connected, self._down_since = True, None
         fields = {"status": "connected", "qr_code": None, "connected_at": now_iso(), "paired": True, "heartbeat_at": now_iso()}
         try:
             me = await c.get_me()

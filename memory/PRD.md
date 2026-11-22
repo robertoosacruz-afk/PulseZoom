@@ -195,3 +195,7 @@
 - Contadores nas abas de status (Aberto, Em Atendimento, Pendências) — GET /api/conversations/status-counts
 - Clientes: botão "Chamar" abre/cria o chat e leva ao Inbox
 - Bug corrigido: renomear no chat contato salvo com o número como nome — se o telefone já existe, confirma e atualiza esse cadastro; chat sem telefone passa a ficar vinculado (customer_phone/phone_key)
+
+## Correção produção (jun/2026) — "Não entregue" com WhatsApp conectado
+- Causa (RCA deployer): conexão do WhatsApp caiu (websocket EOF) e o cliente ficou "morto" ("client is nil"), mas o sistema continuava como conectado e marcava cada envio como falha
+- Correção wa_bridge.py: trata DisconnectedEv/StreamReplacedEv; o watchdog checa client.is_connected e, se não voltar em 45 s (ou envio der "client is nil"), recria o cliente a partir do backup da sessão; mensagens ficam na fila e saem após reconectar (só falham após 10 min); status mostra "conectando" durante a queda
