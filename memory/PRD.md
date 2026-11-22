@@ -199,3 +199,10 @@
 ## Correção produção (jun/2026) — "Não entregue" com WhatsApp conectado
 - Causa (RCA deployer): conexão do WhatsApp caiu (websocket EOF) e o cliente ficou "morto" ("client is nil"), mas o sistema continuava como conectado e marcava cada envio como falha
 - Correção wa_bridge.py: trata DisconnectedEv/StreamReplacedEv; o watchdog checa client.is_connected e, se não voltar em 45 s (ou envio der "client is nil"), recria o cliente a partir do backup da sessão; mensagens ficam na fila e saem após reconectar (só falham após 10 min); status mostra "conectando" durante a queda
+
+## Iteração 34 (jun/2026)
+- Chat: separador de dia (Hoje/Ontem/DD/MM/AAAA) + data ao lado do horário em cada mensagem (DD/MM HH:mm)
+- "Vencimento" sempre em amarelo (rótulo do filtro e botão no chat); opções do filtro só coloridas quando selecionadas
+- Celular: topo do chat enxuto — Buscar, Fotos e arquivos, Cadastro e Atribuir ficam no menu "Mais" (⋮)
+- Relatório do envio em massa: Leu / Recebeu / Enviado / Falhou / Na fila / Pausado / Cancelado por cliente (GET /api/broadcasts/{id}/report)
+- Faixa amarela "WhatsApp reconectando…" no topo do app (status "reconnecting" quando a conexão não está realmente ativa)

@@ -1,0 +1,23 @@
+{
+  "summary": "Iteration 33: All 7 requested features verified PASS. Backend 6/6 pytest (broadcast report statuses/counts/404/auth, wa connection reconnecting logic). Frontend: day separators (19/11/2026, Ontem, Hoje) once per day + 'DD/MM HH:mm' on every bubble; 'Vencimento:' label amber rgb(252,211,77), due-filter chips grey until selected (late -> rose); chat header Vencimento trigger amber; mobile 390 header hides search/gallery/contact/assign, Mais menu items all work (search bar, gallery sheet, contact dialog, assign submenu persisted assigned_to=qa-member), desktop shows all inline and hides mobile-only menu items, no horizontal overflow; reconnect banner shown at top when paired+connecting, hidden within one 15s poll after connected; Banners report dialog chips/rows/labels filter correctly; AppShell pages (/, /clientes, /configuracoes, /banners) fill 1080 height with inner scroll, no doc overflow.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat header assign label", "issues": ["'Atribuído: QA' uses first name only - ambiguous when team members share first names (QA Admin / QA Member). Pre-existing, low priority."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration33_report_reconnect.py", "/app/backend/tests/_ui_seed_iter33.py", "/app/backend/tests/_wa_sim_iter33.py", "/app/backend/tests/_write_tokens.sh", "/app/test_reports/pytest/iter33.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "BroadcastReport rows keyed by conversation_id - duplicate keys if the same conversation ever has two jobs in one broadcast; consider job id as key.",
+    "Report 'total' comes from broadcast doc while 'Todos N' uses items.length - can differ if jobs were removed; harmless."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration33_report_reconnect.py", "/app/backend/tests/_ui_seed_iter33.py", "/app/backend/tests/_wa_sim_iter33.py", "/app/backend/tests/_write_tokens.sh"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "TEST_I33 conversations/messages, TEST_bc_ broadcast and TEST_job_ wa_outbox jobs created and fully cleaned up; wa_connection singleton restored exactly (verified equality).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "bash tests/_write_tokens.sh refreshes /tmp/qa_tokens.env (tickets single-use). python tests/_ui_seed_iter33.py seeds (state /tmp/iter33_seed.json), 'cleanup' removes. tests/_wa_sim_iter33.py save|connecting|connected|restore simulates reconnect (browser env lacks pymongo; call via /root/.venv/bin/python subprocess). Run pytest with -p no:xdist -o addopts=''."
+}
