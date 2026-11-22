@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
 
-const Time = ({ at, className }) => <p className={`text-[10px] mt-1 ${className}`}>{dayjs(at).format("HH:mm")}</p>;
+const Time = ({ at, className }) => <p className={`text-[10px] mt-1 whitespace-nowrap ${className}`}>{dayjs(at).format("DD/MM HH:mm")}</p>;
 
 const TICKS = {
   sent: { Icon: Check, cls: "text-white/70", label: "Enviada (ainda não recebida)" },

@@ -36,8 +36,10 @@ const FileRow = ({ m, onOpen }) => (
 );
 
 // Chat header button + side panel with every photo, PDF and file exchanged with this customer.
-export const MediaGallery = ({ conversationId }) => {
-  const [open, setOpen] = useState(false);
+export const MediaGallery = ({ conversationId, open: openProp, onOpenChange, triggerClassName = "" }) => {
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = onOpenChange ?? setOpenState;
   const [tab, setTab] = useState("photos");
   const [items, setItems] = useState(null);
   const [view, setView] = useState(null);
@@ -64,7 +66,7 @@ export const MediaGallery = ({ conversationId }) => {
     {viewer}
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button data-testid="chat-gallery-btn" variant="ghost" size="icon" title="Fotos e arquivos do cliente" className="h-9 w-9 text-slate-300"><Images className="h-4 w-4" /></Button>
+        <Button data-testid="chat-gallery-btn" variant="ghost" size="icon" title="Fotos e arquivos do cliente" className={`h-9 w-9 text-slate-300 ${triggerClassName}`}><Images className="h-4 w-4" /></Button>
       </SheetTrigger>
       <SheetContent data-testid="chat-gallery" className="bg-[#0E121B] border-white/[0.08] text-slate-100 w-full sm:max-w-md flex flex-col">
         <SheetHeader><SheetTitle className="text-slate-100">Fotos e arquivos</SheetTitle></SheetHeader>

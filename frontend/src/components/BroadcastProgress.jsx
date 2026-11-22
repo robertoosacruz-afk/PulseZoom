@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { Megaphone, Pause, Play, X } from "lucide-react";
+import { BarChart3, Megaphone, Pause, Play, X } from "lucide-react";
+import { BroadcastReport } from "@/components/BroadcastReport";
 import { toast } from "sonner";
 
 const LABEL = { running: "Enviando", paused: "Pausado", done: "Concluído", cancelled: "Cancelado" };
 const TONE = { running: "text-emerald-300", paused: "text-amber-300", done: "text-slate-400", cancelled: "text-rose-300" };
 
-const Row = ({ b, onAction }) => {
+const Row = ({ b, onAction, onReport }) => {
   const done = b.sent + b.failed;
   const pct = b.total ? Math.round((done / b.total) * 100) : 0;
   return (
@@ -25,6 +26,7 @@ const Row = ({ b, onAction }) => {
         <span data-testid={`broadcast-left-${b.id}`}><b className="text-slate-200">{b.pending + b.paused}</b> restantes</span>
         <span className="text-slate-500">de {b.total}</span>
         <span className="ml-auto flex gap-1.5">
+          <Button data-testid={`broadcast-report-${b.id}`} size="sm" variant="ghost" onClick={() => onReport(b.id)} className="h-7 text-slate-300"><BarChart3 className="h-3.5 w-3.5 mr-1" /> Relatório</Button>
           {b.status === "running" && <Button data-testid={`broadcast-pause-${b.id}`} size="sm" variant="outline" onClick={() => onAction(b, "pause")} className="h-7 bg-transparent border-white/[0.08]"><Pause className="h-3.5 w-3.5 mr-1" /> Pausar</Button>}
           {b.status === "paused" && <Button data-testid={`broadcast-resume-${b.id}`} size="sm" onClick={() => onAction(b, "resume")} className="h-7 bg-emerald-500 hover:bg-emerald-400 text-emerald-950"><Play className="h-3.5 w-3.5 mr-1" /> Continuar</Button>}
           {(b.status === "running" || b.status === "paused") && <Button data-testid={`broadcast-cancel-${b.id}`} size="sm" variant="ghost" onClick={() => onAction(b, "cancel")} className="h-7 text-rose-300 hover:text-rose-200"><X className="h-3.5 w-3.5 mr-1" /> Cancelar</Button>}
@@ -37,6 +39,7 @@ const Row = ({ b, onAction }) => {
 // Recent bulk sends with live progress (refreshes every 3 s while one is running).
 export const BroadcastProgress = ({ refreshKey }) => {
   const [items, setItems] = useState([]);
+  const [report, setReport] = useState(null);
   const load = useCallback(() => api.get("/broadcasts").then((r) => setItems(r.data)).catch(() => {}), []);
   useEffect(() => { load(); }, [load, refreshKey]);
   const active = items.some((b) => b.status === "running");
@@ -56,7 +59,8 @@ export const BroadcastProgress = ({ refreshKey }) => {
   return (
     <section data-testid="broadcast-progress" className="mb-8 space-y-2">
       <h2 className="text-sm font-semibold text-slate-300">Envios em massa</h2>
-      {items.slice(0, 5).map((b) => <Row key={b.id} b={b} onAction={onAction} />)}
+      {items.slice(0, 5).map((b) => <Row key={b.id} b={b} onAction={onAction} onReport={setReport} />)}
+      <BroadcastReport broadcastId={report} onOpenChange={(o) => !o && setReport(null)} />
     </section>
   );
 };

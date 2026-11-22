@@ -61,6 +61,29 @@ async def list_broadcasts():
     return [await broadcast_out(d) for d in await db.broadcasts.find().sort("created_at", -1).to_list(10)]
 
 
+@router.get("/{bid}/report")
+async def report(bid: str):
+    """Per-customer outcome: pending, paused, cancelled, failed, sent, delivered (received) or read."""
+    d = await db.broadcasts.find_one({"_id": bid})
+    if not d:
+        raise HTTPException(404, "Envio em massa não encontrado")
+    jobs = await db.wa_outbox.find({"broadcast_id": bid}, {"message_id": 1, "conversation_id": 1, "status": 1}).to_list(20000)
+    msgs = {m["_id"]: m for m in await db.messages.find({"_id": {"$in": [j["message_id"] for j in jobs]}}, {"delivery": 1}).to_list(20000)}
+    convs = {c["_id"]: c for c in await db.conversations.find({"_id": {"$in": [j["conversation_id"] for j in jobs]}},
+                                                              {"customer_name": 1, "customer_phone": 1}).to_list(20000)}
+    items = []
+    for j in jobs:
+        st = {"queued": "pending", "sending": "pending"}.get(j["status"], j["status"])
+        if st == "sent":
+            st = (msgs.get(j["message_id"]) or {}).get("delivery") or "sent"
+        c = convs.get(j["conversation_id"]) or {}
+        items.append({"conversation_id": j["conversation_id"], "name": c.get("customer_name"), "phone": c.get("customer_phone"), "status": st})
+    counts: dict[str, int] = {}
+    for i in items:
+        counts[i["status"]] = counts.get(i["status"], 0) + 1
+    return {"id": bid, "banner_title": d.get("banner_title"), "total": d.get("total"), "counts": counts, "items": items}
+
+
 @router.post("/{bid}/pause")
 async def pause(bid: str):
     d = await _get(bid, ("running",))

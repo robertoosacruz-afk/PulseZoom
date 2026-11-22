@@ -64,7 +64,7 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
         {billing ? (
           <button data-testid="due-date-trigger" type="button" className="hover:opacity-80 transition-opacity"><DueDateBadge billing={billing} testId="chat-due-badge" /></button>
         ) : (
-          <Button data-testid="due-date-trigger" variant="ghost" size="sm" className="h-8 text-xs text-slate-300"><CalendarClock className="h-4 w-4 mr-1" /> Vencimento</Button>
+          <Button data-testid="due-date-trigger" variant="ghost" size="sm" className="h-8 text-xs text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 font-semibold"><CalendarClock className="h-4 w-4 mr-1" /> Vencimento</Button>
         )}
       </PopoverTrigger>
       <PopoverContent data-testid="due-date-popover" align="end" className="w-72 bg-[#0E121B] border-white/[0.08] text-slate-100 space-y-4">

@@ -413,7 +413,7 @@ async def whatsapp_status(user=Depends(approved_user)):
         # Status comes only from shared DB state (several backend replicas may answer this call).
         hb = doc.get("heartbeat_at")
         fresh = bool(hb) and datetime.fromisoformat(hb) > datetime.now(timezone.utc) - timedelta(seconds=90)
-        doc["status"] = "connected" if fresh else "reconnecting"
+        doc["status"] = "connected" if fresh and doc.get("status") == "connected" else "reconnecting"
         qr = None
     else:
         updated = doc.get("updated_at")

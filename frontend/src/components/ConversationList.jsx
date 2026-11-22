@@ -117,7 +117,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
         </div>
         {tab !== "groups" && (
           <div data-testid="due-filters" className="flex gap-1 text-[11px] flex-wrap items-center">
-            <span className="text-slate-500 mr-0.5">Vencimento:</span>
+            <span className="text-amber-300 font-semibold mr-0.5">Vencimento:</span>
             {DUE_FILTERS.map((f) => (
               <button key={f.key} data-testid={`due-filter-${f.key}`} onClick={() => setDue(due === f.key ? null : f.key)}
                 className={`px-2 py-1 rounded-md border inline-flex items-center gap-1 transition-colors ${due === f.key ? f.on : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>

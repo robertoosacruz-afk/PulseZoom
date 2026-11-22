@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from "@/components/ui/dropdown-menu";
 import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X, Paperclip, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -21,7 +21,7 @@ import { PendingNoteDialog } from "@/components/PendingNoteDialog";
 import { ChatSearch } from "@/components/ChatSearch";
 import { PresenceBar } from "@/components/PresenceBar";
 import { usePresence } from "@/lib/usePresence";
-import { Search, FileText, Contact } from "lucide-react";
+import { Search, FileText, Contact, Images } from "lucide-react";
 import { ContactPickerDialog } from "@/components/ContactPickerDialog";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { prepareUpload } from "@/lib/chunkedUpload";
@@ -29,6 +29,7 @@ import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
+import { DaySeparator, dayKey } from "@/components/DaySeparator";
 import { EditMessageDialog } from "@/components/EditMessageDialog";
 import { ImageCropDialog, CROPPABLE } from "@/components/ImageCropDialog";
 
@@ -61,6 +62,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [forwardMsg, setForwardMsg] = useState(null);
   const [editMsg, setEditMsg] = useState(null);
   const [cropFile, setCropFile] = useState(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   useEffect(() => { setReplyTo(null); }, [conversationId]);
   const docRef = useRef(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -287,19 +289,19 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <Button data-testid="chat-search-btn" variant="ghost" size="icon" onClick={() => setSearchOpen((v) => !v)} title="Buscar na conversa"
-            className={`h-9 w-9 ${searchOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-300"}`}>
+            className={`hidden sm:inline-flex h-9 w-9 ${searchOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-300"}`}>
             <Search className="h-4 w-4" />
           </Button>
-          <MediaGallery conversationId={conversationId} />
+          <MediaGallery conversationId={conversationId} open={galleryOpen} onOpenChange={setGalleryOpen} triggerClassName="hidden sm:inline-flex" />
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
           {!conv.is_group && (
           <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}
-            className={`h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
+            className={`hidden sm:inline-flex h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
             <BookUser className="h-3.5 w-3.5 mr-1.5" /> {contact ? "Cadastro" : "Cadastrar"}
           </Button>
           )}
           <Select value={conv.status} onValueChange={setStatus}>
-            <SelectTrigger data-testid="status-select" className="h-9 w-[160px] bg-[#111622] border-white/[0.08] text-xs">
+            <SelectTrigger data-testid="status-select" className="h-9 w-[132px] sm:w-[160px] bg-[#111622] border-white/[0.08] text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100">
@@ -312,7 +314,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button data-testid="assign-btn" variant="outline" className="h-9 bg-transparent border-white/[0.08] text-xs">
+              <Button data-testid="assign-btn" variant="outline" className="hidden sm:inline-flex h-9 bg-transparent border-white/[0.08] text-xs">
                 <UserPlus className="h-3.5 w-3.5 mr-1.5" />
                 {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}
               </Button>
@@ -332,9 +334,23 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-300"><MoreVertical className="h-4 w-4" /></Button>
+              <Button data-testid="chat-more-btn" variant="ghost" size="icon" title="Mais" className="h-9 w-9 text-slate-300"><MoreVertical className="h-4 w-4" /></Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+            <DropdownMenuContent align="end" className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <div className="sm:hidden">
+                <DropdownMenuItem data-testid="more-search" onClick={() => setSearchOpen((v) => !v)}><Search className="h-4 w-4 mr-2" /> Buscar na conversa</DropdownMenuItem>
+                <DropdownMenuItem data-testid="more-gallery" onClick={() => setGalleryOpen(true)}><Images className="h-4 w-4 mr-2" /> Fotos e arquivos</DropdownMenuItem>
+                {!conv.is_group && <DropdownMenuItem data-testid="more-contact" onClick={() => setContactOpen(true)}><BookUser className="h-4 w-4 mr-2" /> {contact ? "Cadastro" : "Cadastrar cliente"}</DropdownMenuItem>}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger data-testid="more-assign"><UserPlus className="h-4 w-4 mr-2" /> {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="bg-[#111622] border-white/[0.08] text-slate-100">
+                    {team.map((t) => <DropdownMenuItem key={t.id} data-testid={`more-assign-to-${t.email}`} onClick={() => assign(t.id)}>{t.name || t.email}</DropdownMenuItem>)}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => assign(null)}>Remover atribuição</DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+              </div>
               <DropdownMenuItem data-testid="mark-pending-btn" onClick={() => setStatus("pending")}><ClipboardList className="h-4 w-4 mr-2" /> Marcar como pendência</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("resolved")}><CheckCircle2 className="h-4 w-4 mr-2" /> Marcar como resolvido</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("open")}>Reabrir atendimento</DropdownMenuItem>
@@ -373,9 +389,10 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
       {/* Messages */}
       <div ref={scrollRef} onLoadCapture={onMediaLoad} data-testid="messages-scroll" className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
         <AnimatePresence initial={false}>
-          {messages.map((m) => (
+          {messages.map((m, i) => (
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}
               data-testid={hit.id === m.id ? "chat-search-active" : undefined}>
+              {(i === 0 || dayKey(messages[i - 1].created_at) !== dayKey(m.created_at)) && <DaySeparator at={m.created_at} />}
               <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined}
                 onReply={(msg) => { setReplyTo(msg); setKind("message"); setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 50); }} onForward={setForwardMsg}
                 onEdit={setEditMsg} onDelete={deleteMessage} />

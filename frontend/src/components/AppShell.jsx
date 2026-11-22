@@ -23,6 +23,8 @@ const nav = [
   { to: "/banners", label: "Banners", icon: ImageIcon, testId: "nav-banners" },
 ];
 
+import { WaReconnectBanner } from "@/components/WaReconnectBanner";
+
 export default function AppShell({ children }) {
   const { canInstall, install } = useInstallPrompt();
   const { user, setUser, logout } = useAuth();
@@ -100,7 +102,10 @@ export default function AppShell({ children }) {
       </aside>
       <SignatureDialog open={sigOpen} onOpenChange={setSigOpen} />
 
-      <main className="flex-1 min-w-0 h-full overflow-hidden">{children}</main>
+      <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+        <WaReconnectBanner />
+        <div className="flex-1 min-h-0">{children}</div>
+      </main>
     </div>
   );
 }
