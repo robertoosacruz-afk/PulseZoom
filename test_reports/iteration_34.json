@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 34: all requested features PASS. Backend 10/10 pytest: PUT /api/banners/{id}/image (replaces the image, old file soft-deleted, kept if a chat message still uses it, 400 for non-image, 404 for unknown banner, 401 without auth); POST /api/banners/images (purpose=broadcast, 400 for non-image); broadcast with image_file_id puts the one-off image on the queued messages and leaves the saved banner unchanged, unknown or other user's image -> 404 with no broadcast created; unknown_name/pretty_phone; ingest_customer_message names a new number '+55 .. · Push', renames an old conversation whose name lacks the number, keeps saved-contact names and doesn't rename twice; save_caller_contact is idempotent (source 'call'); wa_bridge._on_call with a fake client, block off and on: creates the conversation and contact, rejects + auto-replies only when blocking is on. Frontend checked in Playwright: picking 3 photos opens the editor with thumbs and a count badge of 3; each photo keeps its own caption placeholder 'Legenda da foto N…', the first is prefilled with the composer text; emoji/text/draw edits stay on their own photo when switching thumbs; each photo is sent with its own caption and the composer is cleared; removing a thumb works; single photo: caption prefilled, rotate, download, send; PDF + image picked together: the PDF is sent directly and the editor opens for the image; X and Escape close the editor and the chat stays open. Banners: editing inside the new-banner dialog has no caption field, returns to the dialog with the edited preview and the title kept, saving creates the banner; the card's edit button -> PUT image -> card image updates. Broadcast dialog: edit -> preview + 'Editar de novo' + reset works, send uploads the one-off image and the queued message uses its file_id. Lightbox, PDF viewer and sticker picker still open. Mobile 390 editor layout OK. Unknown chat shows '+55 21 9xxxx-xxxx · Name' in the list and header.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/banners (object storage)", "issue": "Flaky: 1 of 3 runs got 500 because integrations objstore PUT returned 500 (storage.py _put raise_for_status). Third-party; no retry or friendly error."},
+      {"endpoint": "wa_bridge._on_call", "issue": "A new caller's chat gets two messages: a customer message '[Ligação recebida]' and the system message 'Ligação recebida.'. The conversation lookup only uses customer_jid, so an @lid caller whose chat is stored under the phone JID also gets an extra customer message and unread+1. The handler has no try/except."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ChatWorkspace sendFile/sendPhotos", "issue": "sendFile's default caption=text.trim() and replyTo come from a stale closure. When several non-image files are picked, every document gets the composer text as its caption. With a mixed pick, the composer text goes to the document, not the photos. In a batch, every file/photo is sent as a reply to the same quoted message.", "selector": "[data-testid=attachment-input]", "priority": "LOW"},
+      {"component": "ImageEditor send()", "issue": "busy is never reset if exportPhoto/flatten throws, so the send button stays disabled with no error toast. Wrap it in try/catch/finally.", "selector": "[data-testid=editor-send-btn]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Conversation list/header avatar", "issues": ["Chats named number-first show the initials '+5' in the avatar. Use a phone icon or the push name's initials instead."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration34_editor_banners_unknown_calls.py", "/app/backend/tests/_ui_seed_iter34.py", "/app/backend/tests/_bc_prep_iter34.py", "/app/test_reports/pytest/iter34.xml"],
+  "action_items": [
+    "Optional: in ChatWorkspace, pass the caption and reply explicitly (capture them once in uploadFile) so batches don't repeat the composer text or the quote on every file.",
+    "Optional: try/finally in ImageEditor.send.",
+    "Optional: in _on_call, don't ingest a fake '[Ligação recebida]' customer message (create the conversation without a message, or only the system one), and find the chat by phone_key as a fallback."
+  ],
+  "critical_code_review_comments": [
+    "automation._refresh_unknown will overwrite a chat name that an attendant changed by hand (without saving a contact) on the next inbound message, if that name lacks the number.",
+    "Setting billing on an unknown chat (PUT /conversations/{id}/billing) saves a Clientes contact named '+55 .. · Push', so the number ends up inside the saved contact name.",
+    "BroadcastDialog: the custom.url object URL is never revoked. If the broadcast fails after POST /banners/images, that file is left behind and is uploaded again on retry.",
+    "useBackClose: in headless Chrome, history.back() without a user gesture did not close the editor (the overlay entry was pushed with no user activation); the X button and Escape work. Pre-existing pattern also used by MediaOverlay; check on a real phone."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration34_editor_banners_unknown_calls.py", "/app/backend/tests/_ui_seed_iter34.py", "/app/backend/tests/_bc_prep_iter34.py"],
+  "success_rate": {"backend": "100% (10/10; one flaky run from object storage 500)", "frontend": "100%"},
+  "seed_data_creation": "TEST_ conversations, contacts, banners, a broadcast and wa_outbox jobs (plus their messages) were created and deleted by id or phone_key. Counts are back to baseline: banners 1, conversations 5, contacts 5242, no queued jobs. wa_connection singleton restored exactly (equality verified).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run bash tests/_write_tokens.sh before every browser run: tickets are single-use and the session does not persist between browser_automation calls. python tests/_ui_seed_iter34.py seeds a TEST conversation and /tmp images; 'cleanup' removes them plus TEST_I34UI banners. python tests/_bc_prep_iter34.py prep|restore simulates paired + due billing for the broadcast UI. Run pytest with -p no:xdist -o addopts=''. The composer testid is composer-input (not message-input)."
+}

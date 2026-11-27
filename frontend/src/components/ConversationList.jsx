@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { initials } from "@/lib/initials";
 import { useSearchParams } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useLiveEvents, playNewMessageSound } from "@/lib/realtime";
@@ -147,7 +148,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
             className={`w-full text-left px-4 py-3 border-b border-white/[0.04] transition flex gap-3 ${activeId === c.id ? "bg-emerald-500/10 border-l-2 border-l-emerald-500" : "hover:bg-white/[0.03]"}`}>
             <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={c.customer_avatar} />
-              <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{c.customer_name.slice(0, 2).toUpperCase()}</AvatarFallback>
+              <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{initials(c.customer_name)}</AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">

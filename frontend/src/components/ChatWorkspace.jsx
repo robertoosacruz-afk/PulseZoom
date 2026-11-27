@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { initials } from "@/lib/initials";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
 import { useLiveEvents } from "@/lib/realtime";
@@ -226,16 +227,18 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     const files = [...(e.target.files || [])];
     e.target.value = "";
     const photos = files.filter((f) => CROPPABLE.includes(f.type) && f.size < 25 * 1024 * 1024);
-    for (const f of files.filter((x) => !photos.includes(x))) await sendFile(f);
+    const docs = files.filter((x) => !photos.includes(x));
+    // The composer text / quoted reply go with the photos when there are any, otherwise with the first file only.
+    for (const [i, f] of docs.entries()) await sendFile(f, i === 0 && !photos.length ? text.trim() : "", i === 0 && !photos.length ? replyTo : null);
     if (photos.length) setCropFile(photos.slice(0, 20));
   };
 
   const sendPhotos = async (list) => {
     setCropFile(null);
-    for (const p of list) await sendFile(p.file, p.caption);
+    for (const [i, p] of list.entries()) await sendFile(p.file, p.caption, i === 0 ? replyTo : null);
   };
 
-  const sendFile = async (file, caption = text.trim()) => {
+  const sendFile = async (file, caption = text.trim(), reply = replyTo) => {
     if (file.size > MAX_FILE_BYTES) return toast.error("Arquivo maior que 2 GB, o limite do WhatsApp.");
     setUploadPct(0);
     try {
@@ -244,7 +247,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
       if (fields.file) form.append("file", fields.file);
       else form.append("upload_id", fields.upload_id);
       form.append("caption", caption);
-      if (replyTo) form.append("reply_to_id", replyTo.id);
+      if (reply) form.append("reply_to_id", reply.id);
       const r = await api.post(`/conversations/${conversationId}/attachments`, form, {
         onUploadProgress: (p) => fields.file && p.total && setUploadPct(Math.round((p.loaded / p.total) * 100)),
       });
@@ -282,7 +285,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           </Button>
           <Avatar className="h-10 w-10">
             <AvatarImage src={conv.customer_avatar} />
-            <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{conv.customer_name.slice(0, 2).toUpperCase()}</AvatarFallback>
+            <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{initials(conv.customer_name)}</AvatarFallback>
           </Avatar>
           <div className="min-w-0">
             <p className="font-semibold truncate">{conv.customer_name}</p>

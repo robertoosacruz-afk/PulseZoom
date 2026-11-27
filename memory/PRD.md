@@ -211,3 +211,10 @@
 - Ao anexar foto abre editor em tela cheia: baixar, recortar/girar (livre, 1:1, 4:3, 16:9), emojis, texto (Aa, 9 cores, arrastar, aumentar/diminuir, editar, remover), desenho à mão (9 cores, desfazer)
 - Sem edição envia o arquivo original; botão voltar do celular fecha o editor
 - Arquivos: components/ImageEditor.jsx + components/editor/{render.js, CropStep, DrawLayer, OverlayItem, Panels}
+
+## Iteração 36 (jun/2026)
+- Editor de foto: legenda por foto, várias fotos de uma vez (miniaturas, remover, contador no enviar), edição separada por foto
+- Banners: editar ao criar, botão "Editar" no banner salvo (PUT /api/banners/{id}/image) e "Editar imagem só para este envio" no envio em massa (POST /api/banners/images + image_file_id)
+- Ligação recebida: sempre cria/atualiza a conversa e salva o número em Clientes (source "call"); recusa e resposta automática só se o bloqueio estiver ligado
+- Número fora da agenda: conversa mostra "+55 DD NNNNN-NNNN · Nome do perfil" (também renomeia conversas antigas na próxima mensagem); LID resolvido para número quando possível; avatar usa iniciais do perfil ou "#"
+- Upload de arquivos: até 3 tentativas quando o armazenamento devolve erro 5xx

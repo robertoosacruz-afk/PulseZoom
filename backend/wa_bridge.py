@@ -27,7 +27,7 @@ from neonize.utils.enum import MediaType
 
 from automation import Inbound, apply_remote_change, save_caller_contact, get_settings, ingest_customer_message, store_system_message
 from contacts import import_entries
-from core import db, now_iso
+from core import db, now_iso, phone_key
 from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
 
@@ -696,6 +696,21 @@ class WhatsAppBridge:
             pn = await self._pn_for_lid(c, caller)
         return f"+{pn.User}" if pn else ""
 
+    async def _call_conversation(self, c, meta, caller, block: bool) -> tuple[str, dict | None]:
+        """Saves the caller in Clientes and notes the call in their chat (created if new)."""
+        jid, phone = jid_str(caller), await self._caller_phone(c, meta)
+        await save_caller_contact(phone)
+        pk = phone_key(phone)
+        conv = await db.conversations.find_one({"customer_jid": jid}) or (
+            await db.conversations.find_one({"phone_key": pk, "is_group": {"$ne": True}}) if pk else None)
+        if conv:
+            await store_system_message(conv["_id"], "Ligação recusada automaticamente." if block else "Ligação recebida.", author="system")
+            return conv["_id"], conv
+        conv_id, _ = await ingest_customer_message(Inbound(text="[Ligação recebida]", phone=phone, jid=jid, allow_auto_reply=False))
+        if block:
+            await store_system_message(conv_id, "Ligação recusada automaticamente.", author="system")
+        return conv_id, None
+
     async def _on_call(self, c, ev: CallOfferEv) -> None:
         """Every call opens/updates the customer's chat and saves the number in Clientes; rejected if blocking is on."""
         settings = await get_settings()
@@ -707,21 +722,18 @@ class WhatsAppBridge:
                 await c.reject_call(caller, meta.callID)
             except Exception as e:
                 log.warning("reject_call failed: %s", e)
-        jid, phone = jid_str(caller), await self._caller_phone(c, meta)
-        await save_caller_contact(phone)
-        conv = await db.conversations.find_one({"customer_jid": jid})
-        if not conv:
-            conv_id, _ = await ingest_customer_message(Inbound(text="[Ligação recebida]", phone=phone, jid=jid, allow_auto_reply=False))
-        else:
-            conv_id = conv["_id"]
-        await store_system_message(conv_id, "Ligação recusada automaticamente." if block else "Ligação recebida.", author="system")
+        try:
+            conv_id, conv = await self._call_conversation(c, meta, caller, block)
+        except Exception:
+            log.exception("could not record incoming call")
+            return
         if not block:
             return
         last = (conv or {}).get("last_call_reply_at")
         if last and datetime.fromisoformat(last) > datetime.now(timezone.utc) - CALL_REPLY_COOLDOWN:
             return
         await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_call_reply_at": now_iso()}})
-        await self._send_auto(conv_id, jid, settings["calls"]["message"])
+        await self._send_auto(conv_id, (conv or {}).get("customer_jid") or jid_str(caller), settings["calls"]["message"])
 
     async def _send_auto(self, conv_id: str, jid: str, text: str) -> None:
         try:

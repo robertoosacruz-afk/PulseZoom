@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Crop, Download, Pencil, Send, Smile, Trash2, Type, Undo2, X, Minus, Plus } from "lucide-react";
 import { useBackClose } from "@/lib/useBackClose";
+import { toast } from "sonner";
 import { CropStep } from "@/components/editor/CropStep";
 import { DrawLayer } from "@/components/editor/DrawLayer";
 import { OverlayItem } from "@/components/editor/OverlayItem";
@@ -95,9 +96,14 @@ export const ImageEditor = ({ files, initialCaption = "", withCaption = true, on
   };
   const send = async () => {
     setBusy(true);
-    const out = [];
-    for (const x of photos) out.push({ file: await exportPhoto(x), caption: x.caption.trim() });
-    onSend(out);
+    try {
+      const out = [];
+      for (const x of photos) out.push({ file: await exportPhoto(x), caption: x.caption.trim() });
+      onSend(out);
+    } catch {
+      toast.error("Não foi possível preparar a foto. Tente de novo.");
+      setBusy(false);
+    }
   };
 
   return createPortal(

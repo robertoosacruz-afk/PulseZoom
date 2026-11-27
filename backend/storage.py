@@ -24,7 +24,7 @@ def init_storage(force: bool = False) -> str:
 
 
 def _put(path: str, data, content_type: str) -> dict:
-    for attempt in range(2):
+    for attempt in range(3):
         if hasattr(data, "seek"):
             data.seek(0)
         resp = requests.put(
@@ -33,7 +33,7 @@ def _put(path: str, data, content_type: str) -> dict:
             data=data,
             timeout=1800,
         )
-        if resp.status_code != 404:
+        if resp.status_code != 404 and resp.status_code < 500:
             break
     resp.raise_for_status()
     return resp.json()
