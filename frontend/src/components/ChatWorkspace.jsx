@@ -31,7 +31,7 @@ import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
 import { DaySeparator, dayKey } from "@/components/DaySeparator";
 import { EditMessageDialog } from "@/components/EditMessageDialog";
-import { ImageCropDialog, CROPPABLE } from "@/components/ImageCropDialog";
+import { ImageEditor, CROPPABLE } from "@/components/ImageEditor";
 
 const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.txt,.csv,.rtf,.zip,.rar,.7z,.xml,.json,.apk,.apks,.xapk,application/vnd.android.package-archive";
 
@@ -482,7 +482,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
         )}
         <ForwardDialog message={forwardMsg} onOpenChange={(o) => !o && setForwardMsg(null)} currentId={conversationId} onDone={onChange} />
         <EditMessageDialog message={editMsg} onOpenChange={(o) => !o && setEditMsg(null)} onDone={() => { load(); onChange?.(); }} />
-        <ImageCropDialog file={cropFile} onCancel={() => setCropFile(null)} onSend={(f) => { setCropFile(null); sendFile(f); }} />
+        {cropFile && <ImageEditor file={cropFile} onCancel={() => setCropFile(null)} onSend={(f) => { setCropFile(null); sendFile(f); }} />}
         <div className="flex items-end gap-2">
           <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input" onChange={uploadFile} />
           <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}

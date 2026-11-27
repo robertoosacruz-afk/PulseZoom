@@ -206,3 +206,8 @@
 - Celular: topo do chat enxuto — Buscar, Fotos e arquivos, Cadastro e Atribuir ficam no menu "Mais" (⋮)
 - Relatório do envio em massa: Leu / Recebeu / Enviado / Falhou / Na fila / Pausado / Cancelado por cliente (GET /api/broadcasts/{id}/report)
 - Faixa amarela "WhatsApp reconectando…" no topo do app (status "reconnecting" quando a conexão não está realmente ativa)
+
+## Iteração 35 (jun/2026) — Editor de foto estilo WhatsApp
+- Ao anexar foto abre editor em tela cheia: baixar, recortar/girar (livre, 1:1, 4:3, 16:9), emojis, texto (Aa, 9 cores, arrastar, aumentar/diminuir, editar, remover), desenho à mão (9 cores, desfazer)
+- Sem edição envia o arquivo original; botão voltar do celular fecha o editor
+- Arquivos: components/ImageEditor.jsx + components/editor/{render.js, CropStep, DrawLayer, OverlayItem, Panels}
