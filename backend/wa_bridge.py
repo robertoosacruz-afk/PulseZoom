@@ -25,7 +25,7 @@ from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
 from neonize.utils import gen_vcard
 from neonize.utils.enum import MediaType
 
-from automation import Inbound, apply_remote_change, get_settings, ingest_customer_message, store_system_message
+from automation import Inbound, apply_remote_change, save_caller_contact, get_settings, ingest_customer_message, store_system_message
 from contacts import import_entries
 from core import db, now_iso
 from realtime import notify
@@ -642,6 +642,8 @@ class WhatsAppBridge:
         alt = src.RecipientAlt if msg.from_me else src.SenderAlt
         msg.alt_jid = jid_str(alt) if alt.User and alt.Server in ("s.whatsapp.net", "lid") else None
         pn = chat if chat.Server == "s.whatsapp.net" else (alt if alt.Server == "s.whatsapp.net" else None)
+        if not pn and chat.Server == "lid":
+            pn = await self._pn_for_lid(c, chat)
         msg.phone = f"+{pn.User}" if pn and pn.User else ""
         msg.name = None if msg.from_me else (ev.Info.Pushname or msg.phone)
         return msg
@@ -679,25 +681,42 @@ class WhatsAppBridge:
             await apply_remote_change(p.key.ID, text)
         return True
 
+    @staticmethod
+    async def _pn_for_lid(c, lid):
+        try:
+            pn = await c.get_pn_from_lid(lid)
+            return pn if pn and pn.User else None
+        except Exception:
+            return None
+
+    async def _caller_phone(self, c, meta) -> str:
+        caller, alt = getattr(meta, "from"), meta.callCreatorAlt
+        pn = caller if caller.Server == "s.whatsapp.net" else (alt if alt.User and alt.Server == "s.whatsapp.net" else None)
+        if not pn and caller.Server == "lid":
+            pn = await self._pn_for_lid(c, caller)
+        return f"+{pn.User}" if pn else ""
+
     async def _on_call(self, c, ev: CallOfferEv) -> None:
+        """Every call opens/updates the customer's chat and saves the number in Clientes; rejected if blocking is on."""
         settings = await get_settings()
-        if not settings["calls"].get("block"):
-            return
+        block = settings["calls"].get("block")
         meta = ev.basicCallMeta
         caller = getattr(meta, "from")
-        try:
-            await c.reject_call(caller, meta.callID)
-        except Exception as e:
-            log.warning("reject_call failed: %s", e)
-        jid = jid_str(caller)
+        if block:
+            try:
+                await c.reject_call(caller, meta.callID)
+            except Exception as e:
+                log.warning("reject_call failed: %s", e)
+        jid, phone = jid_str(caller), await self._caller_phone(c, meta)
+        await save_caller_contact(phone)
         conv = await db.conversations.find_one({"customer_jid": jid})
         if not conv:
-            conv_id, _ = await ingest_customer_message(Inbound(
-                text="[Ligação recebida]", phone=f"+{caller.User}" if caller.Server == "s.whatsapp.net" else "", jid=jid,
-                allow_auto_reply=False))
+            conv_id, _ = await ingest_customer_message(Inbound(text="[Ligação recebida]", phone=phone, jid=jid, allow_auto_reply=False))
         else:
             conv_id = conv["_id"]
-        await store_system_message(conv_id, "Ligação recusada automaticamente.", author="system")
+        await store_system_message(conv_id, "Ligação recusada automaticamente." if block else "Ligação recebida.", author="system")
+        if not block:
+            return
         last = (conv or {}).get("last_call_reply_at")
         if last and datetime.fromisoformat(last) > datetime.now(timezone.utc) - CALL_REPLY_COOLDOWN:
             return

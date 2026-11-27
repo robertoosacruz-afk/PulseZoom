@@ -41,7 +41,7 @@ from billing import DUE_FILTERS, attach_billing, due_buckets, due_soon_or_late, 
 from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
 from lessons import LessonIn, create_lesson, router as lessons_router
 from stickers import MAX_PER_BATCH, add_stickers, router as stickers_router
-from banners import create_banner, get_banner, router as banners_router
+from banners import banner_out, create_banner, get_banner, router as banners_router
 from broadcasts import personalize, router as broadcasts_router, spacing, start_broadcast
 from io import BytesIO
 from PIL import Image
@@ -1038,19 +1038,43 @@ async def send_sticker(conv_id: str, body: StickerSend, user=Depends(approved_us
     return msg
 
 
-@api.post("/banners")
-async def banner_create(file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None),
-                        title: str = Form(""), user=Depends(approved_user)):
+async def _banner_image(file: Optional[UploadFile], upload_id: Optional[str], user: dict) -> tuple[dict, str]:
+    """Stores an uploaded banner picture after checking it really is an image."""
     raw, filename = await _incoming_file(file, upload_id, user, 30 * 1024 * 1024)
     try:
         fmt = (Image.open(BytesIO(raw)).format or "").lower()
-    except Exception:
+    except (OSError, ValueError):
         fmt = ""
     ctype = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}.get(fmt)
     if not ctype:
         raise HTTPException(400, "Envie uma imagem PNG, JPG, WEBP ou GIF")
-    image = await save_file(raw, filename, ctype, uploaded_by=str(user["_id"]))
+    return await save_file(raw, filename, ctype, uploaded_by=str(user["_id"])), filename
+
+
+@api.post("/banners")
+async def banner_create(file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None),
+                        title: str = Form(""), user=Depends(approved_user)):
+    image, filename = await _banner_image(file, upload_id, user)
     return await create_banner(title.strip()[:150] or filename.rsplit(".", 1)[0][:150], image, user)
+
+
+@api.put("/banners/{banner_id}/image")
+async def banner_replace_image(banner_id: str, file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None),
+                               user=Depends(approved_user)):
+    """Saves an edited version of the banner; the old picture is dropped unless a chat still shows it."""
+    old = await get_banner(banner_id)
+    image, _ = await _banner_image(file, upload_id, user)
+    await db.banners.update_one({"_id": banner_id}, {"$set": {"image": image, "updated_at": now_iso()}})
+    await drop_file(old["image"]["file_id"])
+    return banner_out({**old, "image": image})
+
+
+@api.post("/banners/images")
+async def banner_one_off_image(file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None), user=Depends(approved_user)):
+    """An edited picture used only for one bulk send (the saved banner stays as it is)."""
+    image, _ = await _banner_image(file, upload_id, user)
+    await db.files.update_one({"_id": image["file_id"]}, {"$set": {"purpose": "broadcast"}})
+    return image
 
 
 @api.post("/banners/{banner_id}/send")
@@ -1067,6 +1091,7 @@ async def banner_send(banner_id: str, body: BannerSend, user=Depends(approved_us
 
 class BroadcastBody(BaseModel):
     caption: str = Field(default="", max_length=1000)
+    image_file_id: Optional[str] = None
 
 
 async def _due_audience() -> list[dict]:
@@ -1097,9 +1122,15 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
         if key not in seen:
             seen.add(key)
             targets.append(conv)
+    image = b["image"]
+    if body.image_file_id:
+        rec = await db.files.find_one({"_id": body.image_file_id, "uploaded_by": str(user["_id"]), "is_deleted": False})
+        if not rec:
+            raise HTTPException(404, "Imagem editada não encontrada")
+        image = attachment_out(rec)
     bc = await start_broadcast(b, len(targets), body.caption.strip(), user)
     for conv in targets:
-        await _deliver_file(conv, user, personalize(bc["caption"], conv), b["image"], {"broadcast": True},
+        await _deliver_file(conv, user, personalize(bc["caption"], conv), image, {"broadcast": True},
                             {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
         at += spacing()
     return {"queued": len(targets), "broadcast_id": bc["_id"], "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}

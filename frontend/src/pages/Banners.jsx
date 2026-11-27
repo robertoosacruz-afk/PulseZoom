@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Download, ImageIcon, Megaphone, Plus, Send, Trash2 } from "lucide-react";
+import { Download, ImageIcon, Megaphone, Plus, Send, Trash2, Wand2 } from "lucide-react";
+import { ImageEditor } from "@/components/ImageEditor";
+import { fetchMediaFile } from "@/lib/downloadMedia";
+import { prepareUpload } from "@/lib/chunkedUpload";
 import { BroadcastDialog } from "@/components/BroadcastDialog";
 import { BroadcastProgress } from "@/components/BroadcastProgress";
 import { toast } from "sonner";
@@ -9,7 +12,7 @@ import { BannerFormDialog } from "@/components/BannerFormDialog";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { downloadMedia } from "@/lib/downloadMedia";
 
-const BannerCard = ({ b, onSend, onDelete, onBroadcast }) => {
+const BannerCard = ({ b, onSend, onDelete, onBroadcast, onEdit }) => {
   const download = () => downloadMedia(b.image.file_id, b.image.filename).catch(() => toast.error("Não foi possível baixar"));
   return (
     <div data-testid={`banner-card-${b.id}`} className="group rounded-xl border border-white/[0.06] bg-[#0E121B] overflow-hidden flex flex-col">
@@ -22,6 +25,7 @@ const BannerCard = ({ b, onSend, onDelete, onBroadcast }) => {
         <div className="flex items-center gap-1.5 mt-auto">
           <Button data-testid={`banner-download-${b.id}`} size="sm" variant="outline" onClick={download} className="h-8 flex-1 bg-transparent border-white/[0.08]"><Download className="h-3.5 w-3.5 mr-1" /> Baixar</Button>
           <Button data-testid={`banner-send-${b.id}`} size="sm" onClick={() => onSend(b)} className="h-8 flex-1 bg-emerald-500 hover:bg-emerald-400 text-emerald-950"><Send className="h-3.5 w-3.5 mr-1" /> Enviar</Button>
+          <Button data-testid={`banner-edit-${b.id}`} size="icon" variant="ghost" title="Editar imagem" onClick={() => onEdit(b)} className="h-8 w-8 text-slate-400 hover:text-emerald-300"><Wand2 className="h-3.5 w-3.5" /></Button>
           <Button data-testid={`banner-delete-${b.id}`} size="icon" variant="ghost" onClick={() => onDelete(b)} className="h-8 w-8 text-slate-400 hover:text-rose-400"><Trash2 className="h-3.5 w-3.5" /></Button>
         </div>
         <Button data-testid={`banner-broadcast-${b.id}`} size="sm" variant="outline" onClick={() => onBroadcast(b)}
@@ -37,6 +41,23 @@ export default function Banners() {
   const [sending, setSending] = useState(null);
   const [broadcast, setBroadcast] = useState(null);
   const [progressKey, setProgressKey] = useState(0);
+  const [editing, setEditing] = useState(null);
+  const openEditor = async (b) => {
+    try { setEditing({ b, file: await fetchMediaFile(b.image.file_id, b.image.filename, b.image.content_type) }); }
+    catch { toast.error("Não foi possível abrir a imagem"); }
+  };
+  const saveEdited = async (file) => {
+    const b = editing.b;
+    setEditing(null);
+    try {
+      const fields = await prepareUpload(file);
+      const form = new FormData();
+      if (fields.file) form.append("file", fields.file); else form.append("upload_id", fields.upload_id);
+      await api.put(`/banners/${b.id}/image`, form);
+      toast.success("Banner atualizado");
+      load();
+    } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível salvar o banner"); }
+  };
   const load = () => api.get("/banners").then((r) => setItems(r.data));
   useEffect(() => { load(); }, []);
 
@@ -58,13 +79,14 @@ export default function Banners() {
         </div>
         <BroadcastProgress refreshKey={progressKey} />
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((b) => <BannerCard key={b.id} b={b} onSend={setSending} onDelete={remove} onBroadcast={setBroadcast} />)}
+          {items.map((b) => <BannerCard key={b.id} b={b} onSend={setSending} onDelete={remove} onBroadcast={setBroadcast} onEdit={openEditor} />)}
         </div>
         {items.length === 0 && <p data-testid="banners-empty" className="text-sm text-slate-500 py-16 text-center">Nenhum banner ainda. Clique em "Novo banner".</p>}
       </div>
       <BannerFormDialog open={formOpen} onOpenChange={setFormOpen} onSaved={load} />
       <ForwardDialog message={sending} onOpenChange={(o) => !o && setSending(null)}
         sendUrl={sending && `/banners/${sending.id}/send`} withCaption title="Enviar banner" description="Vai como imagem, com sua assinatura." actionLabel="Enviar" />
+      {editing && <ImageEditor files={[editing.file]} withCaption={false} onCancel={() => setEditing(null)} onSend={([r]) => saveEdited(r.file)} />}
       <BroadcastDialog banner={broadcast} onOpenChange={(o) => !o && setBroadcast(null)} onStarted={() => setProgressKey((k) => k + 1)} />
     </div>
   );

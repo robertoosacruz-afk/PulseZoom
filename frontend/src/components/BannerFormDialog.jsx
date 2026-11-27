@@ -4,13 +4,15 @@ import { prepareUpload } from "@/lib/chunkedUpload";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ImagePlus, Loader2 } from "lucide-react";
+import { ImagePlus, Loader2, Wand2 } from "lucide-react";
+import { ImageEditor, CROPPABLE } from "@/components/ImageEditor";
 import { toast } from "sonner";
 
 export const BannerFormDialog = ({ open, onOpenChange, onSaved }) => {
   const [title, setTitle] = useState("");
   const [file, setFile] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
   useEffect(() => { if (!open) { setTitle(""); setFile(null); } }, [open]);
@@ -32,7 +34,9 @@ export const BannerFormDialog = ({ open, onOpenChange, onSaved }) => {
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    {editing && <ImageEditor files={[file]} withCaption={false} onCancel={() => setEditing(false)} onSend={([r]) => { setEditing(false); setFile(r.file); }} />}
+    <Dialog open={open && !editing} onOpenChange={(o) => !editing && onOpenChange(o)}>
       <DialogContent data-testid="banner-form-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-md">
         <DialogHeader>
           <DialogTitle>Novo banner</DialogTitle>
@@ -46,10 +50,15 @@ export const BannerFormDialog = ({ open, onOpenChange, onSaved }) => {
           {preview ? <img src={preview} alt="Prévia" className="w-full max-h-64 object-contain bg-black/30" />
             : <span className="flex flex-col items-center gap-2 py-10 text-sm text-slate-400"><ImagePlus className="h-6 w-6" /> Escolher imagem</span>}
         </label>
+        {file && CROPPABLE.includes(file.type) && (
+          <Button data-testid="banner-edit-image-btn" type="button" variant="outline" onClick={() => setEditing(true)}
+            className="w-full bg-transparent border-white/[0.08]"><Wand2 className="h-4 w-4 mr-1.5" /> Editar imagem (texto, emojis, desenho, recorte)</Button>
+        )}
         <Button data-testid="banner-save-btn" disabled={!file || saving} onClick={save} className="w-full bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
           {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />} Salvar banner
         </Button>
       </DialogContent>
     </Dialog>
+    </>
   );
 };

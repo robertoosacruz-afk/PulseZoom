@@ -223,14 +223,19 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   };
 
   const uploadFile = async (e) => {
-    const file = e.target.files?.[0];
+    const files = [...(e.target.files || [])];
     e.target.value = "";
-    if (!file) return;
-    if (CROPPABLE.includes(file.type) && file.size < 25 * 1024 * 1024) return setCropFile(file);
-    sendFile(file);
+    const photos = files.filter((f) => CROPPABLE.includes(f.type) && f.size < 25 * 1024 * 1024);
+    for (const f of files.filter((x) => !photos.includes(x))) await sendFile(f);
+    if (photos.length) setCropFile(photos.slice(0, 20));
   };
 
-  const sendFile = async (file) => {
+  const sendPhotos = async (list) => {
+    setCropFile(null);
+    for (const p of list) await sendFile(p.file, p.caption);
+  };
+
+  const sendFile = async (file, caption = text.trim()) => {
     if (file.size > MAX_FILE_BYTES) return toast.error("Arquivo maior que 2 GB, o limite do WhatsApp.");
     setUploadPct(0);
     try {
@@ -238,7 +243,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
       const form = new FormData();
       if (fields.file) form.append("file", fields.file);
       else form.append("upload_id", fields.upload_id);
-      form.append("caption", text.trim());
+      form.append("caption", caption);
       if (replyTo) form.append("reply_to_id", replyTo.id);
       const r = await api.post(`/conversations/${conversationId}/attachments`, form, {
         onUploadProgress: (p) => fields.file && p.total && setUploadPct(Math.round((p.loaded / p.total) * 100)),
@@ -482,9 +487,9 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
         )}
         <ForwardDialog message={forwardMsg} onOpenChange={(o) => !o && setForwardMsg(null)} currentId={conversationId} onDone={onChange} />
         <EditMessageDialog message={editMsg} onOpenChange={(o) => !o && setEditMsg(null)} onDone={() => { load(); onChange?.(); }} />
-        {cropFile && <ImageEditor file={cropFile} onCancel={() => setCropFile(null)} onSend={(f) => { setCropFile(null); sendFile(f); }} />}
+        {cropFile && <ImageEditor files={cropFile} initialCaption={text.trim()} onCancel={() => setCropFile(null)} onSend={sendPhotos} />}
         <div className="flex items-end gap-2">
-          <input ref={fileRef} type="file" className="hidden" data-testid="attachment-input" onChange={uploadFile} />
+          <input ref={fileRef} type="file" multiple className="hidden" data-testid="attachment-input" onChange={uploadFile} />
           <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
             onClick={() => fileRef.current?.click()} title="Enviar foto, vídeo, áudio ou documento"
             className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">

@@ -3,7 +3,10 @@ import { api } from "@/lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { Loader2, Megaphone } from "lucide-react";
+import { Loader2, Megaphone, Wand2, X } from "lucide-react";
+import { ImageEditor } from "@/components/ImageEditor";
+import { fetchMediaFile } from "@/lib/downloadMedia";
+import { prepareUpload } from "@/lib/chunkedUpload";
 import { toast } from "sonner";
 
 const fmt = (d) => d.split("-").reverse().join("/");
@@ -18,17 +21,30 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   const [audience, setAudience] = useState(null);
   const [caption, setCaption] = useState("");
   const [sending, setSending] = useState(false);
+  const [editFile, setEditFile] = useState(null);
+  const [custom, setCustom] = useState(null);
+  const openEditor = async () => {
+    try { setEditFile(custom?.file || await fetchMediaFile(banner.image.file_id, banner.image.filename, banner.image.content_type)); }
+    catch { toast.error("Não foi possível abrir a imagem"); }
+  };
   const open = !!banner;
 
   useEffect(() => {
-    if (!open) { setAudience(null); setCaption(""); return; }
+    if (!open) { setAudience(null); setCaption(""); setCustom(null); return; }
     api.get("/banners/audience").then((r) => setAudience(r.data)).catch(() => setAudience({ count: 0, items: [] }));
   }, [open]);
 
   const send = async () => {
     setSending(true);
     try {
-      const r = await api.post(`/banners/${banner.id}/broadcast`, { caption });
+      let image_file_id;
+      if (custom) {
+        const fields = await prepareUpload(custom.file);
+        const form = new FormData();
+        if (fields.file) form.append("file", fields.file); else form.append("upload_id", fields.upload_id);
+        image_file_id = (await api.post("/banners/images", form)).data.file_id;
+      }
+      const r = await api.post(`/banners/${banner.id}/broadcast`, { caption, image_file_id });
       toast.success(`${r.data.queued} envio(s) na fila · termina em cerca de ${minutes(r.data.eta_seconds)}`);
       onOpenChange(false);
       onStarted?.();
@@ -37,7 +53,10 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    {editFile && <ImageEditor files={[editFile]} withCaption={false} onCancel={() => setEditFile(null)}
+      onSend={([r]) => { setEditFile(null); setCustom({ file: r.file, url: URL.createObjectURL(r.file) }); }} />}
+    <Dialog open={open && !editFile} onOpenChange={(o) => !editFile && onOpenChange(o)}>
       <DialogContent data-testid="broadcast-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-md">
         <DialogHeader>
           <DialogTitle>Enviar em massa</DialogTitle>
@@ -59,6 +78,13 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
             </div>
           </>
         )}
+        <div className="flex items-center gap-2">
+          {custom && <img data-testid="broadcast-custom-preview" src={custom.url} alt="Banner editado" className="h-12 w-12 rounded-md object-cover border border-emerald-500/40" />}
+          <Button data-testid="broadcast-edit-image-btn" type="button" variant="outline" size="sm" onClick={openEditor} className="bg-transparent border-white/[0.08] text-xs">
+            <Wand2 className="h-3.5 w-3.5 mr-1" /> {custom ? "Editar de novo" : "Editar imagem só para este envio"}
+          </Button>
+          {custom && <Button data-testid="broadcast-edit-reset" type="button" variant="ghost" size="sm" onClick={() => setCustom(null)} className="text-xs text-slate-400"><X className="h-3.5 w-3.5 mr-1" /> Usar original</Button>}
+        </div>
         <Textarea data-testid="broadcast-caption-input" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={1000} rows={3}
           placeholder="Ex.: Olá {primeiro_nome}, sua mensalidade vence em {vencimento}." className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
         <div className="flex flex-wrap gap-1.5 -mt-1">
@@ -79,5 +105,6 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
         </Button>
       </DialogContent>
     </Dialog>
+    </>
   );
 };

@@ -135,12 +135,55 @@ async def _find_conversation(msg: Inbound) -> dict | None:
     return None
 
 
+def pretty_phone(phone: str | None) -> str:
+    d = re.sub(r"\D", "", phone or "")
+    if d.startswith("55") and len(d) in (12, 13):
+        return f"+55 {d[2:4]} {d[4:-4]}-{d[-4:]}"
+    return f"+{d}" if d else ""
+
+
+def unknown_name(phone: str | None, push: str | None) -> str:
+    """Name for a number not in Clientes: the phone first, then the WhatsApp profile name."""
+    p = pretty_phone(phone)
+    digits = re.sub(r"\D", "", phone or "")
+    if push and digits and re.sub(r"\D", "", push) == digits:
+        push = None
+    return f"{p} · {push}" if p and push else p or push or "Novo contato"
+
+
+async def save_caller_contact(phone: str) -> None:
+    """Someone called: keep the number in Clientes so it can be found later."""
+    pk = phone_key(phone)
+    if not pk or await db.contacts.find_one({"phone_key": pk}, {"_id": 1}):
+        return
+    doc = {"_id": new_id(), "name": pretty_phone(phone), "phone": phone, "device": "", "app": "", "mac": "", "key": "",
+           "client_type": None, "points": None, "has_cell_point": None, "notes": "Salvo a partir de uma ligação recebida",
+           "phone_key": pk, "source": "call", "created_at": now_iso(), "updated_at": now_iso()}
+    try:
+        await db.contacts.insert_one(doc)
+    except DuplicateKeyError:
+        pass
+
+
+async def _refresh_unknown(conv: dict, msg: Inbound) -> None:
+    """Chats with numbers that are not in Clientes always show the number (plus the profile name)."""
+    pk = msg.phone_key
+    if msg.from_me or not pk:
+        return
+    patch = {} if conv.get("customer_phone") else {"customer_phone": msg.phone, "phone_key": pk}
+    if not await db.contacts.find_one({"phone_key": pk}, {"_id": 1}) and pk[-8:] not in re.sub(r"\D", "", conv.get("customer_name") or ""):
+        patch["customer_name"] = unknown_name(msg.phone, msg.name)
+    if patch:
+        await db.conversations.update_one({"_id": conv["_id"]}, {"$set": patch})
+        conv.update(patch)
+
+
 async def _create_conversation(msg: Inbound) -> dict:
     pk = msg.phone_key
     saved = await db.contacts.find_one({"phone_key": pk}) if pk else None
     pn_alt = msg.alt_jid if msg.alt_jid and msg.alt_jid.endswith("@s.whatsapp.net") else None
     conv = {
-        "_id": new_id(), "customer_name": msg.group_name or (saved or {}).get("name") or msg.name or msg.phone or "Novo contato",
+        "_id": new_id(), "customer_name": msg.group_name or (saved or {}).get("name") or unknown_name(msg.phone, msg.name),
         "customer_phone": "" if msg.is_group else msg.phone or "", "phone_key": pk, "customer_jid": pn_alt or msg.jid,
         "customer_avatar": None, "is_group": msg.is_group, "status": "open", "assigned_to": None, "assigned_to_name": None,
         "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
@@ -161,6 +204,8 @@ async def _conversation_for(msg: Inbound) -> dict:
         return await _create_conversation(msg)
     if msg.is_group and msg.group_name and conv.get("customer_name") != msg.group_name:
         await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_name": msg.group_name}})
+    elif not msg.is_group:
+        await _refresh_unknown(conv, msg)
     return conv
 
 
