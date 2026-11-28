@@ -31,6 +31,7 @@ import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
 import { EmojiButton } from "@/components/EmojiButton";
+import { QuickSlash, slashTerm, filterQuick } from "@/components/QuickSlash";
 import { DaySeparator, dayKey } from "@/components/DaySeparator";
 import { EditMessageDialog } from "@/components/EditMessageDialog";
 import { ImageEditor, CROPPABLE } from "@/components/ImageEditor";
@@ -49,6 +50,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [team, setTeam] = useState([]);
   const [quick, setQuick] = useState([]);
   const [tagInput, setTagInput] = useState("");
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [slashOff, setSlashOff] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState(null);
   const [contact, setContact] = useState(null);
@@ -164,6 +167,20 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   };
 
   const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); };
+  const term = slashOff ? null : slashTerm(text);
+  const slashItems = term === null ? [] : filterQuick(quick, term);
+  const pickSlash = (q) => {
+    setText(text.replace(/\/\S*$/, "") + q.content); setSlashIdx(0);
+    setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 0);
+  };
+  const slashKey = (e) => {
+    if (term === null) return false;
+    if (e.key === "Escape") { setSlashOff(true); return true; }
+    if (!slashItems.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { setSlashIdx((i) => (i + (e.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length); return true; }
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { pickSlash(slashItems[Math.min(slashIdx, slashItems.length - 1)]); return true; }
+    return false;
+  };
 
   const sendVoice = async (blob, seconds) => {
     const form = new FormData();
@@ -487,6 +504,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <button data-testid="reply-cancel" type="button" onClick={() => setReplyTo(null)} className="p-1 rounded text-slate-400 hover:text-rose-300"><X className="h-4 w-4" /></button>
           </div>
         )}
+        {term !== null && <QuickSlash items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onHover={setSlashIdx} onPick={pickSlash} />}
         <ForwardDialog message={forwardMsg} onOpenChange={(o) => !o && setForwardMsg(null)} currentId={conversationId} onDone={onChange} />
         <EditMessageDialog message={editMsg} onOpenChange={(o) => !o && setEditMsg(null)} onDone={() => { load(); onChange?.(); }} />
         {cropFile && <ImageEditor files={cropFile} initialCaption={text.trim()} onCancel={() => setCropFile(null)} onSend={sendPhotos} />}
@@ -496,8 +514,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
           <ContactPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onPick={sendContactCard} />
           {!voiceActive && (<>
-          <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+          <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); setSlashIdx(0); setSlashOff(false); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}
+            onKeyDown={(e) => { if (slashKey(e)) { e.preventDefault(); return; } if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             rows={2}
             placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : `Mensagem · assinada como ${me?.signature_name || ""}`}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />

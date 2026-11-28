@@ -226,3 +226,4 @@
 
 - 2026-11-28: Reações — botão "+" abre o seletor completo de emojis (qualquer emoji); reação fora dos 6 rápidos aparece destacada na linha do menu; limite do emoji no backend aumentado para 32 caracteres.
 - 2026-11-28: Chat — removidos seletor de tom (Profissional) e botão Sugerir (IA); anexos, emoji, figurinhas ficam na linha de Respostas rápidas (ícone no celular); campo de texto ocupa a largura toda.
+- 2026-11-28: Chat — digitar "/" abre as respostas rápidas acima do campo (filtra por atalho/texto, ↑↓, Enter/Tab insere, Esc fecha). Componente QuickSlash.jsx.
