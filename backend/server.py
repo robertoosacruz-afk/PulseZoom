@@ -704,6 +704,29 @@ async def _wa_text(msg: dict, user: dict, text: str) -> str:
     return signed(author, text)
 
 
+class ReactBody(BaseModel):
+    emoji: str = Field(default="", max_length=16)
+
+
+@api.post("/messages/{message_id}/react")
+async def react_message(message_id: str, body: ReactBody, user=Depends(approved_user)):
+    """Team reaction on a message (empty emoji removes it); also shown on the customer's WhatsApp."""
+    msg = await db.messages.find_one({"_id": message_id})
+    if not msg or msg.get("author") not in ("attendant", "bot", "customer") or msg.get("deleted"):
+        raise HTTPException(404, "Mensagem não encontrada")
+    conv = await get_conv_or_404(msg["conversation_id"])
+    emoji = body.emoji.strip()
+    if msg.get("wa_id") and conv.get("customer_jid") and not conv.get("is_group"):
+        if not await wa_paired():
+            raise HTTPException(409, "O WhatsApp não está conectado")
+        await enqueue_action(conv["_id"], message_id, conv["customer_jid"], "react", msg["wa_id"], emoji,
+                             from_me=msg.get("author") != "customer")
+    patch = {"team_reaction": {"emoji": emoji, "by": user.get("name") or user.get("email")}} if emoji else {}
+    await db.messages.update_one({"_id": message_id}, {"$set": patch} if emoji else {"$unset": {"team_reaction": ""}})
+    await notify(conv["_id"], "delivery")
+    return {"ok": True, "emoji": emoji}
+
+
 @api.put("/messages/{message_id}")
 async def edit_message(message_id: str, body: EditBody, user=Depends(approved_user)):
     """Fixes the text of a sent text message (also on the customer's WhatsApp)."""

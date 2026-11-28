@@ -25,7 +25,7 @@ from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
 from neonize.utils import gen_vcard
 from neonize.utils.enum import MediaType
 
-from automation import Inbound, apply_remote_change, save_caller_contact, get_settings, ingest_customer_message, store_system_message
+from automation import Inbound, apply_remote_change, apply_remote_reaction, save_caller_contact, get_settings, ingest_customer_message, store_system_message
 from contacts import import_entries
 from core import db, now_iso, phone_key
 from realtime import notify
@@ -400,6 +400,10 @@ class WhatsAppBridge:
     async def _edit_or_revoke(self, job: dict) -> str | None:
         """Edits the text of, or deletes for everyone, a message we already sent."""
         chat = make_jid(job["jid"])
+        if job["action"] == "react":
+            sender = (await self.client.get_me()).JID if job.get("from_me", True) else chat
+            msg = await self.client.build_reaction(chat, sender, job["target_wa_id"], job["text"])
+            return await self._send(job["jid"], msg, {})
         if job["action"] == "edit":
             resp = await self.client.edit_message(chat, job["target_wa_id"], _edited(job.get("media_kind"), job["text"]))
         else:
@@ -652,6 +656,9 @@ class WhatsAppBridge:
         if ev.Info.MessageSource.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
+            if ev.Message.HasField("reactionMessage"):
+                r = ev.Message.reactionMessage
+                return await apply_remote_reaction(r.key.ID, r.text, ev.Info.MessageSource.IsFromMe)
             if await self._apply_protocol(ev.Message):
                 return
             text, attachment, contact = await self._read_content(c, ev.Message)

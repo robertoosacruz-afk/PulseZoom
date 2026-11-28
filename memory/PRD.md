@@ -218,3 +218,8 @@
 - Ligação recebida: sempre cria/atualiza a conversa e salva o número em Clientes (source "call"); recusa e resposta automática só se o bloqueio estiver ligado
 - Número fora da agenda: conversa mostra "+55 DD NNNNN-NNNN · Nome do perfil" (também renomeia conversas antigas na próxima mensagem); LID resolvido para número quando possível; avatar usa iniciais do perfil ou "#"
 - Upload de arquivos: até 3 tentativas quando o armazenamento devolve erro 5xx
+
+## Iteração 37 (jun/2026) — Emojis no chat
+- Botão de emoji no campo de mensagem: todos os emojis (emoji-mart, categorias, busca em português, usados recentemente, tons de pele), insere onde está o cursor
+- Reações: menu da mensagem com 👍 ❤️ 😂 😮 😢 🙏 (tocar de novo remove); chega no WhatsApp do cliente (fila action "react"); reações do cliente aparecem na mensagem (POST /api/messages/{id}/react; reactionMessage recebido)
+- Celular: microfone some enquanto digita, sobrando espaço para o texto

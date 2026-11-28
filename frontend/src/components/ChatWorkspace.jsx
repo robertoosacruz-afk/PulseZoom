@@ -30,6 +30,7 @@ import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
+import { EmojiButton } from "@/components/EmojiButton";
 import { DaySeparator, dayKey } from "@/components/DaySeparator";
 import { EditMessageDialog } from "@/components/EditMessageDialog";
 import { ImageEditor, CROPPABLE } from "@/components/ImageEditor";
@@ -203,6 +204,18 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
       toast.error(err.response?.data?.detail || "Falha ao enviar contato");
       throw err;
     }
+  };
+
+  const insertEmoji = (emoji) => {
+    const el = document.querySelector('[data-testid="composer-input"]');
+    const start = el?.selectionStart ?? text.length, end = el?.selectionEnd ?? text.length;
+    setText(text.slice(0, start) + emoji + text.slice(end));
+    setTimeout(() => { if (el) { el.focus(); el.setSelectionRange(start + emoji.length, start + emoji.length); } }, 0);
+  };
+
+  const react = async (m, emoji) => {
+    try { await api.post(`/messages/${m.id}/react`, { emoji }); await load(); }
+    catch (err) { toast.error(err.response?.data?.detail || "Não foi possível reagir"); }
   };
 
   const deleteMessage = async (m) => {
@@ -403,7 +416,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               {(i === 0 || dayKey(messages[i - 1].created_at) !== dayKey(m.created_at)) && <DaySeparator at={m.created_at} />}
               <MessageBubble m={m} group={conv.is_group} hl={searchOpen ? hit.q : ""} active={hit.id === m.id} onOpenContact={onOpen ? openContactChat : undefined}
                 onReply={(msg) => { setReplyTo(msg); setKind("message"); setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 50); }} onForward={setForwardMsg}
-                onEdit={setEditMsg} onDelete={deleteMessage} />
+                onEdit={setEditMsg} onDelete={deleteMessage} onReact={conv.is_group ? undefined : react} />
             </motion.div>
           ))}
         </AnimatePresence>
@@ -527,6 +540,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <Contact className="h-4 w-4" />
           </Button>
           </>)}
+          {!voiceActive && <EmojiButton onPick={insertEmoji} className="w-8 sm:w-11" />}
           {!voiceActive && <StickerPicker disabled={kind === "note"} onPick={sendSticker} className="w-8 sm:w-11" />}
           <ContactPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onPick={sendContactCard} />
           {!voiceActive && (<>
@@ -536,7 +550,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             placeholder={kind === "note" ? "Nota interna — visível só para a equipe" : `Mensagem · assinada como ${me?.signature_name || ""}`}
             className={`flex-1 resize-none min-h-[44px] bg-[#111622] border-white/[0.08] text-sm ${kind === "note" ? "focus-visible:ring-amber-500/40" : ""}`} />
           </>)}
-          <VoiceRecorder key={conversationId} disabled={uploadPct !== null || kind === "note"} onActiveChange={(a) => { setVoiceActive(a); signal(a ? "recording" : "viewing"); }} onSend={sendVoice} />
+          {(voiceActive || !text.trim()) && <VoiceRecorder key={conversationId} disabled={uploadPct !== null || kind === "note"} onActiveChange={(a) => { setVoiceActive(a); signal(a ? "recording" : "viewing"); }} onSend={sendVoice} />}
           {!voiceActive && (
           <Button data-testid="send-btn" onClick={send}
             className={`h-11 px-3 sm:px-4 font-semibold shrink-0 ${kind === "note" ? "bg-amber-500 hover:bg-amber-400 text-amber-950" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950"}`}>

@@ -282,6 +282,17 @@ async def store_system_message(conv_id: str, text: str, author: str = "bot", del
 SIGNATURE_PREFIX = re.compile(r"^\*[^*\n]{1,80} \| [^*\n]{1,40}:\*\n?")
 
 
+async def apply_remote_reaction(wa_id: str, emoji: str, from_me: bool) -> None:
+    """A reaction made on WhatsApp itself: by the customer, or by us on the phone."""
+    msg = await db.messages.find_one({"wa_id": wa_id}, {"conversation_id": 1, "team_reaction": 1})
+    if not msg or (from_me and (msg.get("team_reaction") or {}).get("emoji", "") == emoji):
+        return
+    field = "team_reaction" if from_me else "customer_reaction"
+    update = {"$set": {field: {"emoji": emoji, "by": "WhatsApp" if from_me else "Cliente"}}} if emoji else {"$unset": {field: ""}}
+    await db.messages.update_one({"_id": msg["_id"]}, update)
+    await notify(msg["conversation_id"], "delivery")
+
+
 async def apply_remote_change(wa_id: str, new_text: str | None) -> None:
     """A message was edited (new_text) or deleted for everyone (None) on WhatsApp itself."""
     msg = await db.messages.find_one({"wa_id": wa_id})

@@ -89,13 +89,26 @@ const Body = ({ m, hl, onOpenContact }) => (
 
 const jump = (id) => document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
+const Reactions = ({ m }) => {
+  const list = [[m.customer_reaction, "Cliente"], [m.team_reaction, "Equipe"]].filter(([r]) => r?.emoji);
+  if (!list.length || m.deleted) return null;
+  return (
+    <div data-testid={`msg-reactions-${m.id}`} className="flex gap-1 mt-1">
+      {list.map(([r, who]) => (
+        <span key={who} title={`${who}${r.by && r.by !== who ? ` · ${r.by}` : ""}`}
+          className="px-1.5 py-0.5 rounded-full bg-black/30 border border-white/10 text-sm leading-none">{r.emoji}</span>
+      ))}
+    </div>
+  );
+};
+
 const Deleted = ({ m }) => (
   <p data-testid={`msg-deleted-${m.id}`} className="text-sm italic inline-flex items-center gap-1.5">
     <Ban className="h-3.5 w-3.5" /> Mensagem apagada{m.deleted_by_name && m.deleted_by_name !== m.author_name ? ` por ${m.deleted_by_name}` : ""}
   </p>
 );
 
-export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, onForward, onEdit, onDelete }) => {
+export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, onForward, onEdit, onDelete, onReact }) => {
   const ring = active ? " ring-2 ring-amber-400/80 ring-offset-2 ring-offset-[#0A0D14]" : "";
   if (m.author === "system")
     return (
@@ -128,18 +141,19 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
           {m.forwarded && <ForwardedTag />}
           {m.reply_to && <ReplyQuote q={m.reply_to} onJump={jump} />}
           <Body m={m} hl={hl} onOpenContact={onOpenContact} />
+          <Reactions m={m} />
           <div className="flex items-center gap-1">
             {m.edited && <span data-testid={`msg-edited-${m.id}`} className="text-[10px] italic text-slate-500">Editada</span>}
             <Time at={m.created_at} className="text-slate-500" />
           </div>
         </div>
-        <MessageActions m={m} onReply={onReply} onForward={onForward} />
+        <MessageActions m={m} onReply={onReply} onForward={onForward} onReact={onReact} />
       </div>
     );
   const bot = m.author === "bot";
   return (
     <div className="group flex justify-end items-start gap-1">
-      <MessageActions m={m} onReply={onReply} onForward={onForward} onEdit={onEdit} onDelete={onDelete} align="end" />
+      <MessageActions m={m} onReply={onReply} onForward={onForward} onEdit={onEdit} onDelete={onDelete} onReact={onReact} align="end" />
       <div className={`${m.deleted ? "bg-white/[0.04] border border-white/[0.08] text-slate-400" : m.attachment?.sticker ? "bg-transparent text-slate-300" : `${bot ? "bg-cyan-800/80" : "bg-emerald-600/90"} text-white shadow-md`} rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[80%] sm:max-w-[65%]${ring}`}>
         <p className={`text-[10px] opacity-75 mb-0.5 ${m.deleted ? "block" : "inline-flex"} items-center gap-1`}>
           {bot && <Bot className="h-3 w-3" />}{bot ? "Mensagem automática" : m.author_name}
@@ -148,6 +162,7 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
         {m.forwarded && <ForwardedTag />}
         {m.reply_to && <ReplyQuote q={m.reply_to} onJump={jump} />}
         <Body m={m} hl={hl} onOpenContact={onOpenContact} />
+          <Reactions m={m} />
         {m.delivery === "failed" && <Failed id={m.id} />}
         {m.delivery === "queued" && (
           <span data-testid="delivery-queued" className="inline-flex items-center gap-1 text-[10px] text-white/80 mt-1">

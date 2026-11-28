@@ -9,7 +9,9 @@ export const canEdit = (m) => ours(m) && !m.contact && age(m) < 15 * MINUTE
 export const canDelete = (m) => ours(m) && age(m) < 48 * 60 * MINUTE;
 
 // Hover/tap menu on a chat bubble: reply, forward, and for our own messages edit / delete for everyone.
-export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, align = "start" }) => {
+const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, onReact, align = "start" }) => {
   if (m.deleted || (!onReply && !onForward)) return null;
   const edit = onEdit && canEdit(m), del = onDelete && canDelete(m);
   return (
@@ -21,6 +23,14 @@ export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, align 
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} className="bg-[#111622] border-white/[0.08] text-slate-100">
+        {onReact && (
+          <div data-testid={`msg-react-row-${m.id}`} className="flex gap-0.5 px-1 pb-1 mb-1 border-b border-white/[0.06]">
+            {QUICK.map((e) => (
+              <DropdownMenuItem key={e} data-testid={`msg-react-${m.id}-${QUICK.indexOf(e)}`} onClick={() => onReact(m, m.team_reaction?.emoji === e ? "" : e)}
+                className={`p-1.5 text-lg rounded-full justify-center ${m.team_reaction?.emoji === e ? "bg-emerald-500/20" : ""}`}>{e}</DropdownMenuItem>
+            ))}
+          </div>
+        )}
         {onReply && <DropdownMenuItem data-testid={`msg-reply-${m.id}`} onClick={() => onReply(m)}><Reply className="h-4 w-4 mr-2" /> Responder</DropdownMenuItem>}
         {onForward && <DropdownMenuItem data-testid={`msg-forward-${m.id}`} onClick={() => onForward(m)}><Forward className="h-4 w-4 mr-2" /> Encaminhar</DropdownMenuItem>}
         {edit && <DropdownMenuItem data-testid={`msg-edit-${m.id}`} onClick={() => onEdit(m)}><Pencil className="h-4 w-4 mr-2" /> {m.attachment ? "Editar legenda" : "Editar"}</DropdownMenuItem>}
