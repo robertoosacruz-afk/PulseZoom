@@ -223,3 +223,5 @@
 - Botão de emoji no campo de mensagem: todos os emojis (emoji-mart, categorias, busca em português, usados recentemente, tons de pele), insere onde está o cursor
 - Reações: menu da mensagem com 👍 ❤️ 😂 😮 😢 🙏 (tocar de novo remove); chega no WhatsApp do cliente (fila action "react"); reações do cliente aparecem na mensagem (POST /api/messages/{id}/react; reactionMessage recebido)
 - Celular: microfone some enquanto digita, sobrando espaço para o texto
+
+- 2026-11-28: Reações — botão "+" abre o seletor completo de emojis (qualquer emoji); reação fora dos 6 rápidos aparece destacada na linha do menu; limite do emoji no backend aumentado para 32 caracteres.

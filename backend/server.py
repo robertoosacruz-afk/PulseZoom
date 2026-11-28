@@ -705,7 +705,7 @@ async def _wa_text(msg: dict, user: dict, text: str) -> str:
 
 
 class ReactBody(BaseModel):
-    emoji: str = Field(default="", max_length=16)
+    emoji: str = Field(default="", max_length=32)
 
 
 @api.post("/messages/{message_id}/react")

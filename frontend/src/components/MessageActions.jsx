@@ -1,4 +1,6 @@
-import { ChevronDown, Reply, Forward, CornerDownRight, Pencil, Trash2 } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { ChevronDown, Reply, Forward, CornerDownRight, Pencil, Trash2, Plus, Loader2 } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const MINUTE = 60 * 1000;
@@ -10,11 +12,27 @@ export const canDelete = (m) => ours(m) && age(m) < 48 * 60 * MINUTE;
 
 // Hover/tap menu on a chat bubble: reply, forward, and for our own messages edit / delete for everyone.
 const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const EmojiMart = lazy(() => import("@/components/EmojiMart"));
+
+const ReactPicker = ({ m, open, onClose, onReact }) => (
+  <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+    <DialogContent data-testid={`msg-react-picker-${m.id}`} className="w-auto max-w-[95vw] p-0 border-0 bg-transparent shadow-none [&>button]:hidden">
+      <DialogTitle className="sr-only">Escolher reação</DialogTitle>
+      <Suspense fallback={<div className="h-80 w-80 grid place-items-center bg-[#151821] rounded-xl"><Loader2 className="h-5 w-5 animate-spin text-emerald-400" /></div>}>
+        <EmojiMart onPick={(e) => { onReact(m, m.team_reaction?.emoji === e ? "" : e); onClose(); }} />
+      </Suspense>
+    </DialogContent>
+  </Dialog>
+);
 
 export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, onReact, align = "start" }) => {
+  const [picker, setPicker] = useState(false);
   if (m.deleted || (!onReply && !onForward)) return null;
   const edit = onEdit && canEdit(m), del = onDelete && canDelete(m);
+  const mine = m.team_reaction?.emoji;
+  const quick = mine && !QUICK.includes(mine) ? [...QUICK, mine] : QUICK;
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button data-testid={`msg-actions-${m.id}`} type="button" title="Responder ou encaminhar"
@@ -25,10 +43,12 @@ export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, onReac
       <DropdownMenuContent align={align} className="bg-[#111622] border-white/[0.08] text-slate-100">
         {onReact && (
           <div data-testid={`msg-react-row-${m.id}`} className="flex gap-0.5 px-1 pb-1 mb-1 border-b border-white/[0.06]">
-            {QUICK.map((e) => (
-              <DropdownMenuItem key={e} data-testid={`msg-react-${m.id}-${QUICK.indexOf(e)}`} onClick={() => onReact(m, m.team_reaction?.emoji === e ? "" : e)}
-                className={`p-1.5 text-lg rounded-full justify-center ${m.team_reaction?.emoji === e ? "bg-emerald-500/20" : ""}`}>{e}</DropdownMenuItem>
+            {quick.map((e, i) => (
+              <DropdownMenuItem key={e} data-testid={`msg-react-${m.id}-${i}`} onClick={() => onReact(m, mine === e ? "" : e)}
+                className={`p-1.5 text-lg rounded-full justify-center ${mine === e ? "bg-emerald-500/20" : ""}`}>{e}</DropdownMenuItem>
             ))}
+            <DropdownMenuItem data-testid={`msg-react-more-${m.id}`} title="Mais emojis" onClick={() => setTimeout(() => setPicker(true), 0)}
+              className="h-9 w-9 p-0 rounded-full justify-center bg-white/[0.06] text-slate-300 focus:text-white"><Plus className="h-4 w-4" /></DropdownMenuItem>
           </div>
         )}
         {onReply && <DropdownMenuItem data-testid={`msg-reply-${m.id}`} onClick={() => onReply(m)}><Reply className="h-4 w-4 mr-2" /> Responder</DropdownMenuItem>}
@@ -37,6 +57,8 @@ export const MessageActions = ({ m, onReply, onForward, onEdit, onDelete, onReac
         {del && <DropdownMenuItem data-testid={`msg-delete-${m.id}`} onClick={() => onDelete(m)} className="text-rose-300 focus:text-rose-200"><Trash2 className="h-4 w-4 mr-2" /> Apagar para todos</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
+    {onReact && <ReactPicker m={m} open={picker} onClose={() => setPicker(false)} onReact={onReact} />}
+    </>
   );
 };
 
