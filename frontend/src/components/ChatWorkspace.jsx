@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from "@/components/ui/dropdown-menu";
-import { Send, Zap, Sparkles, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X, Paperclip, Loader2 } from "lucide-react";
+import { Send, Zap, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X, Paperclip, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
@@ -48,9 +48,6 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [kind, setKind] = useState("message"); // "message" | "note"
   const [team, setTeam] = useState([]);
   const [quick, setQuick] = useState([]);
-  const [suggestions, setSuggestions] = useState([]);
-  const [tone, setTone] = useState("Profissional");
-  const [loadingAi, setLoadingAi] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [pendingOpen, setPendingOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState(null);
@@ -96,7 +93,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     liveTimer.current = setTimeout(load, 100);
   });
   useEffect(() => {
-    load(); setSuggestions([]);
+    load();
     const i = setInterval(load, 30000);
     return () => clearInterval(i);
     /* eslint-disable-next-line */
@@ -274,17 +271,6 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     } finally { setUploadPct(null); }
   };
 
-  const generateSuggestions = async () => {
-    setLoadingAi(true);
-    try {
-      const r = await api.post("/ai/suggest", { conversation_id: conversationId, tone });
-      setSuggestions(r.data.suggestions);
-      toast.success("Sugestões geradas pela IA");
-    } catch (e) {
-      toast.error("Não foi possível gerar sugestões");
-    } finally { setLoadingAi(false); }
-  };
-
   return (
     <section className={`flex-1 flex-col min-w-0 chat-bg ${conversationId ? "flex" : "hidden lg:flex"}`}>
       <ContactFormDialog open={contactOpen} onOpenChange={setContactOpen} contact={contact} conversationId={conversationId}
@@ -422,44 +408,57 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
         </AnimatePresence>
       </div>
 
-      {/* AI suggestions */}
-      <AnimatePresence>
-        {suggestions.length > 0 && (
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
-            className="mx-4 mb-2 rounded-xl p-3 bg-gradient-to-r from-purple-950/40 via-indigo-950/40 to-emerald-950/40 border border-purple-500/30">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2 text-xs"><Sparkles className="h-3.5 w-3.5 text-purple-300" /><span className="font-semibold text-purple-200">Sugestões da IA</span></div>
-              <button onClick={() => setSuggestions([])} className="text-slate-500 hover:text-slate-300"><X className="h-3.5 w-3.5" /></button>
-            </div>
-            <div className="grid sm:grid-cols-3 gap-2">
-              {suggestions.map((s, i) => (
-                <button key={i} data-testid={`ai-suggestion-${i}`} onClick={() => { setKind("message"); setText(s); setSuggestions([]); }}
-                  className="text-left text-xs bg-[#0A0D14]/70 border border-white/[0.08] rounded-lg p-2.5 hover:border-purple-400/40 hover:bg-purple-950/30 transition">
-                  {s}
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* Composer */}
       <div className="border-t border-white/[0.06] p-3 bg-[#0A0D14]">
-        <div className="flex flex-wrap items-center gap-1 mb-2">
+        <div className="flex items-center gap-1 mb-2">
           <button data-testid="composer-tab-message" onClick={() => setKind("message")}
-            className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "message" ? "bg-emerald-500/15 text-emerald-300" : "text-slate-500 hover:text-slate-300"}`}>
+            className={`shrink-0 text-xs px-2 sm:px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "message" ? "bg-emerald-500/15 text-emerald-300" : "text-slate-500 hover:text-slate-300"}`}>
             <MessageCircle className="h-3 w-3" /> Mensagem
           </button>
           <button data-testid="composer-tab-note" onClick={() => setKind("note")}
-            className={`text-xs px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "note" ? "bg-amber-500/15 text-amber-300" : "text-slate-500 hover:text-slate-300"}`}>
-            <StickyNote className="h-3 w-3" /> Nota interna
+            className={`shrink-0 text-xs px-2 sm:px-3 py-1.5 rounded-md flex items-center gap-1.5 ${kind === "note" ? "bg-amber-500/15 text-amber-300" : "text-slate-500 hover:text-slate-300"}`}>
+            <StickyNote className="h-3 w-3" /> Nota<span className="hidden sm:inline"> interna</span>
           </button>
 
-          <div className="ml-auto flex flex-wrap items-center gap-1">
+          <div className="ml-auto flex items-center gap-0.5">
+          <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
+            onClick={() => fileRef.current?.click()} title="Enviar foto, vídeo, áudio ou documento"
+            className="hidden sm:inline-flex h-8 w-8 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+            {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+          </Button>
+          {!voiceActive && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button data-testid="attach-menu-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
+                className="sm:hidden h-8 w-8 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+                {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="bg-[#111622] border-white/[0.08] text-slate-100">
+              <DropdownMenuItem data-testid="attach-menu-media" onClick={() => fileRef.current?.click()}><Paperclip className="h-4 w-4 mr-2" /> Foto, vídeo ou arquivo</DropdownMenuItem>
+              <DropdownMenuItem data-testid="attach-menu-document" onClick={() => docRef.current?.click()}><FileText className="h-4 w-4 mr-2" /> Documento</DropdownMenuItem>
+              <DropdownMenuItem data-testid="attach-menu-contact" onClick={() => setPickerOpen(true)}><Contact className="h-4 w-4 mr-2" /> Contato</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          )}
+          {!voiceActive && (<>
+          <Button data-testid="document-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
+            onClick={() => docRef.current?.click()} title="Enviar documento (PDF, Word, Excel…)"
+            className="hidden sm:inline-flex h-8 w-8 shrink-0 text-slate-300 hover:text-sky-300 hover:bg-sky-500/10">
+            <FileText className="h-4 w-4" />
+          </Button>
+          <Button data-testid="contact-share-btn" type="button" variant="ghost" size="icon" disabled={kind === "note"}
+            onClick={() => setPickerOpen(true)} title="Enviar contato da agenda"
+            className="hidden sm:inline-flex h-8 w-8 shrink-0 text-slate-300 hover:text-violet-300 hover:bg-violet-500/10">
+            <Contact className="h-4 w-4" />
+          </Button>
+          </>)}
+          {!voiceActive && <EmojiButton onPick={insertEmoji} className="h-8 w-8" />}
+          {!voiceActive && <StickerPicker disabled={kind === "note"} onPick={sendSticker} className="h-8 w-8" />}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button data-testid="quick-replies-btn" variant="ghost" size="sm" className="h-8 text-xs text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
-                  <Zap className="h-3.5 w-3.5 mr-1" /> Respostas rápidas
+                <Button data-testid="quick-replies-btn" variant="ghost" size="sm" title="Respostas rápidas" className="h-8 px-2 text-xs text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
+                  <Zap className="h-3.5 w-3.5 sm:mr-1" /><span className="hidden sm:inline">Respostas rápidas</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-100 w-72">
@@ -475,19 +474,6 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Select value={tone} onValueChange={setTone}>
-              <SelectTrigger data-testid="tone-select" className="h-8 w-[130px] text-xs bg-transparent border-white/[0.08]"><SelectValue /></SelectTrigger>
-              <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100">
-                {["Profissional", "Empático", "Direto e Objetivo", "Foco em Vendas"].map((t) => (
-                  <SelectItem key={t} value={t}>{t}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button data-testid="ai-suggest-btn" size="sm" variant="ghost" onClick={generateSuggestions} disabled={loadingAi}
-              className="h-8 text-xs text-purple-300 hover:text-purple-200 hover:bg-purple-500/10">
-              <Sparkles className={`h-3.5 w-3.5 mr-1 ${loadingAi ? "animate-pulse" : ""}`} />
-              {loadingAi ? "Gerando…" : "Sugerir"}
-            </Button>
           </div>
         </div>
 
@@ -506,42 +492,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
         {cropFile && <ImageEditor files={cropFile} initialCaption={text.trim()} onCancel={() => setCropFile(null)} onSend={sendPhotos} />}
         <div className="flex items-end gap-2">
           <input ref={fileRef} type="file" multiple className="hidden" data-testid="attachment-input" onChange={uploadFile} />
-          <Button data-testid="attach-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
-            onClick={() => fileRef.current?.click()} title="Enviar foto, vídeo, áudio ou documento"
-            className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
-            {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
-          </Button>
-          {!voiceActive && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button data-testid="attach-menu-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
-                className="sm:hidden h-11 w-9 shrink-0 text-slate-300 hover:text-emerald-300 hover:bg-emerald-500/10">
-                {uploadPct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="bg-[#111622] border-white/[0.08] text-slate-100">
-              <DropdownMenuItem data-testid="attach-menu-media" onClick={() => fileRef.current?.click()}><Paperclip className="h-4 w-4 mr-2" /> Foto, vídeo ou arquivo</DropdownMenuItem>
-              <DropdownMenuItem data-testid="attach-menu-document" onClick={() => docRef.current?.click()}><FileText className="h-4 w-4 mr-2" /> Documento</DropdownMenuItem>
-              <DropdownMenuItem data-testid="attach-menu-contact" onClick={() => setPickerOpen(true)}><Contact className="h-4 w-4 mr-2" /> Contato</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          )}
-          {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
           <input ref={docRef} type="file" className="hidden" data-testid="document-input" accept={DOC_ACCEPT} onChange={uploadFile} />
-          {!voiceActive && (<>
-          <Button data-testid="document-btn" type="button" variant="ghost" size="icon" disabled={uploadPct !== null || kind === "note"}
-            onClick={() => docRef.current?.click()} title="Enviar documento (PDF, Word, Excel…)"
-            className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-sky-300 hover:bg-sky-500/10">
-            <FileText className="h-4 w-4" />
-          </Button>
-          <Button data-testid="contact-share-btn" type="button" variant="ghost" size="icon" disabled={kind === "note"}
-            onClick={() => setPickerOpen(true)} title="Enviar contato da agenda"
-            className="hidden sm:inline-flex h-11 w-11 shrink-0 text-slate-300 hover:text-violet-300 hover:bg-violet-500/10">
-            <Contact className="h-4 w-4" />
-          </Button>
-          </>)}
-          {!voiceActive && <EmojiButton onPick={insertEmoji} className="w-8 sm:w-11" />}
-          {!voiceActive && <StickerPicker disabled={kind === "note"} onPick={sendSticker} className="w-8 sm:w-11" />}
+          {uploadPct !== null && <span data-testid="upload-progress" className="self-center text-xs text-emerald-300 w-10">{uploadPct}%</span>}
           <ContactPickerDialog open={pickerOpen} onOpenChange={setPickerOpen} onPick={sendContactCard} />
           {!voiceActive && (<>
           <Textarea data-testid="composer-input" value={text} onChange={(e) => { setText(e.target.value); if (kind === "message") signal(e.target.value.trim() ? "typing" : "viewing"); }}
