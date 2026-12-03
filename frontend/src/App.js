@@ -15,6 +15,7 @@ import Servers from "@/pages/Servers";
 import Links from "@/pages/Links";
 import Lessons from "@/pages/Lessons";
 import Banners from "@/pages/Banners";
+import Releases from "@/pages/Releases";
 import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
@@ -65,6 +66,7 @@ export default function App() {
           <Route path="/links" element={<Protected><Links /></Protected>} />
           <Route path="/treinamentos" element={<Protected><Lessons /></Protected>} />
           <Route path="/banners" element={<Protected><Banners /></Protected>} />
+          <Route path="/versoes" element={<Protected><Releases /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>

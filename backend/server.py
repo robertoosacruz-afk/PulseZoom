@@ -36,7 +36,8 @@ from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from local_auth import PasswordIn, check_strength, hash_password, local_mode, router as local_auth_router, seed_admin
 import branding
-from releases import router as releases_router
+from releases import admin_router as releases_admin_router, router as releases_router
+import system
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
@@ -1704,6 +1705,8 @@ async def startup():
     asyncio.create_task(ensure_indexes())
     asyncio.create_task(init_storage_bg())
     await branding.load_brand()
+    await system.record_version()
+    asyncio.create_task(system.checkin_loop())
     if local_mode():
         await seed_admin()
     else:
@@ -1758,6 +1761,8 @@ app.include_router(api)
 app.include_router(clerk_router)
 app.include_router(local_auth_router)
 app.include_router(releases_router)
+app.include_router(releases_admin_router(admin_user))
+app.include_router(system.router(admin_user))
 app.include_router(branding.public_router)
 app.include_router(branding.admin_router(admin_user))
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])

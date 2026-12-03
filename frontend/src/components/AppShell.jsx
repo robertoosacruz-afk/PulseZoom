@@ -5,7 +5,8 @@ import { useInstallPrompt } from "@/lib/useInstallPrompt";
 import { SignatureDialog } from "@/components/SignatureDialog";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import { useBrand } from "@/context/BrandContext";
-import { KeyRound } from "lucide-react";
+import { KeyRound, PackageCheck } from "lucide-react";
+import { WhatsNew } from "@/components/WhatsNew";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
@@ -55,7 +56,7 @@ export default function AppShell({ children }) {
             className={`h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg md:object-contain border border-white/[0.08] ${brand.custom ? "object-contain" : "object-cover object-[12%_50%]"}`} />
         </div>
         <nav className="flex-1 py-3 px-2 space-y-1">
-          {nav.map((item) => (
+          {[...nav, ...(mode !== "local" && user?.role === "admin" ? [{ to: "/versoes", label: "Versões e clientes", icon: PackageCheck, testId: "nav-versoes" }] : [])].map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === "/"} data-testid={item.testId}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
@@ -113,6 +114,7 @@ export default function AppShell({ children }) {
       </aside>
       <SignatureDialog open={sigOpen} onOpenChange={setSigOpen} />
       {mode === "local" && <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />}
+      {mode === "local" && user?.role === "admin" && <WhatsNew />}
 
       <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
         <WaReconnectBanner />

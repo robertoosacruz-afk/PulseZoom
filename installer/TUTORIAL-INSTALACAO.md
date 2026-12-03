@@ -169,7 +169,7 @@ docker compose exec -T mongo mongodump --archive --gzip --db pulsezoom > copias/
 ```
 
 ### Atualizações automáticas
-O sistema se **atualiza sozinho todo dia de madrugada (por volta das 4h)**, sempre que houver uma versão nova. Antes de atualizar, ele faz um backup do banco. Seus dados, senhas, marca e a conexão do WhatsApp são mantidos. Você não precisa fazer nada.
+O sistema se **atualiza sozinho todo dia de madrugada (por volta das 4h)**, sempre que houver uma versão nova. Antes de atualizar, ele faz um backup do banco. Seus dados, senhas, marca e a conexão do WhatsApp são mantidos. Você não precisa fazer nada. Depois de cada atualização, o administrador vê um aviso **"Sistema atualizado"** com o que mudou. A versão instalada, a data da última atualização e as novidades também ficam em **Configurações > Versão do sistema**.
 
 | O que fazer | Comando |
 |---|---|

@@ -232,3 +232,4 @@
 
 ## REGRA PARA TODO AGENTE (obrigatório)
 Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacote.sh` antes de finalizar, para que backend/release tenha a versão nova. Ao publicar (Deploy), os clientes recebem às 4h.
+- 2026-12-03: Versão no painel (system.py: VERSION + atualizacao.conf no backend do pacote; Configurações > Versão do sistema; aviso "Sistema atualizado" para admins, 1x por versão), Notas da versão e Lista de instalações (página /versoes "Versões e clientes", só no app hospedado para admin; clientes fazem check-in a cada 6h em POST /api/releases/heartbeat), Nome/ícone no celular (manifest dinâmico /api/branding/manifest.json + ícones gerados da logo /api/branding/icon/{id}/{192|512|180}.png).

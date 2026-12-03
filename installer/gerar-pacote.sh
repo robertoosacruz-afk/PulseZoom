@@ -14,6 +14,7 @@ VERSION="$(date -u +%Y.%m.%d-%H%M)"
 echo "$VERSION" > "$PKG/VERSION"
 TOKEN="$(cat "$ROOT/installer/update-token.txt")"
 printf 'UPDATE_URL=%s\nUPDATE_TOKEN=%s\n' "${UPDATE_URL:-https://pulsezoom.online}" "$TOKEN" > "$PKG/atualizacao.conf"
+cp "$PKG/VERSION" "$PKG/atualizacao.conf" "$PKG/backend/"
 chmod +x "$PKG/"*.sh
 
 # Hosted-only bits out: the private AI library and the platform's tracking scripts.

@@ -10,7 +10,16 @@ export function BrandProvider({ children }) {
     try { setBrand(await (await fetch(`${API}/branding`)).json()); } catch {}
   }, []);
   useEffect(() => { reload(); }, [reload]);
-  useEffect(() => { document.title = `${brand.name} | Multi-Atendimento`; }, [brand.name]);
+  useEffect(() => {
+    document.title = `${brand.name} | Multi-Atendimento`;
+    document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", brand.name);
+  }, [brand.name]);
+  useEffect(() => {
+    if (!brand.icon_url) return;
+    const icon = `${process.env.REACT_APP_BACKEND_URL}${brand.icon_url}`;
+    document.querySelectorAll('link[rel="icon"]').forEach((l) => l.setAttribute("href", icon));
+    document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute("href", icon.replace("/192.png", "/180.png"));
+  }, [brand.icon_url]);
   const logo = brand.logo_url ? `${process.env.REACT_APP_BACKEND_URL}${brand.logo_url}` : "/pulse-zoom-logo.jpg";
   return <BrandContext.Provider value={{ ...brand, logo, custom: !!brand.logo_url, reload }}>{children}</BrandContext.Provider>;
 }
