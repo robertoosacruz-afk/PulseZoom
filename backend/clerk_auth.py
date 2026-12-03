@@ -12,6 +12,8 @@ from requests.adapters import HTTPAdapter
 from starlette.concurrency import run_in_threadpool
 from urllib3.util.retry import Retry
 
+from local_auth import local_mode, verify_local_token
+
 CLERK_FRONTEND_API = "https://frontend-api.clerk.dev"
 CLERK_BACKEND_API = "https://api.clerk.com/v1"
 PROXY_PATH = "/api/__clerk"
@@ -54,8 +56,11 @@ def _client_ip(request: Request) -> str:
 @clerk_router.get("/clerk/config")
 def clerk_config():
     """What the frontend needs to start Clerk (the publishable key is public)."""
+    if local_mode():
+        return {"enabled": False, "mode": "local", "publishable_key": "", "proxy_url": ""}
     key = _publishable_key()
     return {
+        "mode": "clerk",
         "enabled": bool(key and _secret_key()),
         "publishable_key": key,
         "proxy_url": PROXY_PATH if _is_production() else "",
@@ -121,9 +126,15 @@ def verify_session_token(token: str) -> dict:
 def require_user(request: Request) -> dict:
     """FastAPI dependency: the signed-in user from `Authorization: Bearer`
     (frontend getToken()) or Clerk's `__session` cookie; user["user_id"] is stable."""
+    auth = request.headers.get("authorization", "")
+    if local_mode():
+        token = auth[7:] if auth.lower().startswith("bearer ") else ""
+        if not token:
+            raise HTTPException(status_code=401, detail="Not signed in")
+        claims = verify_local_token(token)
+        return {"user_id": claims["sub"], "session_id": None, "claims": claims}
     if not _secret_key():
         raise HTTPException(status_code=503, detail="Clerk is not configured")
-    auth = request.headers.get("authorization", "")
     token = auth[7:] if auth.lower().startswith("bearer ") else request.cookies.get("__session", "")
     if not token:
         raise HTTPException(status_code=401, detail="Not signed in")

@@ -1,0 +1,17 @@
+{$DOMAIN} {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy backend:8001 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * /srv
+		@nocache path / /index.html /sw.js /manifest.json
+		header @nocache Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

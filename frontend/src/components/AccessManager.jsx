@@ -6,10 +6,12 @@ import { Check, Ban, ShieldCheck, ShieldOff, RotateCcw, UserCheck, UserPlus, Pen
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { AttendantFormDialog } from "@/components/AttendantFormDialog";
+import { PasswordDialog } from "@/components/PasswordDialog";
+import { KeyRound } from "lucide-react";
 
 const STATUS = { pending: ["Aguardando", "border-amber-500/40 text-amber-300"], blocked: ["Bloqueado", "border-rose-500/40 text-rose-300"], approved: ["Liberado", "border-emerald-500/40 text-emerald-300"] };
 
-function UserRow({ u, me, onChange, onEdit }) {
+function UserRow({ u, me, onChange, onEdit, onPassword }) {
   const call = async (path, body, msg) => {
     try {
       await api.post(`/admin/users/${u.id}/${path}`, body);
@@ -33,6 +35,11 @@ function UserRow({ u, me, onChange, onEdit }) {
       <Button size="icon" variant="ghost" data-testid={`edit-${u.email}`} onClick={() => onEdit(u)} className="h-8 w-8 text-slate-400 hover:text-slate-100" title="Editar">
         <Pencil className="h-3.5 w-3.5" />
       </Button>
+      {onPassword && (
+        <Button size="icon" variant="ghost" data-testid={`password-${u.email}`} onClick={() => onPassword(u)} className="h-8 w-8 text-slate-400 hover:text-emerald-300" title="Definir senha">
+          <KeyRound className="h-3.5 w-3.5" />
+        </Button>
+      )}
       {!self && (
         <Button size="icon" variant="ghost" data-testid={`delete-user-${u.email}`} title="Excluir atendente"
           onClick={async () => {
@@ -74,8 +81,9 @@ function UserRow({ u, me, onChange, onEdit }) {
 }
 
 export function AccessManager({ onChange }) {
-  const { user } = useAuth();
+  const { user, mode } = useAuth();
   const [users, setUsers] = useState([]);
+  const [pwUser, setPwUser] = useState(null);
   const [form, setForm] = useState(null); // null closed, {} new, user edit
   const load = async () => {
     try {
@@ -99,7 +107,8 @@ export function AccessManager({ onChange }) {
           <UserPlus className="h-3.5 w-3.5 mr-1" /> Cadastrar atendente
         </Button>
       </div>
-      {[...pending, ...users.filter((u) => u.status !== "pending")].map((u) => <UserRow key={u.id} u={u} me={user} onChange={load} onEdit={setForm} />)}
+      {[...pending, ...users.filter((u) => u.status !== "pending")].map((u) => <UserRow key={u.id} u={u} me={user} onChange={load} onEdit={setForm} onPassword={mode === "local" ? setPwUser : undefined} />)}
+      <PasswordDialog open={!!pwUser} onOpenChange={(v) => { if (!v) { setPwUser(null); load(); } }} target={pwUser} />
       <AttendantFormDialog open={form !== null} onOpenChange={(v) => !v && setForm(null)} user={form?.id ? form : null} onSaved={load} />
     </section>
   );

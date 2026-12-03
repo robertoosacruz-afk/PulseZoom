@@ -1,0 +1,60 @@
+name: pulsezoom
+
+services:
+  mongo:
+    image: ${MONGO_IMAGE:-mongo:7}
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      DB_NAME: pulsezoom
+      AUTH_MODE: local
+      STORAGE_DIR: /data/arquivos
+      WA_SESSION_DB: /data/whatsapp/session.db
+      FRONTEND_URL: https://${DOMAIN}
+    volumes:
+      - app-data:/data
+    depends_on:
+      - mongo
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+
+  agendador:
+    image: alpine:3.20
+    restart: unless-stopped
+    env_file: .env
+    command: >
+      sh -c "apk add --no-cache curl tzdata >/dev/null &&
+             cp /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime &&
+             echo \"0 3 * * * curl -fsS -X POST -H 'Authorization: Bearer $$WEBHOOK_CRON_SECRET' -H 'Content-Type: application/json' -d '{}' http://backend:8001/api/cron/daily-backup\" > /etc/crontabs/root &&
+             crond -f -l 8"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-data:
+  app-data:
+  caddy-data:
+  caddy-config:

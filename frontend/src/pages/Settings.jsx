@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Shuffle, Clock, PhoneOff, Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { BackupCard } from "@/components/BackupCard";
+import { BrandCard } from "@/components/BrandCard";
 import { useAuth } from "@/context/AuthContext";
 
 const DAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -146,6 +147,7 @@ export default function Settings() {
           <DistributionCard value={s.distribution} onChange={(distribution) => setS({ ...s, distribution })} />
           <HoursCard value={s.business_hours} onChange={(business_hours) => setS({ ...s, business_hours })} />
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />
+          {user?.role === "admin" && <BrandCard />}
           {user?.role === "admin" && <BackupCard />}
         </div>
       </div>

@@ -11,10 +11,58 @@ APP_NAME = "zapflow"
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # WhatsApp's own limit for documents
 
 _storage_key = None
+LOCAL_DIR = os.environ.get("STORAGE_DIR", "").strip()  # self-hosted: files live on this disk folder
+
+
+class _LocalStream:
+    """Same surface as the requests.Response the callers use (iter_content, content, close)."""
+
+    def __init__(self, path: str):
+        self._fh = open(path, "rb")
+
+    def iter_content(self, chunk_size: int = 256 * 1024):
+        try:
+            while chunk := self._fh.read(chunk_size):
+                yield chunk
+        finally:
+            self._fh.close()
+
+    @property
+    def content(self) -> bytes:
+        with self._fh:
+            return self._fh.read()
+
+    def close(self) -> None:
+        self._fh.close()
+
+
+def _local_path(path: str) -> str:
+    full = os.path.realpath(os.path.join(LOCAL_DIR, path))
+    if not full.startswith(os.path.realpath(LOCAL_DIR) + os.sep):
+        raise ValueError("invalid storage path")
+    return full
+
+
+def _put_local(path: str, data) -> dict:
+    full = _local_path(path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    tmp = full + ".part"
+    with open(tmp, "wb") as fh:
+        if isinstance(data, (bytes, bytearray)):
+            fh.write(data)
+        else:
+            data.seek(0)
+            while chunk := data.read(1024 * 1024):
+                fh.write(chunk)
+    os.replace(tmp, full)
+    return {"path": path, "size": os.path.getsize(full)}
 
 
 def init_storage(force: bool = False) -> str:
     global _storage_key
+    if LOCAL_DIR:
+        os.makedirs(LOCAL_DIR, exist_ok=True)
+        return "local"
     if _storage_key and not force:
         return _storage_key
     resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": os.environ.get("EMERGENT_LLM_KEY")}, timeout=30)
@@ -24,6 +72,8 @@ def init_storage(force: bool = False) -> str:
 
 
 def _put(path: str, data, content_type: str) -> dict:
+    if LOCAL_DIR:
+        return _put_local(path, data)
     for attempt in range(3):
         if hasattr(data, "seek"):
             data.seek(0)
@@ -40,6 +90,8 @@ def _put(path: str, data, content_type: str) -> dict:
 
 
 def open_stream(path: str) -> requests.Response:
+    if LOCAL_DIR:
+        return _LocalStream(_local_path(path))
     for attempt in range(2):
         resp = requests.get(
             f"{STORAGE_URL}/objects/{path}",

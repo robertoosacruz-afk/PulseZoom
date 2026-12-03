@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { API } from "@/lib/api";
+import { API, getAuthToken } from "@/lib/api";
 
 const listeners = new Set();
 let running = false;
@@ -10,7 +10,7 @@ async function connectLoop() {
   let failed = false;
   while (listeners.size > 0) {
     try {
-      const token = await window.Clerk?.session?.getToken();
+      const token = await getAuthToken();
       const qs = lastTs ? `?since=${lastTs}` : "";
       const res = await fetch(`${API}/events${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, credentials: "include" });
       if (!res.ok || !res.body) throw new Error(`events ${res.status}`);

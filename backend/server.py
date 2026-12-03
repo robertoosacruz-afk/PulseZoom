@@ -34,6 +34,8 @@ from links import router as links_router
 from voice import to_voice_note, VoiceError, MAX_VOICE_BYTES
 from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
+from local_auth import PasswordIn, check_strength, hash_password, local_mode, router as local_auth_router, seed_admin
+import branding
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
@@ -181,6 +183,8 @@ async def _link_account(uid: str) -> dict:
 
 async def current_user(auth: dict = Depends(require_user)) -> dict:
     user = await db.users.find_one({"clerk_id": auth["user_id"]})
+    if not user and local_mode():
+        raise HTTPException(401, "Usuário não encontrado")
     if not user:
         return await _link_account(auth["user_id"])
     if user.get("env") != ENV:
@@ -201,7 +205,8 @@ COMPANY_SIGNATURE = "PulseZoom"
 
 
 def signed(user: dict, text: str) -> str:
-    sig = f"*{signature_name(user)} | {COMPANY_SIGNATURE}:*"
+    company = branding.BRAND["name"] if branding.BRAND["custom"] else COMPANY_SIGNATURE
+    sig = f"*{signature_name(user)} | {company}:*"
     return f"{sig}\n{text}" if text else sig
 
 
@@ -301,6 +306,30 @@ class UserEdit(BaseModel):
 
 class SignatureBody(BaseModel):
     signature_name: str = Field(max_length=40)
+
+
+@api.post("/admin/users/{user_id}/password")
+async def admin_set_password(user_id: str, body: PasswordIn, admin=Depends(admin_user)):
+    """Self-hosted only: the admin sets (or resets) an attendant's password."""
+    if not local_mode():
+        raise HTTPException(404)
+    check_strength(body.password)
+    target = await db.users.find_one({"_id": user_id})
+    if not target:
+        raise HTTPException(404, "Atendente não encontrado")
+    await db.users.update_one({"_id": user_id}, {"$set": {
+        "password_hash": hash_password(body.password), "clerk_id": target.get("clerk_id") or user_id,
+        "invited": False, "updated_at": now_iso()}})
+    return {"ok": True}
+
+
+@api.post("/auth/password")
+async def change_own_password(body: PasswordIn, user=Depends(current_user)):
+    if not local_mode():
+        raise HTTPException(404)
+    check_strength(body.password)
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(body.password), "updated_at": now_iso()}})
+    return {"ok": True}
 
 
 @api.post("/admin/users", response_model=UserOut)
@@ -1673,7 +1702,11 @@ async def autostart_whatsapp():
 async def startup():
     asyncio.create_task(ensure_indexes())
     asyncio.create_task(init_storage_bg())
-    await seed_demo()
+    await branding.load_brand()
+    if local_mode():
+        await seed_admin()
+    else:
+        await seed_demo()
     asyncio.create_task(backfill_phone_keys())
     asyncio.create_task(autostart_whatsapp())
     asyncio.create_task(fanout_loop())
@@ -1722,6 +1755,9 @@ async def root():
 
 app.include_router(api)
 app.include_router(clerk_router)
+app.include_router(local_auth_router)
+app.include_router(branding.public_router)
+app.include_router(branding.admin_router(admin_user))
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(links_router, prefix="/api", dependencies=[Depends(approved_user)])

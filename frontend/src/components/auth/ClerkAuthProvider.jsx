@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ClerkProvider } from "@clerk/react";
 import { dark } from "@clerk/ui/themes";
 import { localization } from "@/components/auth/localization";
+import { AuthModeContext } from "@/lib/authMode";
 
 const appearance = {
   theme: dark,
@@ -30,7 +31,7 @@ export default function ClerkAuthProvider({ children }) {
     const load = async (attempt = 0) => {
       try {
         const cfg = await (await fetch(`${BACKEND_URL}/api/clerk/config`)).json();
-        if (cfg.enabled) return cancelled || setConfig(cfg);
+        if (cfg.enabled || cfg.mode === "local") return cancelled || setConfig(cfg);
       } catch {}
       if (cancelled) return;
       if (attempt >= 20) return setUnavailable(true);
@@ -42,6 +43,7 @@ export default function ClerkAuthProvider({ children }) {
 
   if (unavailable) return <p style={{ padding: 24 }}>Login indisponível no momento. Atualize a página para tentar novamente.</p>;
   if (!config) return null;
+  if (config.mode === "local") return <AuthModeContext.Provider value="local">{children}</AuthModeContext.Provider>;
   return (
     <ClerkProvider
       publishableKey={config.publishable_key}

@@ -8,8 +8,15 @@ export const api = axios.create({
   withCredentials: true,
 });
 
+export const TOKEN_KEY = "pz_token";
+
+// Self-hosted installs keep their own login token; the hosted app uses Clerk's session.
+export async function getAuthToken(fresh = false) {
+  return localStorage.getItem(TOKEN_KEY) || (await window.Clerk?.session?.getToken(fresh ? { skipCache: true } : undefined));
+}
+
 api.interceptors.request.use(async (config) => {
-  const token = await window.Clerk?.session?.getToken(config._freshToken ? { skipCache: true } : undefined);
+  const token = await getAuthToken(config._freshToken);
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });

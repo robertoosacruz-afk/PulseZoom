@@ -19,6 +19,7 @@ import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
 import { SessionError } from "@/pages/SessionError";
+import { BrandProvider } from "@/context/BrandContext";
 
 function Protected({ children }) {
   const { user, error } = useAuth();
@@ -45,6 +46,7 @@ function PublicOnly({ children }) {
 export default function App() {
   return (
     <BrowserRouter>
+      <BrandProvider>
       <ClerkAuthProvider>
       <AuthProvider>
         <Toaster theme="dark" position="top-center" richColors />
@@ -67,6 +69,7 @@ export default function App() {
         </Routes>
       </AuthProvider>
       </ClerkAuthProvider>
+      </BrandProvider>
     </BrowserRouter>
   );
 }

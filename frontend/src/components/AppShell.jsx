@@ -3,6 +3,9 @@ import { useState } from "react";
 import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine, Link2, Download, GraduationCap, ImageIcon } from "lucide-react";
 import { useInstallPrompt } from "@/lib/useInstallPrompt";
 import { SignatureDialog } from "@/components/SignatureDialog";
+import { PasswordDialog } from "@/components/PasswordDialog";
+import { useBrand } from "@/context/BrandContext";
+import { KeyRound } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
@@ -27,7 +30,9 @@ import { WaReconnectBanner } from "@/components/WaReconnectBanner";
 
 export default function AppShell({ children }) {
   const { canInstall, install } = useInstallPrompt();
-  const { user, setUser, logout } = useAuth();
+  const { user, setUser, logout, mode } = useAuth();
+  const brand = useBrand();
+  const [pwOpen, setPwOpen] = useState(false);
   const navigate = useNavigate();
   const [sigOpen, setSigOpen] = useState(false);
   const onLogout = async () => { await logout(); navigate("/sign-in"); };
@@ -46,8 +51,8 @@ export default function AppShell({ children }) {
       {/* Side nav */}
       <aside className="w-16 md:w-60 shrink-0 h-full border-r border-white/[0.06] bg-[#0A0D14] flex flex-col">
         <div className="h-16 md:h-auto px-3 md:p-4 flex items-center border-b border-white/[0.06]">
-          <img data-testid="sidebar-logo" src="/pulse-zoom-logo.jpg" alt="Pulse Zoom"
-            className="h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg object-cover object-[12%_50%] md:object-contain border border-white/[0.08]" />
+          <img data-testid="sidebar-logo" src={brand.logo} alt={brand.name}
+            className={`h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg md:object-contain border border-white/[0.08] ${brand.custom ? "object-contain" : "object-cover object-[12%_50%]"}`} />
         </div>
         <nav className="flex-1 py-3 px-2 space-y-1">
           {nav.map((item) => (
@@ -66,8 +71,8 @@ export default function AppShell({ children }) {
         </nav>
         <div className="p-2 border-t border-white/[0.06]">
           {canInstall && (
-            <button data-testid="install-app-btn" onClick={async () => { if (await install()) toast.success("Pulse Zoom instalado na tela inicial"); }}
-              title="Instalar o Pulse Zoom como aplicativo"
+            <button data-testid="install-app-btn" onClick={async () => { if (await install()) toast.success(`${brand.name} instalado na tela inicial`); }}
+              title={`Instalar o ${brand.name} como aplicativo`}
               className="w-full flex items-center justify-center md:justify-start gap-2 px-2 py-2 mb-1 rounded-lg text-xs font-semibold text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors">
               <Download className="h-4 w-4 shrink-0" /><span className="hidden md:inline">Instalar app</span>
             </button>
@@ -93,6 +98,12 @@ export default function AppShell({ children }) {
                 <PenLine className="h-3 w-3 shrink-0" /><span className="truncate">WhatsApp: {user?.signature_name}</span>
               </button>
             </div>
+            {mode === "local" && (
+              <button data-testid="change-password-btn" onClick={() => setPwOpen(true)} title="Trocar minha senha"
+                className="hidden md:block p-1.5 rounded-md text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/10">
+                <KeyRound className="h-4 w-4" />
+              </button>
+            )}
             <button data-testid="logout-btn" onClick={onLogout}
               className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10">
               <LogOut className="h-4 w-4" />
@@ -101,6 +112,7 @@ export default function AppShell({ children }) {
         </div>
       </aside>
       <SignatureDialog open={sigOpen} onOpenChange={setSigOpen} />
+      {mode === "local" && <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />}
 
       <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
         <WaReconnectBanner />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, API } from "@/lib/api";
+import { api, API, getAuthToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { DatabaseBackup, Download, Upload, RotateCcw, Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math
 const addedMsg = (a) => `${a.conversations} conversas e ${a.messages} mensagens recuperadas (o que já existia foi mantido)`;
 
 async function downloadBackup(b) {
-  const token = await window.Clerk?.session?.getToken();
+  const token = await getAuthToken();
   const res = await fetch(`${API}/admin/backups/${b.id}/download`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) return toast.error("Não foi possível baixar o backup");
   const url = URL.createObjectURL(await res.blob());
