@@ -168,7 +168,17 @@ mkdir -p copias
 docker compose exec -T mongo mongodump --archive --gzip --db pulsezoom > copias/banco-$(date +%F).gz
 ```
 
-### Atualizar para uma nova versão
+### Atualizações automáticas
+O sistema se **atualiza sozinho todo dia de madrugada (por volta das 4h)**, sempre que houver uma versão nova. Antes de atualizar, ele faz um backup do banco. Seus dados, senhas, marca e a conexão do WhatsApp são mantidos. Você não precisa fazer nada.
+
+| O que fazer | Comando |
+|---|---|
+| Ver a versão instalada | `cat ~/pulsezoom/VERSION` |
+| Ver o histórico de atualizações | `tail -n 30 /var/log/pulsezoom-atualizacao.log` |
+| Atualizar agora, sem esperar a madrugada | `sudo bash ~/pulsezoom/auto-atualizar.sh` |
+
+### Atualizar manualmente com um arquivo novo
+Só use isto se o suporte pedir.
 1. Envie o novo `pulsezoom-instalador.zip` para o servidor (Passo 4).
 2. Rode:
 

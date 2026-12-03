@@ -5,11 +5,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist"; PKG="$(mktemp -d)/pulsezoom"
 mkdir -p "$PKG" "$OUT"
 
-rsync -a --exclude '__pycache__' --exclude 'tests' --exclude 'data' --exclude '.env' --exclude 'pytest.ini' \
+rsync -a --exclude '__pycache__' --exclude 'tests' --exclude 'data' --exclude '.env' --exclude 'pytest.ini' --exclude 'release' \
   "$ROOT/backend/" "$PKG/backend/"
 rsync -a --exclude 'node_modules' --exclude 'build' --exclude '.env' \
   "$ROOT/frontend/" "$PKG/frontend/"
-cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,frontend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
+cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,frontend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
+VERSION="$(date -u +%Y.%m.%d-%H%M)"
+echo "$VERSION" > "$PKG/VERSION"
+TOKEN="$(cat "$ROOT/installer/update-token.txt")"
+printf 'UPDATE_URL=%s\nUPDATE_TOKEN=%s\n' "${UPDATE_URL:-https://pulsezoom.online}" "$TOKEN" > "$PKG/atualizacao.conf"
 chmod +x "$PKG/"*.sh
 
 # Hosted-only bits out: the private AI library and the platform's tracking scripts.
@@ -40,4 +44,10 @@ cp "$PKG/TUTORIAL-INSTALACAO.html" "$ROOT/installer/TUTORIAL-INSTALACAO.md" "$OU
 
 rm -f "$OUT/pulsezoom-instalador.zip"
 (cd "$(dirname "$PKG")" && zip -qr "$OUT/pulsezoom-instalador.zip" pulsezoom)
-echo "Pacote gerado: $OUT/pulsezoom-instalador.zip ($(du -h "$OUT/pulsezoom-instalador.zip" | cut -f1))"
+# Published with the hosted app: client servers download it at 4am (see backend/releases.py).
+REL="$ROOT/backend/release"; mkdir -p "$REL"
+cp "$OUT/pulsezoom-instalador.zip" "$REL/"
+printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1 > "$REL/token.sha256"
+printf '{"version": "%s", "sha256": "%s"}\n' "$VERSION" "$(sha256sum "$REL/pulsezoom-instalador.zip" | cut -d' ' -f1)" > "$REL/version.json"
+echo "Pacote gerado: $OUT/pulsezoom-instalador.zip ($(du -h "$OUT/pulsezoom-instalador.zip" | cut -f1)) - versão $VERSION"
+echo "Publique o app (Deploy) para os clientes receberem esta versão às 4h."

@@ -84,6 +84,36 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ok "Portas 80 e 443 liberadas no firewall"
 fi
 
+info "Ativando a atualização automática (todo dia às 4h)..."
+chmod +x "$(pwd)"/*.sh
+cat > /etc/systemd/system/pulsezoom-atualizacao.service <<UNIT
+[Unit]
+Description=Atualizacao automatica do sistema de multiatendimento
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=$(pwd)
+ExecStart=/bin/bash $(pwd)/auto-atualizar.sh
+StandardOutput=append:/var/log/pulsezoom-atualizacao.log
+StandardError=append:/var/log/pulsezoom-atualizacao.log
+UNIT
+cat > /etc/systemd/system/pulsezoom-atualizacao.timer <<UNIT
+[Unit]
+Description=Confere atualizacoes todo dia de madrugada
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 America/Sao_Paulo
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now pulsezoom-atualizacao.timer >/dev/null
+ok "Atualização automática ativada"
+
 info "Montando o sistema (a primeira vez leva de 10 a 20 minutos)..."
 docker compose up -d --build
 
