@@ -8,9 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { avatarSrc, waCallLink } from "@/lib/avatar";
+import { CompleteContactBanner } from "@/components/CompleteContactBanner";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent } from "@/components/ui/dropdown-menu";
-import { Send, Zap, MessageCircle, StickyNote, Phone, MoreVertical, Tag, CheckCircle2, UserPlus, X, Paperclip, Loader2 } from "lucide-react";
+import { Send, Zap, MessageCircle, StickyNote, Phone, PhoneCall, MoreVertical, Tag, CheckCircle2, UserPlus, X, Paperclip, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
@@ -56,6 +59,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [uploadPct, setUploadPct] = useState(null);
   const [contact, setContact] = useState(null);
   const [contactOpen, setContactOpen] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
   const scrollRef = useRef(null);
   const { user: me } = useAuth();
   const [voiceActive, setVoiceActive] = useState(false);
@@ -89,6 +93,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     setContact(null);
     if (conv?.customer_phone || conv?.phone_key) api.get("/contacts/by-phone", { params: { phone: conv.customer_phone || conv.phone_key } }).then((r) => setContact(r.data)).catch(() => {});
   }, [conv?.id, conv?.customer_phone]);
+  useEffect(() => { if (conversationId) api.post(`/conversations/${conversationId}/avatar`).catch(() => {}); }, [conversationId]);
   const liveTimer = useRef(null);
   useLiveEvents((ev) => {
     if (ev.kind === "presence" || (ev.kind !== "reconnected" && ev.conv_id !== conversationId)) return;
@@ -299,8 +304,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           <Button data-testid="chat-back-btn" variant="ghost" size="icon" onClick={onBack} className="lg:hidden h-9 w-9 shrink-0 text-slate-300" title="Voltar para a lista">
             <ArrowLeft className="h-5 w-5" />
           </Button>
-          <Avatar className="h-10 w-10">
-            <AvatarImage src={conv.customer_avatar} />
+          <Avatar data-testid="chat-avatar" className={`h-10 w-10 ${conv.customer_avatar ? "cursor-zoom-in" : ""}`} onClick={() => conv.customer_avatar && setPhotoOpen(true)}>
+            <AvatarImage src={avatarSrc(conv.customer_avatar)} className="object-cover" />
             <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{initials(conv.customer_name)}</AvatarFallback>
           </Avatar>
           <div className="min-w-0">
@@ -316,6 +321,11 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             className={`hidden sm:inline-flex h-9 w-9 ${searchOpen ? "text-emerald-300 bg-emerald-500/10" : "text-slate-300"}`}>
             <Search className="h-4 w-4" />
           </Button>
+          {!conv.is_group && conv.customer_phone && (
+            <Button asChild data-testid="chat-call-btn" variant="ghost" size="icon" title="Ligar pelo WhatsApp" className="hidden sm:inline-flex h-9 w-9 text-slate-300 hover:text-emerald-300">
+              <a href={waCallLink(conv.customer_phone)} target="_blank" rel="noopener noreferrer"><PhoneCall className="h-4 w-4" /></a>
+            </Button>
+          )}
           <MediaGallery conversationId={conversationId} open={galleryOpen} onOpenChange={setGalleryOpen} triggerClassName="hidden sm:inline-flex" />
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
           {!conv.is_group && (
@@ -364,6 +374,11 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               <div className="sm:hidden">
                 <DropdownMenuItem data-testid="more-search" onClick={() => setSearchOpen((v) => !v)}><Search className="h-4 w-4 mr-2" /> Buscar na conversa</DropdownMenuItem>
                 <DropdownMenuItem data-testid="more-gallery" onClick={() => setGalleryOpen(true)}><Images className="h-4 w-4 mr-2" /> Fotos e arquivos</DropdownMenuItem>
+                {!conv.is_group && conv.customer_phone && (
+                  <DropdownMenuItem asChild data-testid="more-call">
+                    <a href={waCallLink(conv.customer_phone)} target="_blank" rel="noopener noreferrer"><PhoneCall className="h-4 w-4 mr-2" /> Ligar pelo WhatsApp</a>
+                  </DropdownMenuItem>
+                )}
                 {!conv.is_group && <DropdownMenuItem data-testid="more-contact" onClick={() => setContactOpen(true)}><BookUser className="h-4 w-4 mr-2" /> {contact ? "Cadastro" : "Cadastrar cliente"}</DropdownMenuItem>}
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger data-testid="more-assign"><UserPlus className="h-4 w-4 mr-2" /> {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}</DropdownMenuSubTrigger>
@@ -382,6 +397,9 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           </DropdownMenu>
         </div>
       </header>
+      {contact?.needs_review && <CompleteContactBanner onComplete={() => setContactOpen(true)} />}
+      {photoOpen && <ImageLightbox src={avatarSrc(conv.customer_avatar)} fileId={conv.customer_avatar?.split("/api/media/")[1]}
+        filename={`Foto de ${conv.customer_name}.jpg`} onClose={() => setPhotoOpen(false)} />}
       <PresenceBar others={others} />
       {searchOpen && <ChatSearch messages={messages} onClose={() => { setSearchOpen(false); setHit({ id: null, q: "" }); }}
         onActive={(id, q) => setHit({ id, q })} />}

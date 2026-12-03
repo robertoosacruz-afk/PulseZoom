@@ -33,7 +33,7 @@ export default function Contacts() {
   const [waKick, setWaKick] = useState(0);
 
   const load = async () => {
-    const r = await api.get("/contacts", { params: { search, client_type: type, page, limit: LIMIT } });
+    const r = await api.get("/contacts", { params: { search, client_type: type === "__review" ? "" : type, review: type === "__review", page, limit: LIMIT } });
     setData(r.data);
   };
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search, type, page]);
@@ -73,6 +73,12 @@ export default function Contacts() {
             <Input data-testid="contacts-search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder="Buscar por nome, telefone, MAC ou key…" className="pl-9 bg-[#111622] border-white/[0.08]" />
           </div>
+          {(data.review_total > 0 || type === "__review") && (
+            <button data-testid="filter-review" onClick={() => { setType(type === "__review" ? "" : "__review"); setPage(1); }}
+              className={`text-xs px-3 py-2 rounded-lg border ${type === "__review" ? "border-amber-400/50 bg-amber-400/15 text-amber-200" : "border-amber-400/30 text-amber-300 hover:bg-amber-400/10"}`}>
+              Completar cadastro ({data.review_total})
+            </button>
+          )}
           {[["", "Todos"], ...CLIENT_TYPES.map((t) => [t, t])].map(([v, l]) => (
             <button key={l} data-testid={`filter-type-${l.replace(/\W+/g, "-")}`} onClick={() => { setType(v); setPage(1); }}
               className={`text-xs px-3 py-2 rounded-lg border ${type === v ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{l}</button>
@@ -87,7 +93,10 @@ export default function Contacts() {
             <tbody>
               {data.items.map((c) => (
                 <tr key={c.id} data-testid={`contact-row-${c.id}`} onClick={() => setEditing(c)} className="border-b border-white/[0.04] hover:bg-white/[0.03] cursor-pointer">
-                  <td className="px-4 py-3 font-medium">{c.name}</td>
+                  <td className="px-4 py-3 font-medium">
+                    {c.name}
+                    {c.needs_review && <span data-testid={`contact-review-${c.id}`} className="ml-2 align-middle whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 border border-amber-400/30">Completar cadastro</span>}
+                  </td>
                   <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{c.phone}</td>
                   <td className="px-4 py-3 text-slate-400">{c.device || "—"}</td>
                   <td className="px-4 py-3 text-slate-400">{c.app || "—"}</td>

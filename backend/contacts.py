@@ -33,6 +33,7 @@ class ContactIn(BaseModel):
 def contact_out(doc: dict) -> dict:
     d = {**doc}
     d["id"] = d.pop("_id")
+    d["needs_review"] = d.get("source") == "call" and not d.get("reviewed")
     return d
 
 
@@ -44,7 +45,7 @@ async def sync_conversation_names(names_by_key: dict[str, str]) -> None:
 
 
 @router.get("")
-async def list_contacts(search: str = "", client_type: str = "", page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=200)):
+async def list_contacts(search: str = "", client_type: str = "", review: bool = False, page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=200)):
     q: dict = {}
     if search:
         rx = {"$regex": re.escape(search), "$options": "i"}
@@ -59,9 +60,12 @@ async def list_contacts(search: str = "", client_type: str = "", page: int = Que
                 q["$or"].append({"phone_key": {"$regex": digits[-8:] + "$"}})
     if client_type in ("P2P", "IPTV", "IPTV + P2P"):
         q["client_type"] = client_type
+    if review:
+        q.update({"source": "call", "reviewed": {"$ne": True}})
     total = await db.contacts.count_documents(q)
     docs = await db.contacts.find(q).sort("name", 1).skip((page - 1) * limit).limit(limit).to_list(limit)
-    return {"items": [contact_out(d) for d in docs], "total": total, "page": page, "limit": limit}
+    review_total = await db.contacts.count_documents({"source": "call", "reviewed": {"$ne": True}})
+    return {"items": [contact_out(d) for d in docs], "total": total, "page": page, "limit": limit, "review_total": review_total}
 
 
 @router.get("/by-phone")
@@ -107,7 +111,7 @@ async def update_contact(contact_id: str, body: ContactIn, conversation_id: Opti
         raise HTTPException(409, {"message": "Já existe outro cliente com esse telefone", "contact_id": other["_id"], "name": other.get("name")})
     res = await db.contacts.update_one(
         {"_id": contact_id},
-        {"$set": {**body.model_dump(), "mac": body.mac.upper().strip(), "phone_key": k, "updated_at": now_iso()}},
+        {"$set": {**body.model_dump(), "mac": body.mac.upper().strip(), "phone_key": k, "reviewed": True, "updated_at": now_iso()}},
     )
     if not res.matched_count:
         raise HTTPException(404, "Cliente não encontrado")

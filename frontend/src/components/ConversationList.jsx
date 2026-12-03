@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { useLiveEvents, playNewMessageSound } from "@/lib/realtime";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { avatarSrc } from "@/lib/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Search, Plus, MessageCircle, Bell, BellOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
           <button key={c.id} data-testid={`conv-item-${c.id}`} onClick={() => onSelect(c.id)}
             className={`w-full text-left px-4 py-3 border-b border-white/[0.04] transition flex gap-3 ${activeId === c.id ? "bg-emerald-500/10 border-l-2 border-l-emerald-500" : "hover:bg-white/[0.03]"}`}>
             <Avatar className="h-10 w-10 shrink-0">
-              <AvatarImage src={c.customer_avatar} />
+              <AvatarImage src={avatarSrc(c.customer_avatar)} className="object-cover" />
               <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{initials(c.customer_name)}</AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">

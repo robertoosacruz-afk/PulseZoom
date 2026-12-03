@@ -45,12 +45,19 @@ function ClerkBackedProvider({ children }) {
   );
 }
 
+// Images/audio load through <img>/<audio> tags, which can only send a cookie.
+const setSessionCookie = (t) => {
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = t ? `pz_session=${t}; path=/; max-age=${30 * 86400}; SameSite=Lax${secure}` : "pz_session=; path=/; max-age=0";
+};
+
 // Self-hosted: token from /api/auth/local/login kept in localStorage.
 function LocalProvider({ children }) {
   const { user, setUser, refresh } = useMe();
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
 
   useEffect(() => {
+    setSessionCookie(token);
     if (!token) { setUser(null); return; }
     setUser(undefined);
     refresh();

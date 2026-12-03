@@ -128,7 +128,7 @@ def require_user(request: Request) -> dict:
     (frontend getToken()) or Clerk's `__session` cookie; user["user_id"] is stable."""
     auth = request.headers.get("authorization", "")
     if local_mode():
-        token = auth[7:] if auth.lower().startswith("bearer ") else ""
+        token = auth[7:] if auth.lower().startswith("bearer ") else request.cookies.get("pz_session", "")
         if not token:
             raise HTTPException(status_code=401, detail="Not signed in")
         claims = verify_local_token(token)

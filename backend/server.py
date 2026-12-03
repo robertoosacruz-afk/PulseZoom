@@ -1249,6 +1249,13 @@ async def get_media(file_id: str, request: Request, user=Depends(approved_user))
                              media_type=ctype if inline_ok else "application/octet-stream", headers=headers)
 
 
+@api.post("/conversations/{conv_id}/avatar")
+async def refresh_avatar(conv_id: str, user=Depends(approved_user)):
+    """Opening a chat refreshes the customer's WhatsApp photo in the background (at most once a day)."""
+    asyncio.create_task(bridge.refresh_avatar(conv_id))
+    return {"ok": True}
+
+
 @api.post("/conversations/{conv_id}/assign")
 async def assign(conv_id: str, body: AssignBody, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)

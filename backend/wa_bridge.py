@@ -6,6 +6,8 @@ import shutil
 import sqlite3
 import tempfile
 import uuid
+
+import requests
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,7 +18,7 @@ from neonize.aioze.client import NewAClient
 from neonize.aioze.events import (
     CallOfferEv, ConnectedEv, DisconnectedEv, LoggedOutEv, MessageEv, PairStatusEv, ReceiptEv, StreamReplacedEv,
 )
-from neonize.proto.Neonize_pb2 import Receipt
+from neonize.proto.Neonize_pb2 import GetProfilePictureParams, Receipt
 from neonize.proto.Neonize_pb2 import JID
 from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
     AudioMessage, ContactMessage, ContextInfo, DocumentMessage, ExtendedTextMessage, ImageMessage, Message, ProtocolMessage,
@@ -30,6 +32,8 @@ from contacts import import_entries
 from core import db, now_iso, phone_key
 from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
+
+AVATAR_TTL_HOURS = 24
 
 log = logging.getLogger("zapflow.wa")
 SESSION_PATH = os.environ["WA_SESSION_DB"]
@@ -666,6 +670,8 @@ class WhatsAppBridge:
                 return
             msg = await self._inbound_from(c, ev, text, attachment, contact)
             conv_id, auto_reply = await ingest_customer_message(msg)
+            if conv_id and not msg.is_group:
+                asyncio.create_task(self.refresh_avatar(conv_id))
             if conv_id and auto_reply:
                 await self._send_auto(conv_id, msg.jid, auto_reply)
         except Exception:
@@ -718,6 +724,32 @@ class WhatsAppBridge:
             await store_system_message(conv_id, "Ligação recusada automaticamente.", author="system")
         return conv_id, None
 
+    async def refresh_avatar(self, conv_id: str, force: bool = False) -> None:
+        """Keeps the customer's WhatsApp profile photo as the chat avatar (checked at most once a day)."""
+        conv = await db.conversations.find_one({"_id": conv_id}, {"customer_jid": 1, "is_group": 1, "avatar_checked_at": 1, "avatar_pic_id": 1, "avatar_file_id": 1})
+        c = self.client
+        if not conv or conv.get("is_group") or not conv.get("customer_jid") or not (c and self.connected):
+            return
+        since = (datetime.now(timezone.utc) - timedelta(hours=AVATAR_TTL_HOURS)).isoformat()
+        if not force and (conv.get("avatar_checked_at") or "") > since:
+            return
+        await db.conversations.update_one({"_id": conv_id}, {"$set": {"avatar_checked_at": now_iso()}})
+        try:
+            pic = await c.get_profile_picture(make_jid(conv["customer_jid"]),
+                                              GetProfilePictureParams(Preview=False, ExistingID=conv.get("avatar_pic_id") or ""))
+        except Exception as e:  # no photo or hidden by the customer's privacy settings
+            log.debug("no profile picture for %s: %s", conv_id, e)
+            return
+        if not pic.URL or pic.ID == conv.get("avatar_pic_id"):
+            return
+        raw = await asyncio.to_thread(lambda: requests.get(pic.URL, timeout=20).content)
+        att = await save_file(raw, "foto-perfil.jpg", "image/jpeg")
+        await db.conversations.update_one({"_id": conv_id}, {"$set": {
+            "customer_avatar": f"/api/media/{att['file_id']}", "avatar_pic_id": pic.ID, "avatar_file_id": att["file_id"]}})
+        if conv.get("avatar_file_id"):
+            await db.files.update_one({"_id": conv["avatar_file_id"]}, {"$set": {"is_deleted": True}})
+        await notify(conv_id, "update")
+
     async def _on_call(self, c, ev: CallOfferEv) -> None:
         """Every call opens/updates the customer's chat and saves the number in Clientes; rejected if blocking is on."""
         settings = await get_settings()
@@ -731,6 +763,7 @@ class WhatsAppBridge:
                 log.warning("reject_call failed: %s", e)
         try:
             conv_id, conv = await self._call_conversation(c, meta, caller, block)
+            asyncio.create_task(self.refresh_avatar(conv_id))
         except Exception:
             log.exception("could not record incoming call")
             return
