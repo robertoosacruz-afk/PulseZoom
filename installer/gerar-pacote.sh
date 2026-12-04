@@ -7,9 +7,7 @@ mkdir -p "$PKG" "$OUT"
 
 rsync -a --exclude '__pycache__' --exclude 'tests' --exclude 'data' --exclude '.env' --exclude 'pytest.ini' --exclude 'release' \
   "$ROOT/backend/" "$PKG/backend/"
-rsync -a --exclude 'node_modules' --exclude 'build' --exclude '.env' \
-  "$ROOT/frontend/" "$PKG/frontend/"
-cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,frontend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
+cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,diagnostico.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
 VERSION="$(date -u +%Y.%m.%d-%H%M)"
 echo "$VERSION" > "$PKG/VERSION"
 TOKEN="$(cat "$ROOT/installer/update-token.txt")"
@@ -17,9 +15,14 @@ printf 'UPDATE_URL=%s\nUPDATE_TOKEN=%s\n' "${UPDATE_URL:-https://pulsezoom.onlin
 cp "$PKG/VERSION" "$PKG/atualizacao.conf" "$PKG/backend/"
 chmod +x "$PKG/"*.sh
 
-# Hosted-only bits out: the private AI library and the platform's tracking scripts.
-grep -viE '^(emergentintegrations|litellm)\b' "$ROOT/backend/requirements.txt" > "$PKG/backend/requirements.txt"
-python3 - "$PKG/frontend/public/index.html" <<'EOF'
+# Lean, pinned dependency list for the client's server (no hosted-only libraries).
+cp "$ROOT/installer/requirements.txt" "$PKG/backend/requirements.txt"
+
+# Screens are built here, once, so client servers never compile anything.
+WORK="$(mktemp -d)/frontend"
+rsync -a --exclude 'node_modules' --exclude 'build' --exclude '.env' "$ROOT/frontend/" "$WORK/"
+ln -s "$ROOT/frontend/node_modules" "$WORK/node_modules"
+python3 - "$WORK/public/index.html" <<'EOF'
 import re, sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
@@ -27,6 +30,10 @@ s = re.sub(r"<script\b[^>]*>(?:(?!</script>).)*?(posthog|emergent)(?:(?!</script
 s = re.sub(r'<script src="https://assets\.emergent\.sh[^"]*"></script>\s*', "", s)
 open(p, "w", encoding="utf-8").write(s)
 EOF
+echo "Montando as telas..."
+(cd "$WORK" && REACT_APP_BACKEND_URL="" GENERATE_SOURCEMAP=false NODE_OPTIONS=--max-old-space-size=3072 yarn -s build >/tmp/pacote-build.log 2>&1) \
+  || { tail -30 /tmp/pacote-build.log; echo "Falha ao montar as telas"; exit 1; }
+mkdir -p "$PKG/frontend" && cp -a "$WORK/build" "$PKG/frontend/build"
 
 # Printable tutorial (open in the browser and use "Imprimir > Salvar como PDF").
 python3 - "$ROOT/installer/TUTORIAL-INSTALACAO.md" "$PKG/TUTORIAL-INSTALACAO.html" <<'EOF'
@@ -48,6 +55,8 @@ rm -f "$OUT/pulsezoom-instalador.zip"
 # Published with the hosted app: client servers download it at 4am (see backend/releases.py).
 REL="$ROOT/backend/release"; mkdir -p "$REL"
 cp "$OUT/pulsezoom-instalador.zip" "$REL/"
+printf '%s' "$TOKEN" > "$REL/install-code.txt"
+cp "$ROOT/installer/bootstrap.sh" "$REL/bootstrap.sh"
 printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1 > "$REL/token.sha256"
 printf '{"version": "%s", "sha256": "%s"}\n' "$VERSION" "$(sha256sum "$REL/pulsezoom-instalador.zip" | cut -d' ' -f1)" > "$REL/version.json"
 echo "Pacote gerado: $OUT/pulsezoom-instalador.zip ($(du -h "$OUT/pulsezoom-instalador.zip" | cut -f1)) - versão $VERSION"

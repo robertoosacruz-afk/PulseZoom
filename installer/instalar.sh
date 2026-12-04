@@ -1,91 +1,148 @@
 #!/usr/bin/env bash
 # Instalador do sistema de multiatendimento WhatsApp (Ubuntu/Debian).
-set -euo pipefail
+# Interativo:      sudo bash instalar.sh
+# Sem perguntas:   sudo DOMAIN=... ADMIN_EMAIL=... ADMIN_PASSWORD=... bash instalar.sh
+set -Eeuo pipefail
 cd "$(dirname "$0")"
+DIR="$(pwd)"
+LOG=/var/log/pulsezoom-instalacao.log
+ETAPA="início"
 
 VERDE='\033[1;32m'; AMARELO='\033[1;33m'; VERMELHO='\033[1;31m'; NC='\033[0m'
-ok()   { echo -e "${VERDE}✔ $*${NC}"; }
-info() { echo -e "${AMARELO}➜ $*${NC}"; }
-erro() { echo -e "${VERMELHO}✖ $*${NC}"; exit 1; }
+ok()    { echo -e "${VERDE}✔ $*${NC}"; }
+info()  { ETAPA="$*"; echo -e "\n${AMARELO}➜ $*${NC}"; }
+aviso() { echo -e "${AMARELO}! $*${NC}"; }
+erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; exit 1; }
+pergunta() { local v; read -r -p "$1" v < /dev/tty; echo "$v"; }
+senha()    { local v; read -r -s -p "$1" v < /dev/tty; echo >&2; echo "$v"; }
 
 [ "$(id -u)" -eq 0 ] || erro "Rode como administrador: sudo bash instalar.sh"
-command -v apt-get >/dev/null || erro "Este instalador funciona em Ubuntu ou Debian."
+touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
+trap 'echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
 
-echo -e "${VERDE}"
-echo "=============================================="
+echo -e "${VERDE}=============================================="
 echo "   Instalação do Sistema de Multiatendimento  "
-echo "=============================================="
-echo -e "${NC}"
+echo -e "==============================================${NC}"
+echo "Registro completo em: $LOG"
 
-info "Instalando ferramentas básicas..."
-apt-get update -qq
-apt-get install -y -qq curl ca-certificates openssl dnsutils >/dev/null
+# ---------- 1. Conferências do servidor ----------
+info "Conferindo o servidor"
+. /etc/os-release 2>/dev/null || true
+case "${ID:-}${ID_LIKE:-}" in *ubuntu*|*debian*) ok "Sistema: ${PRETTY_NAME:-desconhecido}" ;; *) erro "Use Ubuntu 22.04/24.04 ou Debian 12. Este servidor é: ${PRETTY_NAME:-desconhecido}" ;; esac
+case "$(uname -m)" in x86_64|aarch64) ok "Processador: $(uname -m)" ;; *) erro "Processador $(uname -m) não suportado (use x86_64 ou ARM64)." ;; esac
+LIVRE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+[ "${LIVRE_GB:-0}" -ge 8 ] || erro "Pouco espaço em disco: ${LIVRE_GB} GB livres (mínimo 8 GB)."
+ok "Disco livre: ${LIVRE_GB} GB"
+MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+ok "Memória: ${MEM_MB} MB"
+curl -fsS --max-time 15 https://registry-1.docker.io/v2/ -o /dev/null 2>/dev/null || curl -fsS --max-time 15 -I https://www.google.com -o /dev/null \
+  || erro "O servidor está sem internet (ou bloqueando conexões de saída). Verifique com o provedor."
+ok "Internet funcionando"
+
+# ---------- 2. Ferramentas e memória extra ----------
+info "Esperando outras instalações do sistema terminarem"
+for _ in $(seq 1 120); do
+  if ! fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1 && ! pgrep -x unattended-upgr >/dev/null; then break; fi
+  sleep 5
+done
+APT="apt-get -y -qq -o DPkg::Lock::Timeout=600"
+export DEBIAN_FRONTEND=noninteractive
+info "Instalando ferramentas básicas"
+$APT update >/dev/null || $APT update
+$APT install curl ca-certificates openssl dnsutils unzip rsync psmisc >/dev/null
 ok "Ferramentas instaladas"
 
-if ! command -v docker >/dev/null; then
-  info "Instalando o Docker (pode levar alguns minutos)..."
-  curl -fsSL https://get.docker.com | sh >/dev/null
-fi
-systemctl enable --now docker >/dev/null 2>&1 || true
-docker compose version >/dev/null 2>&1 || erro "Docker Compose não encontrado. Rode de novo o instalador."
-ok "Docker pronto"
-
-MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 if [ "$MEM_MB" -lt 3500 ] && ! swapon --show | grep -q .; then
-  info "Servidor com pouca memória (${MEM_MB} MB): criando 4 GB de memória extra (swap)..."
-  fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  info "Criando 4 GB de memória extra (swap)"
+  fallocate -l 4G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+  chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
   grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   ok "Swap criado"
 fi
 
+# ---------- 3. Docker ----------
+info "Instalando o Docker"
+if ! command -v docker >/dev/null; then
+  curl -fsSL https://get.docker.com -o /tmp/get-docker.sh && sh /tmp/get-docker.sh >/dev/null 2>&1 \
+    || { aviso "Instalador oficial falhou, tentando pelos pacotes do sistema..."; $APT install docker.io >/dev/null; }
+fi
+systemctl enable --now docker >/dev/null 2>&1 || service docker start >/dev/null 2>&1 || true
+if ! docker compose version >/dev/null 2>&1; then
+  $APT install docker-compose-plugin >/dev/null 2>&1 || $APT install docker-compose-v2 >/dev/null 2>&1 || {
+    ARCH=$(uname -m); mkdir -p /usr/local/lib/docker/cli-plugins
+    curl -fsSL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-${ARCH}" -o /usr/local/lib/docker/cli-plugins/docker-compose
+    chmod +x /usr/local/lib/docker/cli-plugins/docker-compose; }
+fi
+for _ in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done
+docker info >/dev/null 2>&1 || erro "O Docker não iniciou. Reinicie o servidor (reboot) e rode o instalador de novo."
+docker compose version >/dev/null 2>&1 || erro "Não foi possível instalar o Docker Compose."
+ok "Docker $(docker --version | awk '{print $3}' | tr -d ,) pronto"
+
+# ---------- 4. Configuração ----------
+info "Configurando"
 if [ -f .env ]; then
-  ok "Configuração anterior encontrada (.env): mantendo domínio e senhas."
+  ok "Configuração anterior encontrada: mantendo domínio e senhas."
   DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
 else
-  echo
-  read -rp "Domínio do sistema (ex.: atendimento.suaempresa.com.br): " DOMAIN
-  DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')
-  [ -n "$DOMAIN" ] || erro "Informe o domínio."
-  read -rp "E-mail do administrador: " ADMIN_EMAIL
-  [[ "$ADMIN_EMAIL" == *@*.* ]] || erro "E-mail inválido."
-  while true; do
-    read -rsp "Senha do administrador (mínimo 8 caracteres): " P1; echo
-    read -rsp "Repita a senha: " P2; echo
-    [ "$P1" = "$P2" ] || { echo "As senhas não conferem, tente de novo."; continue; }
-    [ "${#P1}" -ge 8 ] || { echo "A senha precisa de pelo menos 8 caracteres."; continue; }
-    break
-  done
-
+  DOMAIN=${DOMAIN:-$(pergunta "Domínio do sistema (ex.: atendimento.suaempresa.com.br): ")}
+  DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')
+  [[ "$DOMAIN" == *.* ]] || erro "Domínio inválido: '$DOMAIN'."
+  ADMIN_EMAIL=${ADMIN_EMAIL:-$(pergunta "E-mail do administrador: ")}
+  ADMIN_EMAIL=$(echo "$ADMIN_EMAIL" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+  [[ "$ADMIN_EMAIL" == *@*.* ]] || erro "E-mail inválido: '$ADMIN_EMAIL'."
+  if [ -z "${ADMIN_PASSWORD:-}" ]; then
+    while true; do
+      P1=$(senha "Senha do administrador (mínimo 8 caracteres): ")
+      P2=$(senha "Repita a senha: ")
+      [ "$P1" = "$P2" ] || { echo "As senhas não conferem, tente de novo."; continue; }
+      [ "${#P1}" -ge 8 ] || { echo "A senha precisa de pelo menos 8 caracteres."; continue; }
+      break
+    done
+    ADMIN_PASSWORD=$P1
+  fi
+  [ "${#ADMIN_PASSWORD}" -ge 8 ] || erro "A senha precisa de pelo menos 8 caracteres."
   if grep -qw avx /proc/cpuinfo; then MONGO_IMAGE=mongo:7; else MONGO_IMAGE=mongo:4.4; fi
   {
     echo "DOMAIN=$DOMAIN"
     echo "ADMIN_EMAIL=$ADMIN_EMAIL"
-    echo "ADMIN_PASSWORD=${P1//\$/\$\$}"
+    echo "ADMIN_PASSWORD=${ADMIN_PASSWORD//\$/\$\$}"
     echo "JWT_SECRET=$(openssl rand -hex 32)"
     echo "WEBHOOK_CRON_SECRET=$(openssl rand -hex 24)"
     echo "MONGO_IMAGE=$MONGO_IMAGE"
     echo "TZ=America/Sao_Paulo"
   } > .env
   chmod 600 .env
-  ok "Configuração salva"
+  ok "Configuração salva em $DIR/.env"
 fi
 
-IP_SERVIDOR=$(curl -fsS https://api.ipify.org || true)
-IP_DOMINIO=$(dig +short "$DOMAIN" A | tail -n1 || true)
+IP_SERVIDOR=$(curl -fsS --max-time 10 https://api.ipify.org || true)
+IP_DOMINIO=$(dig +short "$DOMAIN" A | grep -E '^[0-9.]+$' | tail -n1 || true)
 if [ -n "$IP_SERVIDOR" ] && [ "$IP_SERVIDOR" != "$IP_DOMINIO" ]; then
-  echo -e "${AMARELO}Atenção: o domínio $DOMAIN aponta para '${IP_DOMINIO:-nada}', mas este servidor é $IP_SERVIDOR.${NC}"
-  echo "O cadeado (HTTPS) só funciona quando o domínio apontar para este servidor."
-  read -rp "Continuar mesmo assim? (s/N) " R
-  [[ "$R" =~ ^[sS]$ ]] || erro "Ajuste o DNS (registro A) e rode o instalador de novo."
+  aviso "O domínio $DOMAIN aponta para '${IP_DOMINIO:-nada}', mas este servidor é $IP_SERVIDOR."
+  aviso "O sistema vai subir, mas o cadeado (HTTPS) só funciona quando o domínio apontar para $IP_SERVIDOR."
+  aviso "Se usa Cloudflare, deixe a nuvem cinza (Somente DNS)."
 fi
 
+# ---------- 5. Portas 80 e 443 ----------
+info "Liberando as portas 80 e 443"
+for svc in apache2 nginx httpd caddy lighttpd; do
+  if systemctl is-active --quiet "$svc" 2>/dev/null; then
+    aviso "Desligando o $svc, que estava ocupando a porta do site."
+    systemctl disable --now "$svc" >/dev/null 2>&1 || true
+  fi
+done
+if ss -ltnpH '( sport = :80 or sport = :443 )' | grep -v docker-proxy | grep -q . && ! docker compose ps -q web 2>/dev/null | grep -q .; then
+  ss -ltnp '( sport = :80 or sport = :443 )' || true
+  erro "Outro programa está usando a porta 80 ou 443 (veja acima). Desligue-o e rode o instalador de novo."
+fi
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
-  ok "Portas 80 e 443 liberadas no firewall"
+  ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ok "Firewall liberado"
 fi
+ok "Portas livres"
 
-info "Ativando a atualização automática (todo dia às 4h)..."
-chmod +x "$(pwd)"/*.sh
+# ---------- 6. Atualização automática ----------
+info "Ativando a atualização automática (todo dia às 4h)"
+chmod +x "$DIR"/*.sh
 cat > /etc/systemd/system/pulsezoom-atualizacao.service <<UNIT
 [Unit]
 Description=Atualizacao automatica do sistema de multiatendimento
@@ -93,8 +150,8 @@ After=docker.service network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=$(pwd)
-ExecStart=/bin/bash $(pwd)/auto-atualizar.sh
+WorkingDirectory=$DIR
+ExecStart=/bin/bash $DIR/auto-atualizar.sh
 StandardOutput=append:/var/log/pulsezoom-atualizacao.log
 StandardError=append:/var/log/pulsezoom-atualizacao.log
 UNIT
@@ -111,15 +168,29 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now pulsezoom-atualizacao.timer >/dev/null
+systemctl enable --now pulsezoom-atualizacao.timer >/dev/null 2>&1 || aviso "Não consegui ativar a atualização automática (o sistema funciona normalmente)."
 ok "Atualização automática ativada"
 
-info "Montando o sistema (a primeira vez leva de 10 a 20 minutos)..."
-docker compose up -d --build
+# ---------- 7. Subir o sistema ----------
+tentar() { local n=1; until "$@"; do [ $n -ge 3 ] && return 1; aviso "Falhou, tentando de novo ($n/3)..."; n=$((n+1)); sleep 10; done; }
+info "Baixando os componentes (banco de dados e servidor web)"
+tentar docker compose pull --quiet mongo web agendador
+info "Preparando o servidor do sistema (de 3 a 8 minutos)"
+tentar docker compose build --pull backend
+info "Ligando o sistema"
+docker compose up -d --remove-orphans
 
-info "Aguardando o sistema ficar no ar..."
+info "Aguardando o sistema responder"
 for _ in $(seq 1 60); do
-  if curl -fsS "https://$DOMAIN/api/branding" >/dev/null 2>&1; then
+  docker compose exec -T backend curl -fsS http://localhost:8001/api/branding >/dev/null 2>&1 && break
+  sleep 5
+done
+docker compose exec -T backend curl -fsS http://localhost:8001/api/branding >/dev/null 2>&1 \
+  || { docker compose logs --tail 40 backend; erro "O sistema não iniciou (veja as mensagens acima)."; }
+ok "Sistema ligado"
+
+for _ in $(seq 1 24); do
+  if curl -fsS --max-time 10 "https://$DOMAIN/api/branding" >/dev/null 2>&1; then
     echo
     ok "Instalação concluída!"
     echo
@@ -131,6 +202,9 @@ for _ in $(seq 1 60); do
   fi
   sleep 10
 done
-echo -e "${AMARELO}O sistema subiu, mas ainda não respondeu em https://$DOMAIN.${NC}"
-echo "Confira se o domínio aponta para este servidor e veja os registros com:"
-echo "  docker compose logs --tail 50 web backend"
+trap - ERR
+echo
+aviso "O sistema está ligado, mas https://$DOMAIN ainda não respondeu."
+echo "Normalmente é o domínio que ainda não aponta para este servidor (${IP_SERVIDOR:-este IP})."
+echo "Quando o DNS atualizar, o cadeado é criado sozinho em alguns minutos. Não precisa reinstalar."
+echo "Para conferir depois: curl -I https://$DOMAIN"

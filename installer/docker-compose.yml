@@ -11,6 +11,7 @@ services:
     build:
       context: .
       dockerfile: backend.Dockerfile
+    image: pulsezoom-backend:local
     restart: unless-stopped
     env_file: .env
     environment:
@@ -25,10 +26,9 @@ services:
     depends_on:
       - mongo
 
+  # The screens come ready-made in frontend/build: nothing is compiled on the server.
   web:
-    build:
-      context: .
-      dockerfile: frontend.Dockerfile
+    image: caddy:2-alpine
     restart: unless-stopped
     ports:
       - "80:80"
@@ -36,6 +36,8 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
     volumes:
+      - ./frontend/build:/srv:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:

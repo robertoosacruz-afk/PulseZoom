@@ -1,12 +1,12 @@
 FROM python:3.11-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libmagic1 ca-certificates curl \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/backend
 COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir --prefer-binary --retries 5 --timeout 60 -r requirements.txt \
  && python -c "from neonize.download import download; download()"
 
 COPY backend/ .

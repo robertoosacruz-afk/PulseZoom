@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from core import db, now_iso
@@ -40,6 +40,27 @@ def download(request: Request):
     if not pkg.exists():
         raise HTTPException(404, "Nenhuma versão publicada")
     return FileResponse(pkg, media_type="application/zip", filename="pulsezoom-instalador.zip")
+
+
+def _origin(request: Request) -> str:
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+    return f"https://{host.split(',')[0].strip()}"
+
+
+@router.get("/instalar", response_class=PlainTextResponse)
+def bootstrap(request: Request):
+    """Public one-line installer; it downloads the package only with a valid installation code."""
+    script = RELEASE_DIR / "bootstrap.sh"
+    if not script.exists():
+        raise HTTPException(404, "Nenhuma versão publicada")
+    return PlainTextResponse(script.read_text().replace("__ORIGEM__", _origin(request)), media_type="text/x-shellscript")
+
+
+def install_command(request: Request) -> str | None:
+    code = RELEASE_DIR / "install-code.txt"
+    if not code.exists():
+        return None
+    return f"curl -fsSL {_origin(request)}/api/releases/instalar | sudo bash -s {code.read_text().strip()}"
 
 
 def _latest() -> dict:
@@ -80,11 +101,11 @@ def admin_router(admin_dep) -> APIRouter:
             raise HTTPException(404)
 
     @r.get("")
-    async def overview():
+    async def overview(request: Request):
         _hosted_only()
         notes = [n async for n in db.release_notes.find({}).sort("_id", -1).limit(50)]
         installs = [i async for i in db.installs.find({}).sort("last_seen", -1)]
-        return {"latest": _latest().get("version"),
+        return {"latest": _latest().get("version"), "install_command": install_command(request),
                 "notes": [{"version": n["_id"], "text": n.get("text", ""), "updated_at": n.get("updated_at")} for n in notes],
                 "installs": [{"id": i["_id"], **{k: i.get(k) for k in ("domain", "brand", "version", "updated_at", "users", "last_seen", "first_seen")}}
                              for i in installs]}

@@ -2,7 +2,7 @@
 
 Este guia mostra, passo a passo, como colocar o sistema de multiatendimento WhatsApp no ar no **seu próprio servidor**. Não é preciso saber programar: você vai copiar e colar alguns comandos.
 
-**Tempo estimado:** de 30 a 40 minutos (a maior parte é espera).
+**Tempo estimado:** de 15 a 30 minutos (a maior parte é espera).
 
 ---
 
@@ -12,7 +12,7 @@ Este guia mostra, passo a passo, como colocar o sistema de multiatendimento What
 |---|---|
 | **Servidor VPS** | Ubuntu 22.04 ou 24.04, com **mínimo de 2 GB de memória** (recomendado 4 GB), 2 núcleos e 40 GB de disco. Exemplos: Hostinger, Contabo, DigitalOcean, Vultr, Hetzner. |
 | **Domínio ou subdomínio** | Por exemplo `atendimento.suaempresa.com.br`. Pode ser um subdomínio de um site que você já tem. |
-| **O arquivo do sistema** | `pulsezoom-instalador.zip`, enviado pelo vendedor (ou um link para baixar). |
+| **O comando de instalação** | Uma linha de comando enviada pelo vendedor. |
 | **Um celular com WhatsApp** | É o número que vai atender os clientes. |
 
 > O servidor precisa ficar ligado 24 horas, porque é ele que mantém o WhatsApp conectado.
@@ -57,53 +57,25 @@ Você está dentro do servidor quando aparecer algo como `root@servidor:~#`.
 
 ---
 
-## Passo 4: Enviar o sistema para o servidor
+## Passo 4: Instalar com um comando
 
-Escolha **uma** das opções.
-
-### Opção A: você tem um link para baixar o arquivo
+No servidor, cole o **comando de instalação** que o vendedor enviou e aperte Enter. Ele é parecido com este:
 
 ```bash
-apt-get update && apt-get install -y unzip wget
-wget -O pulsezoom-instalador.zip "COLE-AQUI-O-LINK-DE-DOWNLOAD"
-unzip pulsezoom-instalador.zip
+curl -fsSL https://pulsezoom.online/api/releases/instalar | sudo bash -s SEU-CODIGO
 ```
 
-### Opção B: o arquivo está no seu computador
+> Para colar no PowerShell ou no Terminal, clique com o **botão direito** do mouse (ou use Ctrl+Shift+V).
 
-Abra **outra** janela do PowerShell/Terminal (no seu computador, não no servidor) e rode, trocando o caminho e o IP:
-
-```bash
-scp C:\Users\SeuUsuario\Downloads\pulsezoom-instalador.zip root@203.0.113.10:/root/
-```
-
-Depois volte para a janela do servidor e rode:
-
-```bash
-apt-get update && apt-get install -y unzip
-unzip pulsezoom-instalador.zip
-```
-
----
-
-## Passo 5: Rodar o instalador
-
-No servidor, rode:
-
-```bash
-cd pulsezoom
-sudo bash instalar.sh
-```
-
-O instalador vai pedir:
+O instalador confere o servidor (sistema, memória, disco e internet) e baixa o sistema **já pronto**, sem montar nada no servidor. Depois ele pede:
 
 1. **Domínio do sistema:** o mesmo do Passo 2 (ex.: `atendimento.suaempresa.com.br`).
 2. **E-mail do administrador:** o seu e-mail.
 3. **Senha do administrador:** mínimo de 8 caracteres. Digite duas vezes (ela não aparece na tela).
 
-O instalador cuida do resto sozinho: instala o Docker, prepara o banco de dados, gera o certificado de segurança (cadeado HTTPS) e liga o sistema.
+O resto é automático: instala o Docker, libera as portas do site, cria memória extra se o servidor tiver pouca, gera o cadeado (HTTPS) e liga o sistema.
 
-> A **primeira instalação leva de 10 a 20 minutos**. Não feche a janela.
+> A instalação leva **de 5 a 15 minutos**. Não feche a janela.
 
 No final, aparece:
 
@@ -112,12 +84,35 @@ No final, aparece:
   Acesse:   https://atendimento.suaempresa.com.br
 ```
 
+**Se aparecer um erro:** o instalador mostra em qual etapa parou. Rode o mesmo comando de novo, porque é seguro repetir e ele continua de onde estava. Se o erro se repetir, veja [Suporte](#suporte).
+
+### Instalação sem internet de download (só se o suporte pedir)
+Se recebeu o arquivo `pulsezoom-instalador.zip`, envie para o servidor e rode:
+
+```bash
+apt-get update && apt-get install -y unzip
+unzip -o pulsezoom-instalador.zip -d /opt
+sudo bash /opt/pulsezoom/instalar.sh
+```
+
+Para enviar o arquivo do seu computador, use (no seu computador, trocando o caminho e o IP):
+
+```bash
+scp C:\Users\SeuUsuario\Downloads\pulsezoom-instalador.zip root@203.0.113.10:/root/
+```
+
+---
+
+## Passo 5: Se o site ainda não abrir
+
+Se a instalação terminar com "o sistema está ligado, mas o endereço ainda não respondeu", quase sempre o domínio ainda não aponta para o servidor (Passo 2). Quando o DNS atualizar, o cadeado é criado sozinho em alguns minutos. **Não precisa reinstalar.**
+
 ---
 
 ## Passo 6: Primeiro acesso
 
 1. Abra o endereço no navegador (computador ou celular).
-2. Entre com o **e-mail e a senha de administrador** do Passo 5.
+2. Entre com o **e-mail e a senha de administrador** do Passo 4.
 3. No menu **Configurações**, em **Marca do sistema**, coloque o **nome e a logo da sua empresa**. Eles aparecem na tela de login, no menu e na assinatura das mensagens do WhatsApp.
 
 ---
@@ -163,7 +158,7 @@ Há dois jeitos de cadastrar:
 - Para copiar o banco de dados inteiro para o servidor, rode:
 
 ```bash
-cd ~/pulsezoom
+cd /opt/pulsezoom
 mkdir -p copias
 docker compose exec -T mongo mongodump --archive --gzip --db pulsezoom > copias/banco-$(date +%F).gz
 ```
@@ -173,24 +168,17 @@ O sistema se **atualiza sozinho todo dia de madrugada (por volta das 4h)**, semp
 
 | O que fazer | Comando |
 |---|---|
-| Ver a versão instalada | `cat ~/pulsezoom/VERSION` |
+| Ver a versão instalada | `cat /opt/pulsezoom/VERSION` |
 | Ver o histórico de atualizações | `tail -n 30 /var/log/pulsezoom-atualizacao.log` |
-| Atualizar agora, sem esperar a madrugada | `sudo bash ~/pulsezoom/auto-atualizar.sh` |
+| Atualizar agora, sem esperar a madrugada | `sudo bash /opt/pulsezoom/auto-atualizar.sh` |
 
 ### Atualizar manualmente com um arquivo novo
 Só use isto se o suporte pedir.
-1. Envie o novo `pulsezoom-instalador.zip` para o servidor (Passo 4).
-2. Rode:
-
-```bash
-unzip -o pulsezoom-instalador.zip
-cd pulsezoom
-sudo bash atualizar.sh
-```
+Rode de novo o comando de instalação (Passo 4). Ele baixa a versão mais nova e mantém tudo o que já existe.
 
 Seus dados, senhas e a conexão do WhatsApp são mantidos. O script faz um backup do banco antes de atualizar.
 
-### Comandos úteis (rode dentro da pasta `pulsezoom`)
+### Comandos úteis (rode antes: `cd /opt/pulsezoom`)
 
 | O que fazer | Comando |
 |---|---|
@@ -208,9 +196,11 @@ Seus dados, senhas e a conexão do WhatsApp são mantidos. O script faz um backu
 
 | Problema | Solução |
 |---|---|
-| **"O domínio aponta para outro IP"** durante a instalação | O DNS ainda não atualizou ou foi configurado errado. Confira o Passo 2, espere alguns minutos e rode `sudo bash instalar.sh` de novo. |
+| **"O domínio aponta para outro IP"** durante a instalação | O DNS ainda não atualizou ou foi configurado errado. Confira o Passo 2, espere alguns minutos e rode o comando de instalação de novo. |
 | **O site não abre ou não tem cadeado** | Confira se o domínio aponta para o servidor e se as portas 80 e 443 estão liberadas no painel do provedor (firewall). Depois rode `docker compose restart web`. |
-| **A instalação parou com "Killed" ou falta de memória** | O servidor tem pouca memória. Rode `sudo bash instalar.sh` de novo, porque o instalador cria memória extra (swap). Se continuar, aumente a VPS para 4 GB. |
+| **A instalação parou com "Killed" ou falta de memória** | O servidor tem pouca memória. Rode o comando de instalação de novo, porque o instalador cria memória extra (swap). Se continuar, aumente a VPS para 4 GB. |
+| **"Outro programa está usando a porta 80 ou 443"** | O servidor veio com um painel ou site instalado. Use uma VPS com Ubuntu limpo, ou peça ao provedor para remover o painel. |
+| **"Docker não iniciou"** | Reinicie o servidor com `reboot`, entre de novo e rode o comando de instalação. |
 | **O QR Code não aparece** | Rode `docker compose restart backend`, espere 1 minuto e atualize a página **Conexão**. |
 | **O WhatsApp desconectou** | Abra **Conexão** e escaneie o QR Code de novo. |
 | **Esqueci a senha do administrador** | Rode o comando abaixo, trocando o e-mail e a nova senha. |
@@ -218,7 +208,7 @@ Seus dados, senhas e a conexão do WhatsApp são mantidos. O script faz um backu
 Para redefinir a senha do administrador pelo servidor:
 
 ```bash
-cd ~/pulsezoom
+cd /opt/pulsezoom
 docker compose exec backend python -c "
 import asyncio, bcrypt
 from core import db
@@ -233,7 +223,12 @@ asyncio.run(main())
 
 ## Suporte
 
-Se algo não funcionar, envie para o suporte:
-1. uma foto da tela com o erro;
-2. o resultado do comando `docker compose ps`;
-3. o resultado do comando `docker compose logs --tail 100 backend`.
+Se algo não funcionar, rode no servidor:
+
+```bash
+sudo bash /opt/pulsezoom/diagnostico.sh
+```
+
+Ele cria um arquivo com tudo o que o suporte precisa (sem senhas). Envie esse arquivo, ou o conteúdo que aparece com o comando `cat` mostrado no final, junto com uma foto da tela do erro.
+
+O registro completo da instalação fica em `/var/log/pulsezoom-instalacao.log`.

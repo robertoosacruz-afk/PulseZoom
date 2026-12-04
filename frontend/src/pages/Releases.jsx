@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import dayjs from "dayjs";
-import { Loader2, Save, Server, FileText, RefreshCw } from "lucide-react";
+import { Loader2, Save, Server, FileText, RefreshCw, Terminal, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -62,6 +62,20 @@ function InstallRow({ i, latest }) {
   );
 }
 
+function InstallCommand({ command }) {
+  const copy = () => navigator.clipboard.writeText(command).then(() => toast.success("Comando copiado"));
+  return (
+    <section data-testid="install-command-card" className="bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-4 sm:p-6">
+      <h2 className="text-base font-semibold flex items-center gap-2"><Terminal className="h-4 w-4 text-emerald-400" /> Comando de instalação</h2>
+      <p className="text-xs text-slate-400 mt-1">Envie para o cliente. Ele cola no servidor (VPS) e o sistema é baixado já pronto e instalado.</p>
+      <div className="mt-4 flex gap-2 items-stretch">
+        <code data-testid="install-command" className="flex-1 min-w-0 overflow-x-auto whitespace-nowrap rounded-lg bg-[#0A0D14] border border-white/[0.06] px-3 py-2.5 text-xs text-emerald-200 font-mono">{command}</code>
+        <Button data-testid="install-command-copy" onClick={copy} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Copy className="h-4 w-4 sm:mr-2" /><span className="hidden sm:inline">Copiar</span></Button>
+      </div>
+    </section>
+  );
+}
+
 // Seller's panel (hosted app only): published version, release notes and every client install.
 export default function Releases() {
   const [data, setData] = useState(null);
@@ -80,6 +94,7 @@ export default function Releases() {
           </div>
           <Button data-testid="releases-refresh" variant="outline" onClick={load} className="bg-transparent border-white/[0.08]"><RefreshCw className="h-4 w-4 mr-2" /> Atualizar</Button>
         </div>
+        {data.install_command && <InstallCommand command={data.install_command} />}
         {data.latest && <NotesEditor latest={data.latest} notes={data.notes} onSaved={load} />}
         <section data-testid="installs-list" className="bg-[#111622]/90 border border-white/[0.08] rounded-2xl overflow-hidden">
           <div className="px-4 py-4 flex items-center gap-2 border-b border-white/[0.06]">
