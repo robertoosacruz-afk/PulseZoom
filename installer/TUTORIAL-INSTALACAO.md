@@ -57,7 +57,19 @@ Você está dentro do servidor quando aparecer algo como `root@servidor:~#`.
 
 ---
 
-## Passo 4: Instalar com um comando
+## Passo 4: Testar o servidor (opcional, recomendado)
+
+O vendedor envia dois comandos com o **seu código de instalação** (ex.: `PZ-ABCD-EFGH-JKLM-NPQR`). Primeiro, cole o comando de **teste** no servidor:
+
+```bash
+curl -fsSL https://pulsezoom.online/api/releases/verificar | sudo bash -s SEU-CODIGO
+```
+
+Ele não instala nada: só confere o sistema, a memória, o disco, a internet, as portas e se há algum painel instalado. Depois mostra **APROVADO**, **APROVADO COM AVISOS** ou **REPROVADO**, com o motivo de cada item. O resultado também chega ao vendedor, que pode ajudar a resolver o que faltar.
+
+---
+
+## Passo 4.1: Instalar com um comando
 
 No servidor, cole o **comando de instalação** que o vendedor enviou e aperte Enter. Ele é parecido com este:
 

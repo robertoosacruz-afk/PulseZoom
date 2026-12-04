@@ -9,16 +9,24 @@ LOG=/var/log/pulsezoom-instalacao.log
 ETAPA="início"
 
 VERDE='\033[1;32m'; AMARELO='\033[1;33m'; VERMELHO='\033[1;31m'; NC='\033[0m'
+CODIGO=$(grep '^UPDATE_TOKEN=' atualizacao.conf 2>/dev/null | cut -d= -f2- || true)
+ORIGEM=$(grep '^UPDATE_URL=' atualizacao.conf 2>/dev/null | cut -d= -f2- || true)
+# Tells the seller's panel how the installation is going (never stops the installer).
+relatar() {
+  [ -n "$CODIGO" ] && [ -n "$ORIGEM" ] && command -v curl >/dev/null || return 0
+  local d; d=$(printf '{"stage":"%s","status":"%s","domain":"%s"}' "$(echo "$1" | tr -d '"\\')" "$2" "${DOMAIN:-}")
+  curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $CODIGO" -H 'Content-Type: application/json' -d "$d" "$ORIGEM/api/releases/report" >/dev/null 2>&1 || true
+}
 ok()    { echo -e "${VERDE}✔ $*${NC}"; }
-info()  { ETAPA="$*"; echo -e "\n${AMARELO}➜ $*${NC}"; }
+info()  { ETAPA="$*"; echo -e "\n${AMARELO}➜ $*${NC}"; relatar "$*" running; }
 aviso() { echo -e "${AMARELO}! $*${NC}"; }
-erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; exit 1; }
+erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; relatar "$ETAPA: $*" failed; exit 1; }
 pergunta() { local v; read -r -p "$1" v < /dev/tty; echo "$v"; }
 senha()    { local v; read -r -s -p "$1" v < /dev/tty; echo >&2; echo "$v"; }
 
 [ "$(id -u)" -eq 0 ] || erro "Rode como administrador: sudo bash instalar.sh"
 touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
-trap 'echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
+trap 'relatar "$ETAPA" failed; echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
 
 echo -e "${VERDE}=============================================="
 echo "   Instalação do Sistema de Multiatendimento  "
@@ -38,6 +46,9 @@ ok "Memória: ${MEM_MB} MB"
 curl -fsS --max-time 15 https://registry-1.docker.io/v2/ -o /dev/null 2>/dev/null || curl -fsS --max-time 15 -I https://www.google.com -o /dev/null \
   || erro "O servidor está sem internet (ou bloqueando conexões de saída). Verifique com o provedor."
 ok "Internet funcionando"
+if [ -n "$CODIGO" ] && [ -f verificar.sh ]; then
+  FONTE=instalar ORIGEM_OVERRIDE="$ORIGEM" bash verificar.sh "$CODIGO" | sed -n '3,20p' || true
+fi
 
 # ---------- 2. Ferramentas e memória extra ----------
 info "Esperando outras instalações do sistema terminarem"
@@ -198,11 +209,13 @@ for _ in $(seq 1 24); do
     echo "  Login:    o e-mail e a senha de administrador que você digitou"
     echo
     echo "  Próximo passo: menu Conexão > escaneie o QR Code com o WhatsApp."
+    relatar "Instalação concluída" done
     exit 0
   fi
   sleep 10
 done
 trap - ERR
+relatar "Sistema ligado, aguardando o domínio apontar para o servidor" done
 echo
 aviso "O sistema está ligado, mas https://$DOMAIN ainda não respondeu."
 echo "Normalmente é o domínio que ainda não aponta para este servidor (${IP_SERVIDOR:-este IP})."

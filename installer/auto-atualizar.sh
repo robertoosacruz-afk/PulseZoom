@@ -7,6 +7,7 @@ source ./atualizacao.conf
 LOCAL=$(cat VERSION 2>/dev/null || echo "nenhuma")
 log() { echo "[$(date '+%F %T')] $*"; }
 
+[ -n "${UPDATE_TOKEN:-}" ] || { log "Sem código de instalação em atualizacao.conf; atualização automática desligada."; exit 0; }
 INFO=$(curl -fsS --max-time 60 -H "Authorization: Bearer $UPDATE_TOKEN" "$UPDATE_URL/api/releases/latest") || { log "Servidor de atualizações indisponível, tento amanhã."; exit 0; }
 REMOTA=$(echo "$INFO" | python3 -c "import sys,json;print(json.load(sys.stdin)['version'])")
 HASH=$(echo "$INFO" | python3 -c "import sys,json;print(json.load(sys.stdin)['sha256'])")
@@ -21,7 +22,7 @@ command -v rsync >/dev/null || apt-get install -y -qq rsync >/dev/null
 unzip -q "$TMP/pacote.zip" -d "$TMP"
 
 # Os dados (banco, arquivos, WhatsApp) ficam nos volumes do Docker; aqui só troca o programa.
-rsync -a --delete --exclude '.env' --exclude 'copias/' "$TMP/pulsezoom/" "$DIR/"
+rsync -a --delete --exclude '.env' --exclude 'copias/' --exclude 'atualizacao.conf' --exclude 'backend/atualizacao.conf' "$TMP/pulsezoom/" "$DIR/"
 chmod +x "$DIR"/*.sh
 bash "$DIR/atualizar.sh"
 log "Atualizado para a versão $REMOTA."

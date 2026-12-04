@@ -1594,6 +1594,7 @@ async def seed_demo():
 
 INDEXES: dict[str, list[IndexModel]] = {
     "sessions": [IndexModel([("token", ASCENDING)], unique=True, name="token_unique")],
+    "install_codes": [IndexModel([("code", ASCENDING)], unique=True, name="install_code_unique")],
     "events": [IndexModel([("expire_at", ASCENDING)], name="events_ttl", expireAfterSeconds=0),
                IndexModel([("ts", ASCENDING)], name="events_ts")],
     "upload_chunks": [IndexModel([("created_at", ASCENDING)], name="chunks_ttl", expireAfterSeconds=86400),

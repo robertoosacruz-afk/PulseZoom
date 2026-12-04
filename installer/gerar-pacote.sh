@@ -7,11 +7,12 @@ mkdir -p "$PKG" "$OUT"
 
 rsync -a --exclude '__pycache__' --exclude 'tests' --exclude 'data' --exclude '.env' --exclude 'pytest.ini' --exclude 'release' \
   "$ROOT/backend/" "$PKG/backend/"
-cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,diagnostico.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
+cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,diagnostico.sh,verificar.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
 VERSION="$(date -u +%Y.%m.%d-%H%M)"
 echo "$VERSION" > "$PKG/VERSION"
 TOKEN="$(cat "$ROOT/installer/update-token.txt")"
-printf 'UPDATE_URL=%s\nUPDATE_TOKEN=%s\n' "${UPDATE_URL:-https://pulsezoom.online}" "$TOKEN" > "$PKG/atualizacao.conf"
+# The client's own code is written here by the one-line installer (bootstrap.sh).
+printf 'UPDATE_URL=%s\nUPDATE_TOKEN=\n' "${UPDATE_URL:-https://pulsezoom.online}" > "$PKG/atualizacao.conf"
 cp "$PKG/VERSION" "$PKG/atualizacao.conf" "$PKG/backend/"
 chmod +x "$PKG/"*.sh
 
@@ -55,8 +56,8 @@ rm -f "$OUT/pulsezoom-instalador.zip"
 # Published with the hosted app: client servers download it at 4am (see backend/releases.py).
 REL="$ROOT/backend/release"; mkdir -p "$REL"
 cp "$OUT/pulsezoom-instalador.zip" "$REL/"
-printf '%s' "$TOKEN" > "$REL/install-code.txt"
-cp "$ROOT/installer/bootstrap.sh" "$REL/bootstrap.sh"
+rm -f "$REL/install-code.txt"
+cp "$ROOT/installer/bootstrap.sh" "$ROOT/installer/verificar.sh" "$REL/"
 printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1 > "$REL/token.sha256"
 printf '{"version": "%s", "sha256": "%s"}\n' "$VERSION" "$(sha256sum "$REL/pulsezoom-instalador.zip" | cut -d' ' -f1)" > "$REL/version.json"
 echo "Pacote gerado: $OUT/pulsezoom-instalador.zip ($(du -h "$OUT/pulsezoom-instalador.zip" | cut -f1)) - versão $VERSION"

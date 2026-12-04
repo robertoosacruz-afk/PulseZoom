@@ -1,45 +1,49 @@
-"""Hosted side of self-hosted auto-updates: client servers fetch the newest installer package from here."""
+"""Hosted side of self-hosted installs: per-client installation codes, package download, VPS checks and check-ins."""
 
 import hashlib
 import hmac
 import json
+import secrets
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from core import db, now_iso
+from core import db, new_id, now_iso
 from local_auth import local_mode
+from vps_check import VpsReport, evaluate
 
 RELEASE_DIR = Path(__file__).parent / "release"
 router = APIRouter(prefix="/api/releases")
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
-def _check(request: Request) -> None:
+def _token(request: Request) -> str:
     auth = request.headers.get("authorization", "")
-    token = auth[7:] if auth.lower().startswith("bearer ") else ""
-    expected = (RELEASE_DIR / "token.sha256").read_text().strip() if (RELEASE_DIR / "token.sha256").exists() else ""
-    if not (token and expected and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), expected)):
+    return auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+
+
+async def _auth(request: Request) -> dict | None:
+    """Returns the client's code record; None for the legacy shared token (installs made before per-client codes)."""
+    token = _token(request)
+    if not token:
         raise HTTPException(401, "unauthorized")
+    code = await db.install_codes.find_one({"code": token})
+    if code:
+        if not code.get("active", True):
+            raise HTTPException(403, "Código de instalação desativado")
+        await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"last_used_at": now_iso()}})
+        return code
+    legacy = RELEASE_DIR / "token.sha256"
+    if legacy.exists() and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), legacy.read_text().strip()):
+        return None
+    raise HTTPException(401, "Código de instalação inválido")
 
 
-@router.get("/latest")
-def latest(request: Request):
-    _check(request)
+def _latest() -> dict:
     meta = RELEASE_DIR / "version.json"
-    if not meta.exists():
-        raise HTTPException(404, "Nenhuma versão publicada")
-    return json.loads(meta.read_text())
-
-
-@router.get("/download")
-def download(request: Request):
-    _check(request)
-    pkg = RELEASE_DIR / "pulsezoom-instalador.zip"
-    if not pkg.exists():
-        raise HTTPException(404, "Nenhuma versão publicada")
-    return FileResponse(pkg, media_type="application/zip", filename="pulsezoom-instalador.zip")
+    return json.loads(meta.read_text()) if meta.exists() else {}
 
 
 def _origin(request: Request) -> str:
@@ -47,25 +51,79 @@ def _origin(request: Request) -> str:
     return f"https://{host.split(',')[0].strip()}"
 
 
+def _script(request: Request, name: str) -> PlainTextResponse:
+    f = RELEASE_DIR / name
+    if not f.exists():
+        raise HTTPException(404, "Nenhuma versão publicada")
+    return PlainTextResponse(f.read_text().replace("__ORIGEM__", _origin(request)), media_type="text/x-shellscript")
+
+
+@router.get("/latest")
+async def latest(request: Request):
+    await _auth(request)
+    if not _latest():
+        raise HTTPException(404, "Nenhuma versão publicada")
+    return _latest()
+
+
+@router.get("/download")
+async def download(request: Request):
+    await _auth(request)
+    pkg = RELEASE_DIR / "pulsezoom-instalador.zip"
+    if not pkg.exists():
+        raise HTTPException(404, "Nenhuma versão publicada")
+    return FileResponse(pkg, media_type="application/zip", filename="pulsezoom-instalador.zip")
+
+
 @router.get("/instalar", response_class=PlainTextResponse)
 def bootstrap(request: Request):
     """Public one-line installer; it downloads the package only with a valid installation code."""
-    script = RELEASE_DIR / "bootstrap.sh"
-    if not script.exists():
-        raise HTTPException(404, "Nenhuma versão publicada")
-    return PlainTextResponse(script.read_text().replace("__ORIGEM__", _origin(request)), media_type="text/x-shellscript")
+    return _script(request, "bootstrap.sh")
 
 
-def install_command(request: Request) -> str | None:
-    code = RELEASE_DIR / "install-code.txt"
-    if not code.exists():
-        return None
-    return f"curl -fsSL {_origin(request)}/api/releases/instalar | sudo bash -s {code.read_text().strip()}"
+@router.get("/verificar", response_class=PlainTextResponse)
+def verify_script(request: Request):
+    """Public one-line VPS check; the result shows up in the seller's panel."""
+    return _script(request, "verificar.sh")
 
 
-def _latest() -> dict:
-    meta = RELEASE_DIR / "version.json"
-    return json.loads(meta.read_text()) if meta.exists() else {}
+ICONS = {"ok": "[OK]   ", "warn": "[ATENÇÃO]", "fail": "[FALHA]"}
+VERDICT = {"ok": "APROVADO: o servidor atende a todos os requisitos.",
+           "warn": "APROVADO COM AVISOS: dá para instalar, veja os pontos de atenção.",
+           "fail": "REPROVADO: corrija os itens com FALHA antes de instalar."}
+
+
+def _as_text(result: dict) -> str:
+    lines = ["", "Resultado da verificação do servidor:", ""]
+    for c in result["checks"]:
+        lines.append(f"{ICONS[c['status']]} {c['label']}: {c['value']}" + (f"  ({c['tip']})" if c["tip"] else ""))
+    return "\n".join(lines + ["", VERDICT[result["overall"]], "O resultado também aparece no painel do vendedor.", ""])
+
+
+@router.post("/precheck")
+async def precheck(body: VpsReport, request: Request, text: bool = False):
+    code = await _auth(request)
+    result = {**evaluate(body), "at": now_iso(), "source": body.source, "ip": body.ip}
+    if code:
+        await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"precheck": result}})
+    if text:
+        return PlainTextResponse(VERDICT[result["overall"]].split(":")[0] + "\n" + _as_text(result))
+    return result
+
+
+class StageIn(BaseModel):
+    stage: str = Field(max_length=120)
+    status: str = Field(pattern="^(running|failed|done)$")
+    domain: str = Field("", max_length=200)
+
+
+@router.post("/report")
+async def report(body: StageIn, request: Request):
+    """Installer progress, so the seller sees where an installation stopped."""
+    code = await _auth(request)
+    if code:
+        await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_status": {**body.model_dump(), "at": now_iso()}}})
+    return {"ok": True}
 
 
 class Checkin(BaseModel):
@@ -79,10 +137,12 @@ class Checkin(BaseModel):
 
 @router.post("/heartbeat")
 async def heartbeat(body: Checkin, request: Request):
-    """Daily check-in from each client server; answers with the notes of the version it runs."""
-    _check(request)
-    doc = body.model_dump()
-    doc["last_seen"] = now_iso()
+    """Check-in from each client server; answers with the notes of the version it runs."""
+    code = await _auth(request)
+    doc = {**body.model_dump(), "last_seen": now_iso()}
+    if code:
+        doc["code_id"] = code["_id"]
+        await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_id": body.install_id, "domain": body.domain}})
     await db.installs.update_one({"_id": body.install_id}, {"$set": doc, "$setOnInsert": {"first_seen": now_iso()}}, upsert=True)
     note = await db.release_notes.find_one({"_id": body.version or ""}) or {}
     return {"notes": note.get("text", ""), "latest": _latest().get("version")}
@@ -92,8 +152,29 @@ class NoteIn(BaseModel):
     text: str = Field(max_length=5000)
 
 
+class CodeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class CodeEdit(BaseModel):
+    active: bool
+
+
+def _new_code() -> str:
+    raw = "".join(secrets.choice(ALPHABET) for _ in range(16))
+    return "PZ-" + "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+
+def _code_out(c: dict, origin: str) -> dict:
+    return {"id": c["_id"], "name": c["name"], "code": c["code"], "active": c.get("active", True),
+            "created_at": c.get("created_at"), "last_used_at": c.get("last_used_at"), "install_id": c.get("install_id"),
+            "domain": c.get("domain"), "precheck": c.get("precheck"), "install_status": c.get("install_status"),
+            "install_command": f"curl -fsSL {origin}/api/releases/instalar | sudo bash -s {c['code']}",
+            "check_command": f"curl -fsSL {origin}/api/releases/verificar | sudo bash -s {c['code']}"}
+
+
 def admin_router(admin_dep) -> APIRouter:
-    """The seller's panel on the hosted app: versions, notes and who runs what."""
+    """The seller's panel on the hosted app: client codes, versions, notes and who runs what."""
     r = APIRouter(prefix="/api/releases/admin", dependencies=[Depends(admin_dep)])
 
     def _hosted_only():
@@ -105,10 +186,29 @@ def admin_router(admin_dep) -> APIRouter:
         _hosted_only()
         notes = [n async for n in db.release_notes.find({}).sort("_id", -1).limit(50)]
         installs = [i async for i in db.installs.find({}).sort("last_seen", -1)]
-        return {"latest": _latest().get("version"), "install_command": install_command(request),
+        codes = [c async for c in db.install_codes.find({}).sort("created_at", -1)]
+        names = {c["_id"]: c["name"] for c in codes}
+        return {"latest": _latest().get("version"),
+                "codes": [_code_out(c, _origin(request)) for c in codes],
                 "notes": [{"version": n["_id"], "text": n.get("text", ""), "updated_at": n.get("updated_at")} for n in notes],
-                "installs": [{"id": i["_id"], **{k: i.get(k) for k in ("domain", "brand", "version", "updated_at", "users", "last_seen", "first_seen")}}
+                "installs": [{"id": i["_id"], "client": names.get(i.get("code_id")),
+                              **{k: i.get(k) for k in ("domain", "brand", "version", "updated_at", "users", "last_seen", "first_seen")}}
                              for i in installs]}
+
+    @r.post("/codes")
+    async def create_code(body: CodeIn, request: Request):
+        _hosted_only()
+        doc = {"_id": new_id(), "name": body.name.strip(), "code": _new_code(), "active": True, "created_at": now_iso()}
+        await db.install_codes.insert_one(doc)
+        return _code_out(doc, _origin(request))
+
+    @r.patch("/codes/{code_id}")
+    async def edit_code(code_id: str, body: CodeEdit):
+        _hosted_only()
+        res = await db.install_codes.update_one({"_id": code_id}, {"$set": {"active": body.active, "updated_at": now_iso()}})
+        if not res.matched_count:
+            raise HTTPException(404, "Código não encontrado")
+        return {"ok": True}
 
     @r.put("/notes/{version}")
     async def save_note(version: str, body: NoteIn):
