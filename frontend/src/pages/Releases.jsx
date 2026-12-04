@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { fmtDate } from "@/components/VersionCard";
-import { ClientCodes } from "@/components/ClientCodes";
+import { ClientCodes, StaleAlertSettings } from "@/components/ClientCodes";
 
 const stale = (d) => !d || dayjs().diff(dayjs(d), "hour") > 48;
 
@@ -82,6 +82,7 @@ export default function Releases() {
           <Button data-testid="releases-refresh" variant="outline" onClick={load} className="bg-transparent border-white/[0.08]"><RefreshCw className="h-4 w-4 mr-2" /> Atualizar</Button>
         </div>
         <ClientCodes codes={data.codes || []} onChange={load} />
+        <StaleAlertSettings />
         {data.latest && <NotesEditor latest={data.latest} notes={data.notes} onSaved={load} />}
         <section data-testid="installs-list" className="bg-[#111622]/90 border border-white/[0.08] rounded-2xl overflow-hidden">
           <div className="px-4 py-4 flex items-center gap-2 border-b border-white/[0.06]">

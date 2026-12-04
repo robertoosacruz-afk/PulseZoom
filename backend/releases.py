@@ -4,6 +4,8 @@ import hashlib
 import hmac
 import json
 import secrets
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,6 +19,16 @@ from vps_check import VpsReport, evaluate
 RELEASE_DIR = Path(__file__).parent / "release"
 router = APIRouter(prefix="/api/releases")
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+TZ = ZoneInfo("America/Sao_Paulo")
+
+
+def today() -> str:
+    return datetime.now(TZ).date().isoformat()
+
+
+def expired(code: dict) -> bool:
+    """A code is valid through the whole expiry day (São Paulo time)."""
+    return bool(code.get("expires_at")) and code["expires_at"] < today()
 
 
 def _token(request: Request) -> str:
@@ -33,6 +45,8 @@ async def _auth(request: Request) -> dict | None:
     if code:
         if not code.get("active", True):
             raise HTTPException(403, "Código de instalação desativado")
+        if expired(code):
+            raise HTTPException(403, "Código de instalação vencido")
         await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"last_used_at": now_iso()}})
         return code
     legacy = RELEASE_DIR / "token.sha256"
@@ -46,7 +60,7 @@ def _latest() -> dict:
     return json.loads(meta.read_text()) if meta.exists() else {}
 
 
-def _origin(request: Request) -> str:
+def releases_origin(request: Request) -> str:
     host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
     return f"https://{host.split(',')[0].strip()}"
 
@@ -55,7 +69,7 @@ def _script(request: Request, name: str) -> PlainTextResponse:
     f = RELEASE_DIR / name
     if not f.exists():
         raise HTTPException(404, "Nenhuma versão publicada")
-    return PlainTextResponse(f.read_text().replace("__ORIGEM__", _origin(request)), media_type="text/x-shellscript")
+    return PlainTextResponse(f.read_text().replace("__ORIGEM__", releases_origin(request)), media_type="text/x-shellscript")
 
 
 @router.get("/latest")
@@ -152,12 +166,19 @@ class NoteIn(BaseModel):
     text: str = Field(max_length=5000)
 
 
+DATE = r"^\d{4}-\d{2}-\d{2}$"
+
+
 class CodeIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    expires_at: str | None = Field(None, pattern=DATE)
+    phone: str = Field("", max_length=30)
 
 
 class CodeEdit(BaseModel):
-    active: bool
+    active: bool | None = None
+    expires_at: str | None = Field(None, pattern=f"({DATE[1:-1]})?")
+    phone: str | None = Field(None, max_length=30)
 
 
 def _new_code() -> str:
@@ -167,10 +188,28 @@ def _new_code() -> str:
 
 def _code_out(c: dict, origin: str) -> dict:
     return {"id": c["_id"], "name": c["name"], "code": c["code"], "active": c.get("active", True),
+            "expires_at": c.get("expires_at"), "expired": expired(c), "phone": c.get("phone", ""), "sent_at": c.get("sent_at"),
             "created_at": c.get("created_at"), "last_used_at": c.get("last_used_at"), "install_id": c.get("install_id"),
             "domain": c.get("domain"), "precheck": c.get("precheck"), "install_status": c.get("install_status"),
             "install_command": f"curl -fsSL {origin}/api/releases/instalar | sudo bash -s {c['code']}",
             "check_command": f"curl -fsSL {origin}/api/releases/verificar | sudo bash -s {c['code']}"}
+
+
+def client_message(c: dict, origin: str) -> str:
+    out = _code_out(c, origin)
+    until = f"\nValidade do código: até {datetime.fromisoformat(c['expires_at']).strftime('%d/%m/%Y')}." if c.get("expires_at") else ""
+    return (f"Olá, {c['name']}! Seguem os comandos para instalar o sistema de atendimento no seu servidor (VPS).\n\n"
+            f"*1. Testar o servidor* (opcional, não instala nada):\n```{out['check_command']}```\n\n"
+            f"*2. Instalar:*\n```{out['install_command']}```\n\n"
+            "Entre no servidor como administrador, cole um comando por vez e aperte Enter. "
+            f"Seu código de instalação: {c['code']}{until}")
+
+
+STALE_HOURS = 48
+
+
+class ResellerSettings(BaseModel):
+    alert_phone: str = Field("", max_length=30)
 
 
 def admin_router(admin_dep) -> APIRouter:
@@ -189,7 +228,7 @@ def admin_router(admin_dep) -> APIRouter:
         codes = [c async for c in db.install_codes.find({}).sort("created_at", -1)]
         names = {c["_id"]: c["name"] for c in codes}
         return {"latest": _latest().get("version"),
-                "codes": [_code_out(c, _origin(request)) for c in codes],
+                "codes": [_code_out(c, releases_origin(request)) for c in codes],
                 "notes": [{"version": n["_id"], "text": n.get("text", ""), "updated_at": n.get("updated_at")} for n in notes],
                 "installs": [{"id": i["_id"], "client": names.get(i.get("code_id")),
                               **{k: i.get(k) for k in ("domain", "brand", "version", "updated_at", "users", "last_seen", "first_seen")}}
@@ -198,17 +237,33 @@ def admin_router(admin_dep) -> APIRouter:
     @r.post("/codes")
     async def create_code(body: CodeIn, request: Request):
         _hosted_only()
-        doc = {"_id": new_id(), "name": body.name.strip(), "code": _new_code(), "active": True, "created_at": now_iso()}
+        doc = {"_id": new_id(), "name": body.name.strip(), "code": _new_code(), "active": True, "created_at": now_iso(),
+               "expires_at": body.expires_at, "phone": body.phone.strip()}
         await db.install_codes.insert_one(doc)
-        return _code_out(doc, _origin(request))
+        return _code_out(doc, releases_origin(request))
 
     @r.patch("/codes/{code_id}")
     async def edit_code(code_id: str, body: CodeEdit):
         _hosted_only()
-        res = await db.install_codes.update_one({"_id": code_id}, {"$set": {"active": body.active, "updated_at": now_iso()}})
+        patch = {k: v for k, v in body.model_dump().items() if v is not None}
+        if patch.get("expires_at") == "":
+            patch["expires_at"] = None
+        res = await db.install_codes.update_one({"_id": code_id}, {"$set": {**patch, "updated_at": now_iso()}})
         if not res.matched_count:
             raise HTTPException(404, "Código não encontrado")
         return {"ok": True}
+
+    @r.get("/settings")
+    async def get_settings():
+        _hosted_only()
+        doc = await db.settings.find_one({"_id": "reseller"}) or {}
+        return {"alert_phone": doc.get("alert_phone", "")}
+
+    @r.put("/settings")
+    async def put_settings(body: ResellerSettings):
+        _hosted_only()
+        await db.settings.update_one({"_id": "reseller"}, {"$set": {"alert_phone": body.alert_phone.strip()}}, upsert=True)
+        return {"alert_phone": body.alert_phone.strip()}
 
     @r.put("/notes/{version}")
     async def save_note(version: str, body: NoteIn):

@@ -36,7 +36,7 @@ from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from local_auth import PasswordIn, check_strength, hash_password, local_mode, router as local_auth_router, seed_admin
 import branding
-from releases import admin_router as releases_admin_router, router as releases_router
+from releases import STALE_HOURS, releases_origin, admin_router as releases_admin_router, client_message, router as releases_router
 import system
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
@@ -1256,6 +1256,64 @@ async def refresh_avatar(conv_id: str, user=Depends(approved_user)):
     return {"ok": True}
 
 
+class SendCodeBody(BaseModel):
+    phone: str = Field(min_length=8, max_length=30)
+
+
+@api.post("/releases/admin/codes/{code_id}/send")
+async def send_install_code(code_id: str, body: SendCodeBody, request: Request, admin=Depends(admin_user)):
+    """Sends the client's VPS test + install commands to their WhatsApp; the chat shows up in the inbox."""
+    if local_mode():
+        raise HTTPException(404)
+    code = await db.install_codes.find_one({"_id": code_id})
+    if not code:
+        raise HTTPException(404, "Código não encontrado")
+    digits = intl_digits(body.phone)
+    if len(digits) < 10:
+        raise HTTPException(400, "Número de WhatsApp inválido")
+    await db.install_codes.update_one({"_id": code_id}, {"$set": {"phone": body.phone.strip()}})
+    chat = await _open_chat(digits, code["name"], admin)
+    conv = await get_conv_or_404(chat["id"])
+    msg = await _deliver_text(conv, admin, client_message(code, releases_origin(request)), {}, {})
+    await db.install_codes.update_one({"_id": code_id}, {"$set": {"sent_at": now_iso()}})
+    return {"conversation_id": chat["id"], "message": msg}
+
+
+async def alert_stale_installs() -> None:
+    """Hosted app only: one WhatsApp alert to the seller per server that stops checking in for 2 days."""
+    settings = await db.settings.find_one({"_id": "reseller"}) or {}
+    if not settings.get("alert_phone"):
+        return
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=STALE_HOURS)).isoformat()
+    stale = []
+    while True:
+        doc = await db.installs.find_one_and_update(
+            {"last_seen": {"$lt": cutoff}, "$expr": {"$lt": [{"$ifNull": ["$alerted_at", ""]}, "$last_seen"]}},
+            {"$set": {"alerted_at": now_iso()}})
+        if not doc:
+            break
+        stale.append(doc)
+    admin = await db.users.find_one({"role": "admin", "status": "approved"})
+    if not stale or not admin:
+        return
+    names = {c["_id"]: c["name"] async for c in db.install_codes.find({"_id": {"$in": [d.get("code_id") for d in stale]}})}
+    lines = [f"• {names.get(d.get('code_id')) or d.get('brand') or 'Cliente'} ({(d.get('domain') or '').replace('https://', '')}), "
+             f"último contato {datetime.fromisoformat(d['last_seen']).astimezone(ZoneInfo('America/Sao_Paulo')).strftime('%d/%m %H:%M')}" for d in stale]
+    text = "⚠️ *Servidor de cliente sem contato há mais de 2 dias*\n\n" + "\n".join(lines) + \
+           "\n\nPode estar desligado, sem internet ou com o sistema parado. Veja em Versões e clientes."
+    chat = await _open_chat(intl_digits(settings["alert_phone"]), "Avisos da revenda", admin)
+    await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+
+
+async def stale_installs_loop() -> None:
+    while True:
+        await asyncio.sleep(1800)
+        try:
+            await alert_stale_installs()
+        except Exception as e:
+            log.warning("stale installs alert failed: %s", e)
+
+
 @api.post("/conversations/{conv_id}/assign")
 async def assign(conv_id: str, body: AssignBody, user=Depends(approved_user)):
     await get_conv_or_404(conv_id)
@@ -1715,6 +1773,8 @@ async def startup():
     await branding.load_brand()
     await system.record_version()
     asyncio.create_task(system.checkin_loop())
+    if not local_mode():
+        asyncio.create_task(stale_installs_loop())
     if local_mode():
         await seed_admin()
     else:
