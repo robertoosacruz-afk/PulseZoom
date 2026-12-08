@@ -113,9 +113,23 @@ def router(approved_user) -> APIRouter:
 
     # ---------------- Clients ----------------
     @r.get("/clients")
-    async def list_clients(q: str = ""):
-        docs = await db.gestao_clients.find(search_q(q, ("name", "phone", "document", "email"))).sort("name", 1).to_list(2000)
+    async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active"):
+        st = {} if status == "all" else {"status": "cancelled"} if status == "cancelled" else {"status": {"$ne": "cancelled"}}
+        docs = await db.gestao_clients.find({**search_q(q, ("name", "phone", "document", "email")), **st}).sort("name", 1).to_list(5000)
         return [out(d) for d in docs]
+
+    @r.post("/clients/{cid}/cancel")
+    async def cancel_client(cid: str):
+        """Cancels the registration without deleting it: history stays, it leaves the client count and the sale picker."""
+        await _get(db.gestao_clients, cid, "Cliente")
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        return {"ok": True}
+
+    @r.post("/clients/{cid}/reactivate")
+    async def reactivate_client(cid: str):
+        await _get(db.gestao_clients, cid, "Cliente")
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "active"}, "$unset": {"cancelled_at": ""}})
+        return {"ok": True}
 
     @r.post("/clients")
     async def create_client(body: ClientIn):
@@ -193,6 +207,8 @@ def router(approved_user) -> APIRouter:
 
     async def _insert_sale(body: SaleIn, user: dict, quote: dict | None) -> dict:
         client = await _get(db.gestao_clients, quote["client_id"] if quote else body.client_id, "Cliente")
+        if client.get("status") == "cancelled":
+            raise HTTPException(400, "Este cliente está com o cadastro cancelado. Reative-o para vender.")
         items, subtotal = await build_items(body.items)
         if body.discount_cents > subtotal:
             raise HTTPException(400, "O desconto é maior que o valor da venda")
@@ -251,11 +267,12 @@ def router(approved_user) -> APIRouter:
     async def summary():
         t = today()
         month = t[:7]
-        months = [add_months(f"{month}-01", -k)[:7] for k in range(5, -1, -1)]
+        months = [add_months(f"{month}-01", -k)[:7] for k in range(11, -1, -1)]
         agg = await db.gestao_sales.aggregate([
-            {"$match": {"status": "active", "sale_date": {"$gte": f"{months[0]}-01"}}},
-            {"$group": {"_id": {"$substr": ["$sale_date", 0, 7]}, "total": {"$sum": "$total_cents"}}}]).to_list(12)
-        by_month = {a["_id"]: a["total"] for a in agg}
+            {"$match": {"status": {"$in": ["active", "cancelled"]}, "sale_date": {"$gte": f"{months[0]}-01"}}},
+            {"$group": {"_id": {"m": {"$substr": ["$sale_date", 0, 7]}, "s": "$status"}, "total": {"$sum": "$total_cents"}, "n": {"$sum": 1}}}]).to_list(48)
+        by_month = {a["_id"]["m"]: a["total"] for a in agg if a["_id"]["s"] == "active"}
+        cancelled = {a["_id"]["m"]: (a["total"], a["n"]) for a in agg if a["_id"]["s"] == "cancelled"}
         open_recs = await db.gestao_receivables.find({"status": "open"}, {"amount_cents": 1, "due_date": 1}).to_list(10000)
         paid = await db.gestao_receivables.aggregate([
             {"$match": {"status": "paid", "paid_date": {"$regex": f"^{month}"}}},
@@ -272,12 +289,13 @@ def router(approved_user) -> APIRouter:
             "cash_open": bool(await db.gestao_cash.find_one({"status": "open"}, {"_id": 1})),
             "month": month, "month_total_cents": by_month.get(month, 0),
             "month_sales": await db.gestao_sales.count_documents({"status": "active", "sale_date": {"$regex": f"^{month}"}}),
-            "clients": await db.gestao_clients.count_documents({}),
+            "clients": await db.gestao_clients.count_documents({"status": {"$ne": "cancelled"}}),
             "products": await db.gestao_products.count_documents({}),
             "open_count": len(open_recs), "open_cents": sum(x["amount_cents"] for x in open_recs),
             "overdue_count": sum(1 for x in open_recs if x["due_date"] < t),
             "received_month_cents": (paid[0]["t"] if paid else 0) + (cash[0]["t"] if cash else 0),
-            "chart": [{"month": m, "total_cents": by_month.get(m, 0)} for m in months],
+            "chart": [{"month": m, "total_cents": by_month.get(m, 0), "cancelled_cents": cancelled.get(m, (0, 0))[0],
+                       "cancelled_count": cancelled.get(m, (0, 0))[1]} for m in months],
         }
 
     return r

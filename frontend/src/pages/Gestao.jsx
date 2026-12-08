@@ -24,18 +24,30 @@ const Tile = ({ to, icon: Icon, label, count, badge, hint, testId, delay }) => (
   </Link>
 );
 
+const LEGEND = [["#10b981", "Vendas"], ["#f43f5e", "Cancelamentos"]];
+
 function SalesChart({ data }) {
-  const rows = data.map((d) => ({ name: monthLabel(d.month), v: d.total_cents / 100 }));
+  const rows = data.map((d) => ({ name: monthLabel(d.month), v: d.total_cents / 100, c: d.cancelled_cents / 100, n: d.cancelled_count }));
+  const sold = data.reduce((t, d) => t + d.total_cents, 0);
+  const lost = data.reduce((t, d) => t + d.cancelled_cents, 0);
   return (
     <div data-testid="gestao-chart" className="rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-4 sm:p-5">
-      <p className="text-sm font-semibold">Vendas dos últimos 6 meses</p>
-      <div className="h-48 mt-3">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-sm font-semibold">Vendas e cancelamentos · últimos 12 meses</p>
+          <p data-testid="gestao-chart-totals" className="text-[11px] text-slate-400 mt-0.5">Vendido {brl(sold)} · Cancelado {brl(lost)}</p>
+        </div>
+        <div className="flex gap-3">{LEGEND.map(([c, l]) => <span key={l} className="flex items-center gap-1.5 text-[11px] text-slate-400"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
+      </div>
+      <div className="h-56 mt-3">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={rows}>
-            <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 11 }} axisLine={false} tickLine={false} />
-            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }} formatter={(v) => [brl(Math.round(v * 100)), "Vendido"]}
+          <BarChart data={rows} barGap={2}>
+            <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 10 }} axisLine={false} tickLine={false} interval={0} />
+            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }}
+              formatter={(v, key, item) => (key === "c" ? [`${brl(Math.round(v * 100))} (${item.payload.n})`, "Cancelado"] : [brl(Math.round(v * 100)), "Vendido"])}
               contentStyle={{ background: "#0A0D14", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12 }} />
-            <Bar dataKey="v" fill="#10b981" radius={[6, 6, 0, 0]} />
+            <Bar dataKey="v" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="c" fill="#f43f5e" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -72,11 +84,11 @@ export default function Gestao() {
           {s && <p className="text-xs text-slate-400 mt-1">{s.month_sales} {s.month_sales === 1 ? "venda" : "vendas"} no mês · {hide ? "•••" : brl(s.open_cents)} a receber · lucro <span data-testid="gestao-profit" className={s.profit_month_cents >= 0 ? "text-emerald-300" : "text-rose-300"}>{hide ? "•••" : brl(s.profit_month_cents)}</span></p>}
         </div>
         <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Tile to="/gestao/vendas" icon={ShoppingCart} label="Vendas" testId="gestao-tile-vendas" delay={0} />
-          <Tile to="/gestao/clientes" icon={Users} label="Clientes" count={s?.clients} testId="gestao-tile-clientes" delay={60} />
+          <Tile to="/gestao/clientes" icon={Users} label="Clientes" count={s?.clients} testId="gestao-tile-clientes" delay={0} />
+          <Tile to="/gestao/vendas" icon={ShoppingCart} label="Vendas" hint={s ? `${s.month_sales} no mês` : ""} testId="gestao-tile-vendas" delay={60} />
           <Tile to="/gestao/produtos" icon={Package} label="Produtos" count={s?.products} testId="gestao-tile-produtos" delay={120} />
-          <Tile to="/gestao/financeiro" icon={Wallet} label="Financeiro" badge={s?.open_count} testId="gestao-tile-financeiro" delay={180} />
-          <Tile to="/gestao/orcamentos" icon={FileText} label="Orçamentos" badge={s?.quotes_open} hint={s ? `${s.quotes_open} em aberto` : ""} testId="gestao-tile-orcamentos" delay={240} />
+          <Tile to="/gestao/orcamentos" icon={FileText} label="Orçamentos" badge={s?.quotes_open} hint={s ? `${s.quotes_open} em aberto` : ""} testId="gestao-tile-orcamentos" delay={180} />
+          <Tile to="/gestao/financeiro" icon={Wallet} label="Financeiro" badge={s?.open_count} hint={s ? `${s.open_count} parcelas em aberto` : ""} testId="gestao-tile-financeiro" delay={240} />
           <Tile to="/gestao/caixa" icon={Landmark} label="Caixa" hint={s ? (s.cash_open ? "Aberto" : "Fechado") : ""} testId="gestao-tile-caixa" delay={300} />
           <Tile to="/gestao/despesas" icon={Receipt} label="Despesas e lucro" hint={s ? (hide ? "Lucro •••" : `Lucro ${brl(s.profit_month_cents)}`) : ""} testId="gestao-tile-despesas" delay={360} />
         </div>

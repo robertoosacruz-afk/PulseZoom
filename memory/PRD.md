@@ -273,3 +273,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Leitura de CSV Latin-1/cp1252; detecção de situação "pago" e da forma de pagamento corrigidas.
 - O pacote de revenda foi gerado de novo com o importador.
 - Pontos em aberto: phone_key usa os 10 últimos dígitos (DDD + 8); vendas importadas em várias linhas de itens viram uma venda por linha, a não ser que tenham o mesmo número de venda; parcelas importadas não ficam ligadas à venda.
+
+## 2026-12-08: Reorganização da Gestão
+- Cartões na ordem: Clientes, Vendas, Produtos, Orçamentos, Financeiro, Caixa, Despesas e lucro.
+- O gráfico agora cobre 12 meses, com vendas (verde) e cancelamentos (vermelho) e os totais do período (summary.chart traz cancelled_cents e cancelled_count).
+- Cliente: "Cancelar cadastro" (status=cancelled) tira o cliente da contagem e da escolha nas vendas e orçamentos, guarda o histórico e permite reativar (POST /clients/{id}/cancel e /reactivate; GET /clients?status=active|cancelled|all). A exclusão continua disponível.
