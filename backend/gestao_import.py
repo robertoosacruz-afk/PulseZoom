@@ -58,9 +58,10 @@ def parse_sheets(raw: bytes, filename: str) -> list[dict]:
                 rows.append(row)
             sheets.append({"name": sh.name, **_table(rows)})
         return sheets
-    text = raw.decode("utf-8-sig", errors="ignore")
-    if text.count("\ufffd") or not text.strip():
-        text = raw.decode("latin-1")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:  # old systems often export Latin-1 / Windows-1252
+        text = raw.decode("cp1252", errors="replace")
     sample = text[:5000]
     delim = max([";", ",", "\t", "|"], key=sample.count)
     return [{"name": filename, **_table(list(csv.reader(io.StringIO(text), delimiter=delim)))}]
@@ -106,18 +107,21 @@ def to_date(s: str) -> str | None:
 
 def payment(s: str) -> str:
     n = norm(s)
-    if any(k in n for k in ("prazo", "credi", "boleto", "parcel", "fiado", "promiss", "carne")):
-        return "prazo"
     if "pix" in n:
         return "pix"
-    if any(k in n for k in ("cart", "credito", "debito", "card")):
+    if any(k in n for k in ("cart", "credito", "debito", "card", "visa", "master", "elo")):
         return "cartao"
+    if any(k in n for k in ("prazo", "crediario", "boleto", "parcel", "fiado", "promiss", "carne")):
+        return "prazo"
     return "dinheiro"
 
 
 def is_paid(s: str) -> bool:
-    n = norm(s)
-    return any(k in n for k in ("pago", "paga", "quitad", "recebid", "baixad", "liquidad")) and "nao" not in n
+    words = norm(s).split()
+    if any(w in ("nao", "aberto", "aberta", "pendente", "aguardando", "vencido", "vencida", "atrasado", "atrasada", "a") for w in words):
+        return False
+    return any(w in ("pago", "paga", "pagto", "quitado", "quitada", "recebido", "recebida", "baixado", "baixada", "liquidado",
+                     "liquidada", "sim", "s", "true", "1", "verdadeiro", "x") for w in words)
 
 
 def is_cancelled(s: str) -> bool:
@@ -224,6 +228,10 @@ async def imp_sale(r: dict, batch: str, stats: dict, user: dict) -> str:
     discount = max(money(r.get("discount")) or 0, 0)
     item_total = total + discount
     unit_cents = unit if unit is not None else item_total // qty
+    ref = r.get("ref", "")[:60]
+    dup = {"external_ref": ref} if ref else {"client_id": client["_id"], "sale_date": sale_date, "total_cents": total, "import_id": {"$exists": True}}
+    if await db.gestao_sales.find_one(dup, {"_id": 1}):  # same backup imported again
+        return "Já importada antes"
     await db.gestao_sales.insert_one({
         "_id": new_id(), "client_id": client["_id"], "client_name": client["name"],
         "items": [{"product_id": prod["_id"] if prod else None, "name": pname[:120], "qty": qty, "unit_cents": unit_cents, "total_cents": item_total}],
@@ -247,6 +255,9 @@ async def imp_receivable(r: dict, batch: str, stats: dict) -> str:
     paid = is_paid(r.get("status")) or bool(to_date(r.get("paid_date")))
     num = max(int(money(r.get("number")) or 100) // 100, 1)
     of = max(int(money(r.get("of")) or 100) // 100, num)
+    if await db.gestao_receivables.find_one({"client_id": client["_id"], "due_date": due, "amount_cents": amount, "number": num,
+                                             "import_id": {"$exists": True}, "status": {"$ne": "cancelled"}}, {"_id": 1}):
+        return "Já importada antes"
     await db.gestao_receivables.insert_one({
         "_id": new_id(), "sale_id": None, "client_id": client["_id"], "client_name": client["name"], "number": num, "of": of,
         "amount_cents": amount, "due_date": due, "status": "paid" if paid else "open",

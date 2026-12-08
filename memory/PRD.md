@@ -262,3 +262,14 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Caixa único da loja: um índice único impede dois caixas abertos ao mesmo tempo, e o fechamento guarda os valores daquele momento.
 - O pacote de revenda foi gerado de novo (2026.12.08-1223).
 - Pontos em aberto: a mensagem "enviado" aparece quando o envio entra na fila, mesmo antes de o WhatsApp confirmar a entrega; o lembrete individual não respeita o limite de um por dia; as gravações não usam transações ou chaves de repetição (idempotência).
+
+## 2026-12-08: Importar backup (Gestão)
+- /gestao/importar: importa planilhas .xlsx, .xls ou .csv (de qualquer sistema, como o Vendas Plus) com clientes, produtos, vendas antigas e parcelas. As colunas são reconhecidas pelo título e a pessoa pode ajustar; há prévia e envio em lotes de 500 linhas, com barra de progresso.
+- Backend gestao_import.py:
+  - Clientes: se já existir um com o mesmo CPF/CNPJ (doc_key) ou telefone (phone_key), ele é atualizado.
+  - Produtos: atualizados pelo código ou pelo nome.
+  - Vendas e parcelas: ligadas ao cliente pelo CPF, telefone ou nome; se não houver, o cliente é criado pelo nome. Importar o mesmo backup de novo não duplica.
+  - O histórico fica em gestao_imports, e "Desfazer" remove o que aquela importação criou.
+  - Leitura de CSV Latin-1/cp1252; detecção de situação "pago" e da forma de pagamento corrigidas.
+- O pacote de revenda foi gerado de novo com o importador.
+- Pontos em aberto: phone_key usa os 10 últimos dígitos (DDD + 8); vendas importadas em várias linhas de itens viram uma venda por linha, a não ser que tenham o mesmo número de venda; parcelas importadas não ficam ligadas à venda.
