@@ -16,7 +16,7 @@ function Preview({ p, id }) {
   return (
     <div data-testid={`greminder-${id}-preview`} className="mt-3 rounded-lg bg-[#0b141a] p-3">
       <p className="text-[11px] text-slate-400 mb-2">
-        {p.clients ? `Vai para ${p.clients} cliente(s) · ${p.installments} parcela(s) · ${brl(p.total_cents)}` : "Ninguém para avisar agora"}
+        {!p.enabled ? "Aviso desligado: ninguém recebe até você ligar. " : ""}{p.clients ? `Vai para ${p.clients} cliente(s) · ${p.installments} parcela(s) · ${brl(p.total_cents)}` : "Ninguém para avisar agora"}
         {p.done_today ? ` · ${p.done_today} já avisado(s) hoje` : ""}{p.no_phone ? ` · ${p.no_phone} sem telefone` : ""}
       </p>
       {p.sample ? (
@@ -37,7 +37,7 @@ function KindRow({ id, label, hint, cfg, onChange, preview }) {
         <Switch data-testid={`greminder-${id}-toggle`} checked={cfg.enabled} onCheckedChange={(enabled) => onChange({ ...cfg, enabled })} />
         <div className="flex-1 min-w-[120px]"><p className="text-sm font-medium">{label}</p><p className="text-[11px] text-slate-500">{hint}</p></div>
         <Input data-testid={`greminder-${id}-time`} type="time" value={cfg.time} onChange={(e) => onChange({ ...cfg, time: e.target.value })} className={`${fieldCls} h-9 w-[110px]`} />
-        {preview && <span data-testid={`greminder-${id}-count`} className="text-[11px] text-emerald-300 tabular-nums">{preview.clients} cliente(s)</span>}
+        {preview && <span data-testid={`greminder-${id}-count`} className="text-[11px] text-emerald-300 tabular-nums">{preview.enabled ? `${preview.clients} cliente(s)` : "desligado"}</span>}
         <button type="button" data-testid={`greminder-${id}-preview-btn`} onClick={() => setShow(!show)} className={`text-xs flex items-center gap-1 ${show ? "text-emerald-300" : "text-slate-400 hover:text-slate-200"}`}><Eye className="h-3.5 w-3.5" /> Prévia</button>
         <button type="button" data-testid={`greminder-${id}-edit`} onClick={() => setOpen(!open)} className="text-xs text-slate-400 hover:text-slate-200 flex items-center">Mensagem <ChevronDown className={`h-3.5 w-3.5 ml-0.5 transition-transform ${open ? "rotate-180" : ""}`} /></button>
       </div>

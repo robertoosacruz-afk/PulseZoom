@@ -289,3 +289,16 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Venda: desconto em % ou R$ (o % é recalculado quando o subtotal muda), forma de pagamento e chave "Parcelas" com Pagamento, Quantidade, Prazo e uma tabela editável (vencimento, forma, valor, pago?).
 - Assinatura: cobrança mensal sem fim. São criados 12 meses de uma vez, e quando falta menos de 1 mês para a última parcela o sistema gera mais 12, com reserva atômica (subscription.provisioned_from); se a venda for cancelada nesse meio-tempo, essas parcelas novas são canceladas.
 - Pontos em aberto: os dados da Gestão são de uma loja só (sem separar por conta/loja); Boleto é tratado como forma parcelada; a tabela de parcelas é gerada de novo quando se muda quantidade, prazo ou valores; a deduplicação na importação pode juntar vendas legítimas iguais.
+
+## 2026-12-08: Chat ↔ Gestão, Formas no editor, custo, prévia de lembrete, foto na venda
+- O cartão da Gestão no chat ganhou os botões "Abrir ficha" (/gestao/clientes?abrir=id) e "Lançar venda" (/gestao/vendas?nova=1&cliente=id).
+- Foto com zoom no visualizador: a imagem fica dentro da tela (flex + max 100%); a miniatura não passa da largura do balão. O problema foi relatado em produção e a correção vale depois do Deploy.
+- Editor de foto: "Formas" no estilo do WhatsApp (seta, círculo, quadrado, pensamento, balão, caixa de fala), com cor, tamanho, arrastar e aplicação na imagem final.
+- Produtos: preço de custo (cost_cents) e lucro/margem no formulário.
+- Prévia do lembrete: GET /api/gestao/reminders/preview mostra, por tipo, quem vai receber, quantos não têm telefone, quantos já foram avisados hoje e um balão com a mensagem de exemplo.
+- Foto do produto no seletor da venda, nas linhas de itens e no recibo em PDF (product_photos).
+- Correções:
+  - phone_key passa a aceitar celular sem o 9º dígito (keys_v=3);
+  - a reserva da renovação da assinatura é liberada se a gravação falhar;
+  - a ficha do cliente ignora respostas atrasadas e avisa quando o cliente não existe;
+  - a prévia avisa quando o tipo de lembrete está desligado.

@@ -171,7 +171,11 @@ async def provision_subscriptions() -> int:
         monthly = (last or {}).get("amount_cents") or s["subscription"]["monthly_cents"]
         rows = [{"due_date": add_months(base, k + 1), "amount_cents": monthly, "method": s.get("payment_label")} for k in range(12)]
         docs = [receivable_doc(s, start + k, 0, r) for k, r in enumerate(rows)]
-        await db.gestao_receivables.insert_many(docs)
+        try:
+            await db.gestao_receivables.insert_many(docs)
+        except Exception:  # release the claim so the next run renews again
+            await db.gestao_sales.update_one({"_id": s["_id"], "subscription.provisioned_from": base}, {"$unset": {"subscription.provisioned_from": ""}})
+            raise
         if not await db.gestao_sales.find_one({"_id": s["_id"], "status": "active"}, {"_id": 1}):  # cancelled meanwhile
             await db.gestao_receivables.update_many({"_id": {"$in": [d["_id"] for d in docs]}, "status": "open"}, {"$set": {"status": "cancelled"}})
             continue

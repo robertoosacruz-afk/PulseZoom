@@ -7,14 +7,19 @@ const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slat
 
 export function ClientDetail({ clientId, onOpenChange }) {
   const [c, setC] = useState(null);
-  useEffect(() => { setC(null); if (clientId) api.get(`/gestao/clients/${clientId}`).then((r) => setC(r.data)); }, [clientId]);
+  useEffect(() => {
+    let live = true; // ignore answers for a client that is no longer open
+    setC(null);
+    if (clientId) api.get(`/gestao/clients/${clientId}`).then((r) => live && setC(r.data)).catch(() => live && setC({ missing: true }));
+    return () => { live = false; };
+  }, [clientId]);
   const a = c?.address || {};
   const addr = [a.street && `${a.street}${a.number ? `, ${a.number}` : ""}`, a.district, a.city && `${a.city}${a.state ? `/${a.state}` : ""}`, a.zip].filter(Boolean).join(" · ");
   return (
     <Sheet open={!!clientId} onOpenChange={onOpenChange}>
       <SheetContent data-testid="gclient-detail" className="bg-[#0E121B] border-white/[0.08] text-slate-100 w-full sm:max-w-md overflow-y-auto">
-        <SheetHeader><SheetTitle className="text-slate-100">{c?.name || "Carregando…"}</SheetTitle></SheetHeader>
-        {c && (
+        <SheetHeader><SheetTitle className="text-slate-100">{c?.missing ? "Cliente não encontrado" : c?.name || "Carregando…"}</SheetTitle></SheetHeader>
+        {c && !c.missing && (
           <div className="mt-4 space-y-5">
             <div className="space-y-1">
               <Row k="Telefone" v={c.phone} /><Row k="CPF/CNPJ" v={c.document} /><Row k="E-mail" v={c.email} />

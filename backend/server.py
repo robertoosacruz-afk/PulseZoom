@@ -2054,7 +2054,7 @@ async def gestao_remind_preview(user=Depends(approved_user)):
         sample = None
         if sample_id and clients.get(sample_id):
             sample = {"client": clients[sample_id]["name"], "text": reminder_text(cfg["template"], clients[sample_id], (pending.get(sample_id) or groups[sample_id]), _company())}
-        out[kind] = {"clients": len(with_phone), "no_phone": len(pending) - len(with_phone), "done_today": len(groups) - len(pending),
+        out[kind] = {"enabled": cfg["enabled"], "clients": len(with_phone), "no_phone": len(pending) - len(with_phone), "done_today": len(groups) - len(pending),
                      "installments": sum(len(pending[c]) for c in with_phone), "total_cents": sum(r["amount_cents"] for c in with_phone for r in pending[c]),
                      "sample": sample}
     return out
