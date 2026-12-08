@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { api, API } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,10 +15,16 @@ const START = () => ({ client_id: "", items: [], discount: "", discountPct: "", 
 const fromDoc = (d) => ({ ...START(), client_id: d.client_id, discount: d.discount_cents ? centsInput(d.discount_cents) : "", valid_until: d.valid_until || "", notes: d.notes || "",
   items: d.items.map((i) => ({ product_id: i.product_id, name: i.name, qty: i.qty, price: centsInput(i.unit_cents) })) });
 
+const Thumb = ({ photo }) => (
+  <span className="h-8 w-8 shrink-0 rounded-md overflow-hidden bg-white/[0.05] inline-grid place-items-center">
+    {photo ? <img src={`${API}/media/${photo.file_id}`} alt="" loading="lazy" className="h-full w-full object-cover" /> : <span className="h-1.5 w-1.5 rounded-full bg-slate-600" />}
+  </span>
+);
+
 function ItemRow({ it, i, onChange, onRemove }) {
   return (
     <div data-testid={`gsale-item-${i}`} className="grid grid-cols-12 gap-2 items-center">
-      <p className="col-span-12 sm:col-span-5 text-sm truncate">{it.name}</p>
+      <p className="col-span-12 sm:col-span-5 text-sm truncate flex items-center gap-2"><Thumb photo={it.photo} />{it.name}</p>
       <Input data-testid={`gsale-item-qty-${i}`} type="number" min={1} value={it.qty} onChange={(e) => onChange({ ...it, qty: Math.max(1, Number(e.target.value) || 1) })} className={`${fieldCls} col-span-3 sm:col-span-2 h-9`} />
       <Input data-testid={`gsale-item-price-${i}`} inputMode="decimal" value={it.price} onChange={(e) => onChange({ ...it, price: e.target.value })} className={`${fieldCls} col-span-5 sm:col-span-3 h-9`} />
       <p className="col-span-3 sm:col-span-1 text-xs text-right tabular-nums text-slate-300">{brl(it.qty * toCents(it.price))}</p>
@@ -51,7 +57,7 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
     api.get("/gestao/clients").then((r) => setClients(r.data));
     api.get("/gestao/products").then((r) => setProducts(r.data.filter((p) => p.active)));
   }, [open, source]);
-  const addProduct = (pid) => { const p = products.find((x) => x.id === pid); setF({ ...f, items: [...f.items, { product_id: p.id, name: p.name, qty: 1, price: centsInput(p.price_cents) }] }); };
+  const addProduct = (pid) => { const p = products.find((x) => x.id === pid); setF({ ...f, items: [...f.items, { product_id: p.id, name: p.name, photo: p.photo, qty: 1, price: centsInput(p.price_cents) }] }); };
   const subtotal = f.items.reduce((s, it) => s + it.qty * toCents(it.price), 0);
   const total = Math.max(subtotal - toCents(f.discount), 0);
   const save = async () => {
@@ -93,7 +99,7 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
             <Label className="text-xs text-slate-400">Produtos</Label>
             <div className="mt-1 space-y-2">
               {f.items.map((it, i) => <ItemRow key={i} it={it} i={i} onChange={(n) => setF({ ...f, items: f.items.map((x, j) => (j === i ? n : x)) })} onRemove={() => setF({ ...f, items: f.items.filter((_, j) => j !== i) })} />)}
-              <Pick testId="gsale-add-product" value="" onChange={addProduct} items={products} placeholder={<span className="flex items-center gap-1.5"><Plus className="h-3.5 w-3.5" /> Adicionar produto</span>} label={(p) => `${p.name} · ${brl(p.price_cents)}`} />
+              <Pick testId="gsale-add-product" value="" onChange={addProduct} items={products} placeholder={<span className="flex items-center gap-1.5"><Plus className="h-3.5 w-3.5" /> Adicionar produto</span>} label={(p) => <span className="flex items-center gap-2"><Thumb photo={p.photo} />{p.name} · {brl(p.price_cents)}</span>} />
             </div>
           </div>
           {isQuote ? (

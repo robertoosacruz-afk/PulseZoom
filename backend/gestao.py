@@ -83,6 +83,7 @@ class ProductIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     code: str = Field("", max_length=40)
     price_cents: int = Field(ge=0, le=10**10)
+    cost_cents: int | None = Field(None, ge=0, le=10**10)
     active: bool = True
     photo_file_id: str | None = None
 

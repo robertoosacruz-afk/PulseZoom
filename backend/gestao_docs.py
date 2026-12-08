@@ -21,6 +21,28 @@ def _t(s: str) -> str:
     return str(s or "").encode("latin-1", "replace").decode("latin-1")
 
 
+def product_photos(doc: dict) -> dict[str, bytes]:
+    """Small product photos for the PDF rows (blocking: call from a thread)."""
+    import asyncio
+    from storage import open_stream
+
+    async def load():
+        ids = [i["product_id"] for i in doc["items"] if i.get("product_id")]
+        prods = await db.gestao_products.find({"_id": {"$in": ids}, "photo": {"$ne": None}}, {"photo": 1}).to_list(100)
+        files = {f["_id"]: f for f in await db.files.find({"_id": {"$in": [p["photo"]["file_id"] for p in prods]}}).to_list(100)}
+        return {p["_id"]: files[p["photo"]["file_id"]]["storage_path"] for p in prods if p["photo"]["file_id"] in files}
+    out = {}
+    for pid, path in asyncio.run_coroutine_threadsafe(load(), LOOP).result(30).items() if LOOP else []:
+        try:
+            out[pid] = b"".join(open_stream(path).iter_content(256 * 1024))
+        except Exception:
+            continue
+    return out
+
+
+LOOP = None
+
+
 def build_pdf(kind: str, doc: dict, client: dict, company: str, receivables: list[dict] | None = None) -> bytes:
     """kind: 'receipt' (sale) or 'quote'."""
     pdf = FPDF(format="A4")
@@ -56,11 +78,23 @@ def build_pdf(kind: str, doc: dict, client: dict, company: str, receivables: lis
         pdf.cell(w, 8, _t(h), fill=True, align=a)
     pdf.ln()
     pdf.set_font("Helvetica", "", 10)
+    photos = product_photos(doc)
     for it in doc["items"]:
-        pdf.cell(96, 7, _t(it["name"])[:55])
-        pdf.cell(20, 7, str(it["qty"]), align="C")
-        pdf.cell(36, 7, _t(brl(it["unit_cents"])), align="R")
-        pdf.cell(36, 7, _t(brl(it["total_cents"])), align="R", new_x="LMARGIN", new_y="NEXT")
+        img = photos.get(it.get("product_id"))
+        h = 14 if img else 7
+        if img:
+            try:
+                import io as _io
+                pdf.image(_io.BytesIO(img), x=pdf.get_x() + 1, y=pdf.get_y() + 1, h=12)
+                pdf.set_x(pdf.get_x() + 15)
+                pdf.cell(81, h, _t(it["name"])[:45])
+            except Exception:
+                pdf.cell(96, h, _t(it["name"])[:55])
+        else:
+            pdf.cell(96, h, _t(it["name"])[:55])
+        pdf.cell(20, h, str(it["qty"]), align="C")
+        pdf.cell(36, h, _t(brl(it["unit_cents"])), align="R")
+        pdf.cell(36, h, _t(brl(it["total_cents"])), align="R", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
     rows = [("Subtotal", brl(doc["subtotal_cents"]))]
     if doc.get("discount_cents"):

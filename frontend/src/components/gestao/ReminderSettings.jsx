@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { BellRing, ChevronDown } from "lucide-react";
+import { BellRing, ChevronDown, Eye } from "lucide-react";
+import { brl } from "@/components/gestao/shared";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -10,16 +11,37 @@ import { fieldCls } from "@/components/gestao/shared";
 
 const KINDS = [["before", "Vence em 3 dias", "Aviso antecipado"], ["today", "Vence hoje", "No dia do vencimento"], ["overdue", "Vencidos", "Todo dia até pagar"]];
 
-function KindRow({ id, label, hint, cfg, onChange }) {
+function Preview({ p, id }) {
+  if (!p) return null;
+  return (
+    <div data-testid={`greminder-${id}-preview`} className="mt-3 rounded-lg bg-[#0b141a] p-3">
+      <p className="text-[11px] text-slate-400 mb-2">
+        {p.clients ? `Vai para ${p.clients} cliente(s) · ${p.installments} parcela(s) · ${brl(p.total_cents)}` : "Ninguém para avisar agora"}
+        {p.done_today ? ` · ${p.done_today} já avisado(s) hoje` : ""}{p.no_phone ? ` · ${p.no_phone} sem telefone` : ""}
+      </p>
+      {p.sample ? (
+        <div className="ml-auto max-w-[90%] w-fit rounded-lg rounded-tr-none bg-[#005c4b] px-3 py-2 text-[13px] text-white whitespace-pre-wrap shadow">
+          {p.sample.text}<p className="text-[10px] text-white/60 text-right mt-1">para {p.sample.client}</p>
+        </div>
+      ) : <p className="text-[11px] text-slate-500">A prévia aparece quando houver um cliente nesse aviso.</p>}
+    </div>
+  );
+}
+
+function KindRow({ id, label, hint, cfg, onChange, preview }) {
   const [open, setOpen] = useState(false);
+  const [show, setShow] = useState(false);
   return (
     <div data-testid={`greminder-${id}`} className="rounded-lg border border-white/[0.06] p-3">
       <div className="flex items-center gap-3 flex-wrap">
         <Switch data-testid={`greminder-${id}-toggle`} checked={cfg.enabled} onCheckedChange={(enabled) => onChange({ ...cfg, enabled })} />
         <div className="flex-1 min-w-[120px]"><p className="text-sm font-medium">{label}</p><p className="text-[11px] text-slate-500">{hint}</p></div>
         <Input data-testid={`greminder-${id}-time`} type="time" value={cfg.time} onChange={(e) => onChange({ ...cfg, time: e.target.value })} className={`${fieldCls} h-9 w-[110px]`} />
+        {preview && <span data-testid={`greminder-${id}-count`} className="text-[11px] text-emerald-300 tabular-nums">{preview.clients} cliente(s)</span>}
+        <button type="button" data-testid={`greminder-${id}-preview-btn`} onClick={() => setShow(!show)} className={`text-xs flex items-center gap-1 ${show ? "text-emerald-300" : "text-slate-400 hover:text-slate-200"}`}><Eye className="h-3.5 w-3.5" /> Prévia</button>
         <button type="button" data-testid={`greminder-${id}-edit`} onClick={() => setOpen(!open)} className="text-xs text-slate-400 hover:text-slate-200 flex items-center">Mensagem <ChevronDown className={`h-3.5 w-3.5 ml-0.5 transition-transform ${open ? "rotate-180" : ""}`} /></button>
       </div>
+      {show && <Preview p={preview} id={id} />}
       {open && <Textarea data-testid={`greminder-${id}-template`} rows={4} value={cfg.template} onChange={(e) => onChange({ ...cfg, template: e.target.value })} className={`${fieldCls} mt-3`} />}
     </div>
   );
@@ -30,11 +52,13 @@ export function ReminderSettings({ onRun }) {
   const [s, setS] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get("/gestao/settings").then((r) => setS(r.data.reminders)); }, []);
+  const [preview, setPreview] = useState({});
+  const loadPreview = () => api.get("/gestao/reminders/preview").then((r) => setPreview(r.data)).catch(() => {});
+  useEffect(() => { api.get("/gestao/settings").then((r) => setS(r.data.reminders)); loadPreview(); }, []);
   const change = (id, cfg) => { setS({ ...s, [id]: cfg }); setDirty(true); };
   const save = async () => {
     if (Object.values(s).some((k) => !k.template.trim() || !k.time)) return toast.error("Preencha o horário e a mensagem de cada aviso");
-    try { setS((await api.put("/gestao/settings", { reminders: s })).data.reminders); setDirty(false); toast.success("Avisos salvos"); } catch { toast.error("Não foi possível salvar"); }
+    try { setS((await api.put("/gestao/settings", { reminders: s })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch { toast.error("Não foi possível salvar"); }
   };
   const runNow = async () => {
     setBusy(true);
@@ -42,7 +66,7 @@ export function ReminderSettings({ onRun }) {
       const r = (await api.post("/gestao/reminders/run")).data;
       const sent = (r.queued || 0) + (r.local || 0);
       toast[sent ? "success" : "message"](sent ? `Lembrete enviado para ${sent} cliente(s)` : r.failed ? "WhatsApp desconectado: lembretes não saíram" : "Nenhum lembrete pendente agora");
-      onRun?.();
+      onRun?.(); loadPreview();
     } catch { toast.error("Não foi possível enviar"); } finally { setBusy(false); }
   };
   if (!s) return null;
@@ -50,7 +74,7 @@ export function ReminderSettings({ onRun }) {
     <div data-testid="greminder-card" className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4">
       <p className="text-sm font-semibold flex items-center gap-2"><BellRing className="h-4 w-4 text-emerald-400" /> Lembretes automáticos no WhatsApp</p>
       <p className="text-[11px] text-slate-400 mt-0.5">Escolha o horário de cada aviso. Cada parcela recebe no máximo um lembrete por dia.</p>
-      <div className="mt-3 space-y-2">{KINDS.map(([id, label, hint]) => <KindRow key={id} id={id} label={label} hint={hint} cfg={s[id]} onChange={(c) => change(id, c)} />)}</div>
+      <div className="mt-3 space-y-2">{KINDS.map(([id, label, hint]) => <KindRow key={id} id={id} label={label} hint={hint} cfg={s[id]} preview={preview[id]} onChange={(c) => change(id, c)} />)}</div>
       <p className="text-[11px] text-slate-500 mt-2">Na mensagem use {"{nome}"}, {"{parcelas}"}, {"{valor}"}, {"{vencimento}"} e {"{empresa}"}.</p>
       <div className="flex gap-2 mt-3 flex-wrap">
         <Button data-testid="greminder-save" size="sm" disabled={!dirty} onClick={save} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar avisos</Button>

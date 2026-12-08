@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Plus, Ban, Send } from "lucide-react";
 import { sendDoc } from "@/components/gestao/sendDoc";
 import { toast } from "sonner";
@@ -11,7 +12,10 @@ import { SaleForm } from "@/components/gestao/SaleForm";
 export default function GSales() {
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [items, setItems] = useState([]);
-  const [open, setOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [open, setOpen] = useState(params.get("nova") === "1");
+  const [preset, setPreset] = useState(() => (params.get("cliente") ? { client_id: params.get("cliente"), items: [] } : null));
+  useEffect(() => { if (params.get("nova")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [cancel, setCancel] = useState(null);
   const load = () => api.get("/gestao/sales", { params: { month } }).then((r) => setItems(r.data));
   useEffect(() => { load(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -44,7 +48,7 @@ export default function GSales() {
         ))}
       </div>
       {items.length === 0 && <Empty testId="gsale-empty">Nenhuma venda neste mês.</Empty>}
-      <SaleForm open={open} onOpenChange={setOpen} onSaved={load} />
+      <SaleForm open={open} source={preset} onOpenChange={(o) => { setOpen(o); if (!o) setPreset(null); }} onSaved={load} />
       <Confirm open={!!cancel} onOpenChange={(o) => !o && setCancel(null)} title="Cancelar venda?" confirmLabel="Cancelar venda"
         description={`Venda de ${brl(cancel?.total_cents)} para ${cancel?.client_name}. As parcelas ainda não pagas saem do Financeiro.`} onConfirm={doCancel} />
     </GPage>

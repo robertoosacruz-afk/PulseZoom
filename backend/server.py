@@ -42,6 +42,7 @@ import system
 import gestao
 import gestao_extra
 import gestao_import
+import gestao_docs
 import hmac
 from fastapi import BackgroundTasks
 from gestao_docs import build_pdf, due_by_client, get_gsettings, kind_of, reminder_text
@@ -1961,6 +1962,7 @@ async def _gestao_conv(client: dict, user: dict) -> dict:
 
 
 async def _gestao_pdf(conv: dict, user: dict, kind: str, doc: dict, client: dict, recs: list[dict] | None, caption: str) -> dict:
+    gestao_docs.LOOP = asyncio.get_running_loop()
     data = await run_in_threadpool(build_pdf, kind, doc, client, _company(), recs)
     name = f"recibo-{doc['sale_date']}.pdf" if kind == "receipt" else f"orcamento-{doc.get('number', '')}.pdf"
     att = await save_file(data, name, "application/pdf", uploaded_by=str(user["_id"]))
@@ -2034,6 +2036,28 @@ async def gestao_remind_one(rid: str, user=Depends(approved_user)):
     msg = await _deliver_text(conv, user, reminder_text(tpl, client, [r], _company()), {}, {})
     await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso(), "reminded_on": gestao.today()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+@api.get("/gestao/reminders/preview")
+async def gestao_remind_preview(user=Depends(approved_user)):
+    """Per reminder kind: how many customers/installments would get a message now and how the first one reads."""
+    rem = (await get_gsettings())["reminders"]
+    t = gestao.today()
+    out = {}
+    for kind, cfg in rem.items():
+        groups = await due_by_client(kind)
+        pending = {cid: [r for r in recs if r.get("reminded_on") != t] for cid, recs in groups.items()}
+        pending = {cid: recs for cid, recs in pending.items() if recs}
+        clients = {c["_id"]: c for c in await db.gestao_clients.find({"_id": {"$in": list(groups)}}).to_list(5000)}
+        with_phone = [cid for cid in pending if (clients.get(cid) or {}).get("phone")]
+        sample_id = next(iter(with_phone or pending or groups), None)
+        sample = None
+        if sample_id and clients.get(sample_id):
+            sample = {"client": clients[sample_id]["name"], "text": reminder_text(cfg["template"], clients[sample_id], (pending.get(sample_id) or groups[sample_id]), _company())}
+        out[kind] = {"clients": len(with_phone), "no_phone": len(pending) - len(with_phone), "done_today": len(groups) - len(pending),
+                     "installments": sum(len(pending[c]) for c in with_phone), "total_cents": sum(r["amount_cents"] for c in with_phone for r in pending[c]),
+                     "sample": sample}
+    return out
 
 
 @api.post("/gestao/reminders/run")

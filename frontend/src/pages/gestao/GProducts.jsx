@@ -46,11 +46,15 @@ function PhotoField({ value, onChange }) {
 }
 
 function ProductForm({ open, onOpenChange, product, onSaved }) {
-  const [f, setF] = useState({ name: "", code: "", price: "", active: true, photo: null });
-  useEffect(() => { if (open) setF(product ? { ...product, photo: product.photo || null, price: centsInput(product.price_cents) } : { name: "", code: "", price: "", active: true, photo: null }); }, [open, product]);
+  const [f, setF] = useState({ name: "", code: "", price: "", cost: "", active: true, photo: null });
+  useEffect(() => {
+    if (open) setF(product ? { ...product, photo: product.photo || null, price: centsInput(product.price_cents), cost: product.cost_cents == null ? "" : centsInput(product.cost_cents) }
+      : { name: "", code: "", price: "", cost: "", active: true, photo: null });
+  }, [open, product]);
+  const price = toCents(f.price), cost = f.cost === "" ? null : toCents(f.cost);
   const save = async () => {
     if (!f.name.trim()) return toast.error("Informe o nome do produto");
-    const body = { name: f.name, code: f.code, price_cents: toCents(f.price), active: f.active, photo_file_id: f.photo?.file_id || null };
+    const body = { name: f.name, code: f.code, price_cents: price, cost_cents: cost, active: f.active, photo_file_id: f.photo?.file_id || null };
     try {
       product ? await api.put(`/gestao/products/${product.id}`, body) : await api.post("/gestao/products", body);
       toast.success(product ? "Produto atualizado" : "Produto cadastrado"); onSaved(); onOpenChange(false);
@@ -66,6 +70,8 @@ function ProductForm({ open, onOpenChange, product, onSaved }) {
           <div className="grid grid-cols-2 gap-3">
             <div><Label className="text-xs text-slate-400">Código</Label><Input data-testid="gproduct-code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} className={`${fieldCls} mt-1`} /></div>
             <div><Label className="text-xs text-slate-400">Preço de venda (R$)</Label><Input data-testid="gproduct-price" inputMode="decimal" placeholder="0,00" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+            <div><Label className="text-xs text-slate-400">Preço de custo (R$)</Label><Input data-testid="gproduct-cost" inputMode="decimal" placeholder="0,00" value={f.cost} onChange={(e) => setF({ ...f, cost: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+            {cost !== null && price > 0 && <p data-testid="gproduct-margin" className={`self-end pb-2 text-xs ${price - cost >= 0 ? "text-emerald-300" : "text-rose-300"}`}>Lucro {brl(price - cost)} ({Math.round(((price - cost) / price) * 100)}%)</p>}
           </div>
           <label className="flex items-center justify-between rounded-lg border border-white/[0.06] px-3 py-2.5">
             <span className="text-sm">Ativo (aparece nas vendas)</span>
@@ -98,7 +104,10 @@ export default function GProducts() {
               <p className="font-medium truncate">{p.name} {!p.active && <span className="ml-1 text-[10px] uppercase tracking-wider text-slate-500 border border-white/10 rounded px-1.5 py-0.5">inativo</span>}</p>
               {p.code && <p className="text-xs text-slate-500 font-mono">{p.code}</p>}
             </div>
-            <p data-testid={`gproduct-price-${p.id}`} className="font-semibold tabular-nums text-emerald-300">{brl(p.price_cents)}</p>
+            <div className="text-right">
+              <p data-testid={`gproduct-price-${p.id}`} className="font-semibold tabular-nums text-emerald-300">{brl(p.price_cents)}</p>
+              {p.cost_cents != null && <p data-testid={`gproduct-cost-${p.id}`} className="text-[11px] text-slate-500 tabular-nums">custo {brl(p.cost_cents)}</p>}
+            </div>
             <Button data-testid={`gproduct-edit-${p.id}`} size="icon" variant="ghost" title="Editar" onClick={() => setForm({ open: true, product: p })} className="h-8 w-8 text-slate-400 hover:text-emerald-300"><Pencil className="h-3.5 w-3.5" /></Button>
             <Button data-testid={`gproduct-delete-${p.id}`} size="icon" variant="ghost" title="Excluir" onClick={() => setDel(p)} className="h-8 w-8 text-slate-400 hover:text-rose-400"><Trash2 className="h-3.5 w-3.5" /></Button>
           </div>

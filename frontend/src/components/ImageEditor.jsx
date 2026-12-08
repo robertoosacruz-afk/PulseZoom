@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Crop, Download, Pencil, Send, Smile, Trash2, Type, Undo2, X, Minus, Plus } from "lucide-react";
+import { Crop, Download, Pencil, Send, Smile, Trash2, Type, Undo2, X, Minus, Plus, Shapes } from "lucide-react";
 import { useBackClose } from "@/lib/useBackClose";
 import { toast } from "sonner";
 import { CropStep } from "@/components/editor/CropStep";
 import { DrawLayer } from "@/components/editor/DrawLayer";
 import { OverlayItem } from "@/components/editor/OverlayItem";
 import { EmojiPicker, Swatches, TextEntry } from "@/components/editor/Panels";
+import { ShapePicker, SHAPE_GREEN } from "@/components/editor/Shapes";
 import { flatten, toUrl } from "@/components/editor/render";
 
 export const CROPPABLE = ["image/jpeg", "image/png", "image/webp"];
@@ -117,6 +118,7 @@ export const ImageEditor = ({ files, initialCaption = "", withCaption = true, on
           <ToolBtn testId="editor-download-btn" label="Baixar" onClick={download}><Download className="h-5 w-5" /></ToolBtn>
           <ToolBtn testId="editor-crop-btn" label="Recortar e girar" onClick={startCrop}><Crop className="h-5 w-5" /></ToolBtn>
           <ToolBtn testId="editor-emoji-btn" label="Emoji" active={mode === "emoji"} onClick={() => { setSel(null); setMode("emoji"); }}><Smile className="h-5 w-5" /></ToolBtn>
+          <ToolBtn testId="editor-shape-btn" label="Formas" active={mode === "shape"} onClick={() => { setSel(null); setMode("shape"); }}><Shapes className="h-5 w-5" /></ToolBtn>
           <ToolBtn testId="editor-text-btn" label="Texto" active={mode === "text"} onClick={() => { setSel(null); setEditing({}); setMode("text"); }}><Type className="h-5 w-5" /></ToolBtn>
           <ToolBtn testId="editor-draw-btn" label="Desenhar" active={mode === "draw"} onClick={() => { setSel(null); setMode(mode === "draw" ? "view" : "draw"); }}><Pencil className="h-5 w-5" /></ToolBtn>
         </div>
@@ -139,11 +141,14 @@ export const ImageEditor = ({ files, initialCaption = "", withCaption = true, on
             </div>
           )}
           {selected && (
+            <>
+            {selected.kind === "shape" && <Swatches value={selected.color} onChange={(c) => patchItem(sel, { color: c })} testPrefix="shape" />}
             <div data-testid="editor-item-controls" className="flex items-center justify-center gap-2">
               <ToolBtn testId="editor-item-smaller" label="Diminuir" onClick={() => patchItem(sel, { size: Math.max(0.03, selected.size * 0.8) })}><Minus className="h-5 w-5" /></ToolBtn>
               <ToolBtn testId="editor-item-bigger" label="Aumentar" onClick={() => patchItem(sel, { size: Math.min(0.6, selected.size * 1.25) })}><Plus className="h-5 w-5" /></ToolBtn>
               <ToolBtn testId="editor-item-delete" label="Remover" onClick={() => { upd((x) => ({ items: x.items.filter((i) => i.id !== sel) })); setSel(null); }}><Trash2 className="h-5 w-5 text-rose-400" /></ToolBtn>
             </div>
+            </>
           )}
           {photos.length > 1 && <Thumbs photos={photos} cur={cur} onPick={pick} onRemove={remove} />}
           <div className="flex items-end gap-2">
@@ -160,6 +165,7 @@ export const ImageEditor = ({ files, initialCaption = "", withCaption = true, on
           </div>
         </div>
       </>)}
+      {mode === "shape" && <ShapePicker onClose={() => setMode("view")} onPick={(shape) => { addItem({ kind: "shape", shape, color: SHAPE_GREEN, size: 0.3 }); setMode("view"); }} />}
       {mode === "emoji" && <EmojiPicker onClose={() => setMode("view")} onPick={(em) => { addItem({ kind: "emoji", text: em, size: 0.15 }); setMode("view"); }} />}
       {mode === "text" && <TextEntry initial={editing} onCancel={() => { setEditing(null); setMode("view"); }} onDone={finishText} />}
     </div>,

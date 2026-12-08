@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Plus, Pencil, Trash2, Phone, UserX, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -12,7 +13,9 @@ export default function GClients() {
   const [q, setQ] = useState("");
   const [form, setForm] = useState({ open: false, client: null });
   const [del, setDel] = useState(null);
-  const [view, setView] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const [view, setView] = useState(params.get("abrir"));
+  useEffect(() => { if (params.get("abrir")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
   const load = () => api.get("/gestao/clients", { params: { q, status } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));

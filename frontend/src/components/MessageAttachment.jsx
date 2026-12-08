@@ -13,8 +13,8 @@ const ImageThumb = ({ a, url }) => {
   const close = useCallback(() => setOpen(false), []);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} data-testid={`attachment-image-${a.file_id}`} className="block cursor-zoom-in">
-        <img src={url} alt={a.filename} className="rounded-lg max-h-72 w-auto object-contain bg-black/20" />
+      <button type="button" onClick={() => setOpen(true)} data-testid={`attachment-image-${a.file_id}`} className="block max-w-full cursor-zoom-in">
+        <img src={url} alt={a.filename} className="rounded-lg max-h-72 max-w-full w-auto h-auto object-contain bg-black/20" />
       </button>
       {open && <ImageLightbox src={url} fileId={a.file_id} filename={a.filename} onClose={close} />}
     </>

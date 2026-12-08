@@ -1,3 +1,4 @@
+import { shapeUrl } from "@/components/editor/Shapes";
 // Canvas helpers for the photo editor. Coordinates are fractions of the image (0-1) so edits survive any display size.
 export const loadImg = (src) => new Promise((resolve, reject) => {
   const i = new Image();
@@ -23,8 +24,13 @@ export function drawStrokes(ctx, strokes, W, H) {
 
 export const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 
-function drawItem(ctx, it, W, H) {
+function drawItem(ctx, it, W, H, shapes) {
   const size = it.size * W;
+  if (it.kind === "shape") {
+    const img = shapes[it.id];
+    if (img) ctx.drawImage(img, it.x * W - size / 2, it.y * H - size / 2, size, size);
+    return;
+  }
   ctx.font = it.kind === "emoji" ? `${size}px ${EMOJI_FONT}` : `bold ${size}px "Manrope", sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -51,7 +57,9 @@ export async function flatten(src, strokes, items) {
   const ctx = c.getContext("2d");
   ctx.drawImage(img, 0, 0);
   drawStrokes(ctx, strokes, W, H);
-  items.forEach((it) => drawItem(ctx, it, W, H));
+  const shapes = {};
+  await Promise.all(items.filter((it) => it.kind === "shape").map(async (it) => { shapes[it.id] = await loadImg(shapeUrl(it.shape, it.color)); }));
+  items.forEach((it) => drawItem(ctx, it, W, H, shapes));
   return c;
 }
 
