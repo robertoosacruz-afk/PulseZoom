@@ -28,6 +28,7 @@ const nav = [
 ];
 
 import { WaReconnectBanner } from "@/components/WaReconnectBanner";
+import { OutageBanner } from "@/components/OutageBanner";
 
 export default function AppShell({ children }) {
   const { canInstall, install } = useInstallPrompt();
@@ -118,6 +119,7 @@ export default function AppShell({ children }) {
 
       <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
         <WaReconnectBanner />
+        <OutageBanner />
         <div className="flex-1 min-h-0">{children}</div>
       </main>
     </div>

@@ -1430,10 +1430,16 @@ class CallSettings(BaseModel):
     message: str = Field(min_length=1)
 
 
+class OutageSettings(BaseModel):
+    enabled: bool = False
+    message: str = Field(min_length=1, max_length=2000)
+
+
 class SettingsIn(BaseModel):
     distribution: DistributionSettings
     business_hours: BusinessHours
     calls: CallSettings
+    outage: OutageSettings
 
 
 @api.get("/settings")
@@ -1443,7 +1449,11 @@ async def read_settings(user=Depends(approved_user)):
 
 @api.put("/settings")
 async def update_settings(body: SettingsIn, user=Depends(approved_user)):
-    return await save_settings(body.model_dump())
+    data = body.model_dump()
+    prev = (await get_settings())["outage"]
+    # Turning the notice on starts a new round: every customer gets it once again.
+    data["outage"]["started_at"] = (prev.get("started_at") if prev.get("enabled") else now_iso()) if body.outage.enabled else None
+    return await save_settings(data)
 
 
 # --------------------------- Quick Replies -----------------------------------
@@ -1466,6 +1476,14 @@ async def create_quick(body: QuickReplyIn, user=Depends(approved_user)):
     doc = {"_id": qid, **body.model_dump(), "created_at": now_iso()}
     await db.quick_replies.insert_one(doc)
     return {**doc, "id": doc.pop("_id")}
+
+
+@api.put("/quick-replies/{qid}")
+async def update_quick(qid: str, body: QuickReplyIn, user=Depends(approved_user)):
+    res = await db.quick_replies.update_one({"_id": qid}, {"$set": {**body.model_dump(), "updated_at": now_iso()}})
+    if not res.matched_count:
+        raise HTTPException(404, "Resposta não encontrada")
+    return {**body.model_dump(), "id": qid}
 
 
 @api.delete("/quick-replies/{qid}")

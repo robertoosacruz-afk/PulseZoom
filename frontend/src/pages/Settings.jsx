@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
-import { Shuffle, Clock, PhoneOff, Save, Loader2 } from "lucide-react";
+import { Shuffle, Clock, PhoneOff, Save, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { BackupCard } from "@/components/BackupCard";
 import { BrandCard } from "@/components/BrandCard";
@@ -89,6 +89,28 @@ function HoursCard({ value, onChange }) {
   );
 }
 
+function OutageCard({ value, onChange, onToggle }) {
+  return (
+    <section data-testid="settings-outage" className={`border rounded-2xl p-4 sm:p-6 transition-colors ${value.enabled ? "bg-amber-400/[0.07] border-amber-400/40" : "bg-[#111622]/90 border-white/[0.08]"}`}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex gap-3">
+          <div className="h-9 w-9 rounded-lg bg-amber-400/15 grid place-items-center shrink-0"><TriangleAlert className="h-4 w-4 text-amber-300" /></div>
+          <div>
+            <h2 className="text-base font-semibold">Aviso de problema no sistema</h2>
+            <p className="text-xs text-slate-400 mt-0.5">Ligado, cada cliente que mandar mensagem recebe este aviso na hora, uma vez enquanto o aviso estiver ligado. Liga e desliga na hora, sem precisar salvar.</p>
+          </div>
+        </div>
+        <Switch data-testid="outage-toggle" checked={value.enabled} onCheckedChange={onToggle} />
+      </div>
+      {value.enabled && <p data-testid="outage-active" className="mt-4 text-xs font-semibold text-amber-300">Aviso LIGADO: os clientes estão recebendo a mensagem abaixo.</p>}
+      <div className="mt-4">
+        <Label className="block mb-1.5 text-xs text-slate-400">Mensagem enviada automaticamente</Label>
+        <Textarea data-testid="outage-message" rows={4} maxLength={2000} value={value.message} onChange={(e) => onChange({ ...value, message: e.target.value })} className="bg-[#1A2130] border-white/[0.08]" />
+      </div>
+    </section>
+  );
+}
+
 function CallsCard({ value, onChange }) {
   return (
     <Card testId="settings-calls" icon={PhoneOff} title="Bloquear ligações"
@@ -108,13 +130,26 @@ export default function Settings() {
   const load = () => { setLoadError(false); api.get("/settings").then((r) => setS(r.data)).catch(() => setLoadError(true)); };
   useEffect(load, []);
 
+  const toggleOutage = async (enabled) => {
+    if (enabled && !s.outage.message.trim()) return toast.error("Escreva a mensagem do aviso antes de ligar.");
+    const next = { ...s, outage: { ...s.outage, enabled } };
+    setS(next);
+    try {
+      const r = await api.put("/settings", next);
+      setS(r.data);
+      window.dispatchEvent(new Event("pz-settings"));
+      toast[enabled ? "warning" : "success"](enabled ? "Aviso de problema LIGADO" : "Aviso de problema desligado");
+    } catch { setS(s); toast.error("Não foi possível alterar o aviso"); }
+  };
+
   const save = async () => {
-    if (!s.business_hours.message.trim() || !s.calls.message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
+    if (!s.business_hours.message.trim() || !s.calls.message.trim() || !s.outage.message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
     if (s.business_hours.days.some((d) => d.open && d.start >= d.end)) return toast.error("O horário de início precisa ser antes do fim.");
     setSaving(true);
     try {
       const r = await api.put("/settings", s);
       setS(r.data);
+      window.dispatchEvent(new Event("pz-settings"));
       toast.success("Configurações salvas");
     } catch (e) {
       const d = e.response?.data?.detail;
@@ -145,6 +180,7 @@ export default function Settings() {
           </Button>
         </div>
         <div className="mt-8 space-y-6">
+          <OutageCard value={s.outage} onChange={(outage) => setS({ ...s, outage })} onToggle={toggleOutage} />
           <DistributionCard value={s.distribution} onChange={(distribution) => setS({ ...s, distribution })} />
           <HoursCard value={s.business_hours} onChange={(business_hours) => setS({ ...s, business_hours })} />
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />

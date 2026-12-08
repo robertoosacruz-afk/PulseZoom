@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Plus, Trash2, Zap, Search } from "lucide-react";
+import { Plus, Trash2, Zap, Search, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 
@@ -12,7 +12,9 @@ export default function QuickReplies() {
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ shortcut: "", title: "", content: "", category: "Geral" });
+  const EMPTY = { shortcut: "", title: "", content: "", category: "Geral" };
+  const [form, setForm] = useState(EMPTY);
+  const [editingId, setEditingId] = useState(null);
 
   const load = async () => {
     const r = await api.get("/quick-replies");
@@ -20,12 +22,17 @@ export default function QuickReplies() {
   };
   useEffect(() => { load(); }, []);
 
+  const openNew = () => { setEditingId(null); setForm(EMPTY); setOpen(true); };
+  const openEdit = (q) => { setEditingId(q.id); setForm({ shortcut: q.shortcut, title: q.title, content: q.content, category: q.category || "Geral" }); setOpen(true); };
   const create = async () => {
     if (!form.shortcut || !form.content) return toast.error("Preencha o atalho e o conteúdo.");
-    await api.post("/quick-replies", form);
-    setForm({ shortcut: "", title: "", content: "", category: "Geral" });
+    try {
+      if (editingId) await api.put(`/quick-replies/${editingId}`, form);
+      else await api.post("/quick-replies", form);
+    } catch { return toast.error("Não foi possível salvar"); }
+    setForm(EMPTY); setEditingId(null);
     setOpen(false);
-    toast.success("Resposta rápida criada");
+    toast.success(editingId ? "Resposta rápida atualizada" : "Resposta rápida criada");
     load();
   };
   const remove = async (id) => {
@@ -48,13 +55,13 @@ export default function QuickReplies() {
             <p className="text-sm text-slate-400 mt-2">Modelos com atalhos como <code className="text-emerald-300">/saudacao</code>, <code className="text-emerald-300">/pix</code> para enviar com um clique.</p>
           </div>
           <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
+            <DialogTrigger asChild onClick={(e) => { e.preventDefault(); openNew(); }}>
               <Button data-testid="new-quick-reply-btn" className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
                 <Plus className="h-4 w-4 mr-2" /> Nova resposta rápida
               </Button>
             </DialogTrigger>
             <DialogContent className="bg-[#111622] border-white/[0.08] text-slate-100">
-              <DialogHeader><DialogTitle>Nova resposta rápida</DialogTitle></DialogHeader>
+              <DialogHeader><DialogTitle>{editingId ? "Editar resposta rápida" : "Nova resposta rápida"}</DialogTitle></DialogHeader>
               <div className="space-y-3">
                 <div>
                   <Label>Atalho (sem barra)</Label>
@@ -104,10 +111,16 @@ export default function QuickReplies() {
                   <p className="text-sm font-semibold mt-2">{q.title}</p>
                   <p className="text-xs text-slate-400 mt-1 leading-relaxed">{q.content}</p>
                 </div>
+                <div className="flex shrink-0">
+                <Button data-testid={`qr-edit-${q.shortcut}`} variant="ghost" size="icon" title="Editar"
+                  onClick={() => openEdit(q)} className="text-slate-500 hover:text-emerald-300 hover:bg-emerald-500/10">
+                  <Pencil className="h-4 w-4" />
+                </Button>
                 <Button data-testid={`qr-delete-${q.shortcut}`} variant="ghost" size="icon"
                   onClick={() => remove(q.id)} className="text-slate-500 hover:text-rose-400 hover:bg-rose-500/10">
                   <Trash2 className="h-4 w-4" />
                 </Button>
+                </div>
               </div>
             </div>
           ))}

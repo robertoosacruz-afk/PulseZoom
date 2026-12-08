@@ -22,6 +22,11 @@ DEFAULT_SETTINGS = {
         "days": [{"day": i, "open": i < 5, "start": "08:00", "end": "18:00"} for i in range(7)],
         "message": "Olá! Recebemos sua mensagem. Nosso horário de atendimento é de segunda a sexta, das 8h às 18h. Assim que a equipe voltar, responderemos por aqui.",
     },
+    "outage": {
+        "enabled": False,
+        "message": "Olá! Estamos com uma instabilidade no sistema neste momento e nossa equipe já está trabalhando para resolver. Assim que normalizar, avisaremos por aqui. Obrigado pela paciência!",
+        "started_at": None,
+    },
     "calls": {
         "block": True,
         "message": "Olá! Não atendemos ligações por aqui. Por favor, envie sua dúvida por mensagem que respondemos em instantes.",
@@ -238,7 +243,20 @@ async def _store_message(conv: dict, msg: Inbound) -> None:
         {"_id": conv["_id"]}, {"$set": {**patch, "last_message": _preview(msg), "last_message_at": created}, **inc})
 
 
+async def _outage_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:
+    """While the outage notice is on, each customer gets it once (on their first message since it was turned on)."""
+    out = settings["outage"]
+    if not (msg.allow_auto_reply and out.get("enabled") and out.get("started_at")):
+        return None
+    res = await db.conversations.update_one(
+        {"_id": conv["_id"], "$or": [{"outage_notified_at": {"$exists": False}}, {"outage_notified_at": {"$lt": out["started_at"]}}]},
+        {"$set": {"outage_notified_at": now_iso()}})
+    return out["message"] if res.modified_count else None
+
+
 async def _auto_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:
+    if settings["outage"].get("enabled"):
+        return await _outage_reply_for(conv, msg, settings)
     bh = settings["business_hours"]
     if not (msg.allow_auto_reply and bh.get("enabled") and not is_open_now(bh)):
         return None
