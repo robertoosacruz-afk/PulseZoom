@@ -119,14 +119,16 @@ def router(approved_user) -> APIRouter:
 
     @r.post("/clients")
     async def create_client(body: ClientIn):
-        doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso()}
+        from gestao_import import client_keys
+        doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), **client_keys(body.document, body.phone)}
         await db.gestao_clients.insert_one(doc)
         return out(doc)
 
     @r.put("/clients/{cid}")
     async def update_client(cid: str, body: ClientIn):
         await _get(db.gestao_clients, cid, "Cliente")
-        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), "updated_at": now_iso()}})
+        from gestao_import import client_keys
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), "updated_at": now_iso(), **client_keys(body.document, body.phone)}})
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         return out(await db.gestao_clients.find_one({"_id": cid}))

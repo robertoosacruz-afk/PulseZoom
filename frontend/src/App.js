@@ -23,6 +23,7 @@ import GFinance from "./pages/gestao/GFinance";
 import GQuotes from "./pages/gestao/GQuotes";
 import GCash from "./pages/gestao/GCash";
 import GExpenses from "./pages/gestao/GExpenses";
+import GImport from "./pages/gestao/GImport";
 import Releases from "@/pages/Releases";
 import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
@@ -82,6 +83,7 @@ export default function App() {
           <Route path="/gestao/orcamentos" element={<Protected><GQuotes /></Protected>} />
           <Route path="/gestao/caixa" element={<Protected><GCash /></Protected>} />
           <Route path="/gestao/despesas" element={<Protected><GExpenses /></Protected>} />
+          <Route path="/gestao/importar" element={<Protected><GImport /></Protected>} />
           <Route path="/versoes" element={<Protected><Releases /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -20,7 +20,7 @@ log = logging.getLogger("zapflow.backup")
 router = APIRouter(prefix="/admin/backups")
 cron_router = APIRouter(prefix="/api/cron")
 
-COLLECTIONS = ["conversations", "messages", "files", "gestao_clients", "gestao_products", "gestao_sales", "gestao_receivables", "gestao_quotes", "gestao_expenses", "gestao_cash"]
+COLLECTIONS = ["conversations", "messages", "files", "gestao_clients", "gestao_products", "gestao_sales", "gestao_receivables", "gestao_quotes", "gestao_expenses", "gestao_cash", "gestao_imports"]
 KEEP_AUTO = 30
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 RUNNING_TIMEOUT = timedelta(minutes=30)

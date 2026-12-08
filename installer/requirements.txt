@@ -44,3 +44,6 @@ urllib3==2.8.0
 uvicorn==0.25.0
 fpdf2==2.9.0
 fonttools==4.69.1
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+xlrd==2.0.2

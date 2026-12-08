@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight, FileText, Landmark, Receipt } from "lucide-react";
+import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight, FileText, Landmark, Receipt, Upload } from "lucide-react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -52,8 +52,15 @@ export default function Gestao() {
   return (
     <div data-testid="gestao-dashboard" className="h-full overflow-y-auto">
       <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10">
-        <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Gestão</p>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Olá, {(user?.name || user?.email || "").split(" ")[0]}</h1>
+        <div className="flex items-end justify-between gap-3 flex-wrap">
+          <div>
+            <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Gestão</p>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Olá, {(user?.name || user?.email || "").split(" ")[0]}</h1>
+          </div>
+          <Link to="/gestao/importar" data-testid="gestao-import-link" className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] px-3 py-2 text-xs text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300 transition-colors">
+            <Upload className="h-3.5 w-3.5" /> Importar backup
+          </Link>
+        </div>
         <div className="mt-5 rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.12] to-transparent p-5 sm:p-6">
           <p className="text-xs text-slate-300">Total vendido em {s ? monthLabel(s.month) : "…"}</p>
           <div className="flex items-center gap-3 mt-1">

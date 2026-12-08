@@ -41,6 +41,7 @@ from releases import STALE_HOURS, releases_origin, admin_router as releases_admi
 import system
 import gestao
 import gestao_extra
+import gestao_import
 import hmac
 from fastapi import BackgroundTasks
 from gestao_docs import build_pdf, due_by_client, get_gsettings, reminder_text
@@ -2074,6 +2075,7 @@ app.include_router(releases_admin_router(admin_user))
 app.include_router(system.router(admin_user))
 app.include_router(gestao.router(approved_user))
 app.include_router(gestao_extra.router(approved_user))
+app.include_router(gestao_import.router(approved_user))
 app.include_router(branding.public_router)
 app.include_router(branding.admin_router(admin_user))
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
