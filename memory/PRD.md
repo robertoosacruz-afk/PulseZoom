@@ -278,3 +278,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Cartões na ordem: Clientes, Vendas, Produtos, Orçamentos, Financeiro, Caixa, Despesas e lucro.
 - O gráfico agora cobre 12 meses, com vendas (verde) e cancelamentos (vermelho) e os totais do período (summary.chart traz cancelled_cents e cancelled_count).
 - Cliente: "Cancelar cadastro" (status=cancelled) tira o cliente da contagem e da escolha nas vendas e orçamentos, guarda o histórico e permite reativar (POST /clients/{id}/cancel e /reactivate; GET /clients?status=active|cancelled|all). A exclusão continua disponível.
+- 2026-12-08: Despesas: categorias novas criadas pelo seletor ('+ Criar nova categoria'), salvas em settings.gestao.expense_categories (POST/DELETE /api/gestao/expenses/categories).

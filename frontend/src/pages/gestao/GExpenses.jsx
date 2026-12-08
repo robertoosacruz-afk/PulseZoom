@@ -7,11 +7,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CategoryField } from "@/components/gestao/CategoryField";
 import { GPage, Confirm, Empty, brl, fmtDate, todayISO, toCents, fieldCls } from "@/components/gestao/shared";
 
 const METHODS = { dinheiro: "Dinheiro (sai do caixa)", pix: "Pix", cartao: "Cartão", boleto: "Boleto" };
 
-function ExpenseForm({ open, onOpenChange, categories, onSaved }) {
+function ExpenseForm({ open, onOpenChange, categories, onCategories, onSaved }) {
   const [f, setF] = useState({});
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (open) setF({ description: "", category: "Outros", amount: "", date: todayISO(), method: "pix" }); }, [open]);
@@ -36,7 +37,7 @@ function ExpenseForm({ open, onOpenChange, categories, onSaved }) {
           <div className="grid grid-cols-2 gap-3">
             <div><Label className="text-xs text-slate-400">Valor (R$) *</Label><Input data-testid="gexp-amount" inputMode="decimal" placeholder="0,00" value={f.amount || ""} onChange={(e) => setF({ ...f, amount: e.target.value })} className={`${fieldCls} mt-1`} /></div>
             <div><Label className="text-xs text-slate-400">Data</Label><Input data-testid="gexp-date" type="date" value={f.date || ""} onChange={(e) => setF({ ...f, date: e.target.value })} className={`${fieldCls} mt-1`} /></div>
-            <div><Label className="text-xs text-slate-400">Categoria</Label>{sel("category", Object.fromEntries(categories.map((c) => [c, c])), "gexp-category")}</div>
+            <div><Label className="text-xs text-slate-400">Categoria</Label><CategoryField value={f.category} onChange={(category) => setF({ ...f, category })} categories={categories} onCategories={onCategories} /></div>
             <div><Label className="text-xs text-slate-400">Pago com</Label>{sel("method", METHODS, "gexp-method")}</div>
           </div>
         </div>
@@ -87,7 +88,7 @@ export default function GExpenses() {
         ))}
       </div>
       {items.length === 0 && <Empty testId="gexp-empty">Nenhuma despesa neste mês.</Empty>}
-      <ExpenseForm open={open} onOpenChange={setOpen} categories={cats} onSaved={load} />
+      <ExpenseForm open={open} onOpenChange={setOpen} categories={cats} onCategories={setCats} onSaved={load} />
       <Confirm open={!!del} onOpenChange={(o) => !o && setDel(null)} title="Excluir despesa?" description={`${del?.description} · ${brl(del?.amount_cents)}`} onConfirm={remove} />
     </GPage>
   );

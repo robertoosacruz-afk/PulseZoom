@@ -29,6 +29,10 @@ class ExpenseIn(BaseModel):
     method: Literal["dinheiro", "pix", "cartao", "boleto"] = "pix"
 
 
+class CategoryIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
 class CashOpenIn(BaseModel):
     opening_cents: int = Field(0, ge=0, le=10**10)
 
@@ -129,9 +133,29 @@ def router(approved_user) -> APIRouter:
         q = {"date": {"$regex": f"^{month[:7]}"}} if month else {}
         return [out(d) for d in await db.gestao_expenses.find(q).sort([("date", -1), ("created_at", -1)]).to_list(2000)]
 
+    async def _categories() -> list[str]:
+        custom = (await db.settings.find_one({"_id": "gestao"}) or {}).get("expense_categories", [])
+        return list(EXPENSE_CATEGORIES[:-1]) + sorted(custom, key=str.lower) + ["Outros"]
+
     @r.get("/expenses/categories")
     async def expense_categories():
-        return list(EXPENSE_CATEGORIES)
+        return await _categories()
+
+    @r.post("/expenses/categories")
+    async def add_category(body: CategoryIn):
+        name = " ".join(body.name.split())
+        if not name:
+            raise HTTPException(400, "Informe o nome da categoria")
+        if name.lower() in (c.lower() for c in await _categories()):
+            raise HTTPException(400, "Essa categoria já existe")
+        await db.settings.update_one({"_id": "gestao"}, {"$addToSet": {"expense_categories": name}}, upsert=True)
+        return await _categories()
+
+    @r.delete("/expenses/categories/{name}")
+    async def remove_category(name: str):
+        """Removes a custom category from the list; expenses already saved keep it."""
+        await db.settings.update_one({"_id": "gestao"}, {"$pull": {"expense_categories": name}})
+        return await _categories()
 
     @r.post("/expenses")
     async def create_expense(body: ExpenseIn, user=Depends(approved_user)):
