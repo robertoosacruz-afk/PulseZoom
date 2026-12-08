@@ -1,0 +1,62 @@
+import { Link } from "react-router-dom";
+import { ArrowLeft, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+
+export const brl = (cents) => ((cents || 0) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+export const toCents = (txt) => Math.round(parseFloat(String(txt || "0").replace(/\./g, "").replace(",", ".")) * 100) || 0;
+export const centsInput = (cents) => ((cents || 0) / 100).toFixed(2).replace(".", ",");
+export const fmtDate = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
+export const todayISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+export const PAYMENT_LABELS = { dinheiro: "Dinheiro", pix: "Pix", cartao: "Cartão", prazo: "A prazo" };
+export const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+export const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
+export const fieldCls = "bg-[#1A2130] border-white/[0.08]";
+
+export function GPage({ title, subtitle, action, children, testId }) {
+  return (
+    <div data-testid={testId} className="h-full overflow-y-auto">
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10">
+        <Link to="/gestao" data-testid="gestao-back" className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-emerald-300">
+          <ArrowLeft className="h-3.5 w-3.5" /> Gestão
+        </Link>
+        <div className="mt-2 flex items-end justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{title}</h1>
+            {subtitle && <p className="text-sm text-slate-400 mt-1.5">{subtitle}</p>}
+          </div>
+          {action}
+        </div>
+        <div className="mt-6">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export const SearchBox = ({ value, onChange, placeholder, testId }) => (
+  <div className="relative">
+    <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+    <Input data-testid={testId} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="pl-9 bg-[#111622] border-white/[0.08]" />
+  </div>
+);
+
+export function Confirm({ open, onOpenChange, title, description, confirmLabel = "Excluir", onConfirm }) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent data-testid="gestao-confirm" className="bg-[#111622] border-white/[0.08] text-slate-100">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription className="text-slate-400">{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel data-testid="gestao-confirm-cancel" className="bg-transparent border-white/[0.1]">Voltar</AlertDialogCancel>
+          <AlertDialogAction data-testid="gestao-confirm-ok" onClick={onConfirm} className="bg-rose-500 hover:bg-rose-400 text-white">{confirmLabel}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+export const Empty = ({ children, testId }) => (
+  <div data-testid={testId} className="text-center text-slate-500 text-sm py-14 border border-dashed border-white/[0.08] rounded-xl">{children}</div>
+);

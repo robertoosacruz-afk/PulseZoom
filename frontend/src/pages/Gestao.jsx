@@ -1,0 +1,76 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight } from "lucide-react";
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { brl, monthLabel } from "@/components/gestao/shared";
+
+const Tile = ({ to, icon: Icon, label, count, badge, testId, delay }) => (
+  <Link to={to} data-testid={testId} style={{ animationDelay: `${delay}ms` }}
+    className="gestao-tile group relative rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-4 sm:p-5 min-h-[120px] flex flex-col justify-between hover:border-emerald-500/40 hover:bg-[#131a28] transition-colors">
+    {badge > 0 && <span data-testid={`${testId}-badge`} className="absolute -top-2 -right-2 min-w-[24px] h-6 px-1.5 rounded-full bg-rose-500 text-white text-xs font-bold grid place-items-center shadow-lg">{badge}</span>}
+    <div className="h-11 w-11 rounded-xl bg-emerald-500/10 grid place-items-center group-hover:bg-emerald-500/20 transition-colors">
+      <Icon className="h-5 w-5 text-emerald-400" />
+    </div>
+    <div className="flex items-end justify-between gap-2 mt-3">
+      <div>
+        <p className="text-sm font-semibold">{label}</p>
+        {count !== undefined && <p data-testid={`${testId}-count`} className="text-xs text-slate-400 tabular-nums">{count} {count === 1 ? "cadastro" : "cadastros"}</p>}
+      </div>
+      <ChevronRight className="h-4 w-4 text-slate-600 group-hover:text-emerald-300 group-hover:translate-x-0.5 transition-transform" />
+    </div>
+  </Link>
+);
+
+function SalesChart({ data }) {
+  const rows = data.map((d) => ({ name: monthLabel(d.month), v: d.total_cents / 100 }));
+  return (
+    <div data-testid="gestao-chart" className="rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-4 sm:p-5">
+      <p className="text-sm font-semibold">Vendas dos últimos 6 meses</p>
+      <div className="h-48 mt-3">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={rows}>
+            <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 11 }} axisLine={false} tickLine={false} />
+            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }} formatter={(v) => [brl(Math.round(v * 100)), "Vendido"]}
+              contentStyle={{ background: "#0A0D14", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12 }} />
+            <Bar dataKey="v" fill="#10b981" radius={[6, 6, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+export default function Gestao() {
+  const { user } = useAuth();
+  const [s, setS] = useState(null);
+  const [hide, setHide] = useState(() => localStorage.getItem("pz_gestao_hide") === "1");
+  useEffect(() => { api.get("/gestao/summary").then((r) => setS(r.data)); }, []);
+  const toggle = () => { localStorage.setItem("pz_gestao_hide", hide ? "0" : "1"); setHide(!hide); };
+  return (
+    <div data-testid="gestao-dashboard" className="h-full overflow-y-auto">
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10">
+        <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Gestão</p>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Olá, {(user?.name || user?.email || "").split(" ")[0]}</h1>
+        <div className="mt-5 rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.12] to-transparent p-5 sm:p-6">
+          <p className="text-xs text-slate-300">Total vendido em {s ? monthLabel(s.month) : "…"}</p>
+          <div className="flex items-center gap-3 mt-1">
+            <p data-testid="gestao-month-total" className="text-3xl sm:text-4xl font-extrabold tabular-nums">{s ? (hide ? "R$ •••••" : brl(s.month_total_cents)) : "…"}</p>
+            <button type="button" data-testid="gestao-toggle-total" onClick={toggle} title={hide ? "Mostrar valor" : "Esconder valor"} className="text-slate-400 hover:text-white">
+              {hide ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
+            </button>
+          </div>
+          {s && <p className="text-xs text-slate-400 mt-1">{s.month_sales} {s.month_sales === 1 ? "venda" : "vendas"} no mês · {hide ? "•••" : brl(s.open_cents)} a receber</p>}
+        </div>
+        <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <Tile to="/gestao/vendas" icon={ShoppingCart} label="Vendas" testId="gestao-tile-vendas" delay={0} />
+          <Tile to="/gestao/clientes" icon={Users} label="Clientes" count={s?.clients} testId="gestao-tile-clientes" delay={60} />
+          <Tile to="/gestao/produtos" icon={Package} label="Produtos" count={s?.products} testId="gestao-tile-produtos" delay={120} />
+          <Tile to="/gestao/financeiro" icon={Wallet} label="Financeiro" badge={s?.open_count} testId="gestao-tile-financeiro" delay={180} />
+        </div>
+        <div className="mt-5">{s && <SalesChart data={s.chart} />}</div>
+      </div>
+    </div>
+  );
+}

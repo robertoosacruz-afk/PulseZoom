@@ -1,0 +1,45 @@
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { brl, fmtDate, PAYMENT_LABELS } from "@/components/gestao/shared";
+
+const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
+
+export function ClientDetail({ clientId, onOpenChange }) {
+  const [c, setC] = useState(null);
+  useEffect(() => { setC(null); if (clientId) api.get(`/gestao/clients/${clientId}`).then((r) => setC(r.data)); }, [clientId]);
+  const a = c?.address || {};
+  const addr = [a.street && `${a.street}${a.number ? `, ${a.number}` : ""}`, a.district, a.city && `${a.city}${a.state ? `/${a.state}` : ""}`, a.zip].filter(Boolean).join(" · ");
+  return (
+    <Sheet open={!!clientId} onOpenChange={onOpenChange}>
+      <SheetContent data-testid="gclient-detail" className="bg-[#0E121B] border-white/[0.08] text-slate-100 w-full sm:max-w-md overflow-y-auto">
+        <SheetHeader><SheetTitle className="text-slate-100">{c?.name || "Carregando…"}</SheetTitle></SheetHeader>
+        {c && (
+          <div className="mt-4 space-y-5">
+            <div className="space-y-1">
+              <Row k="Telefone" v={c.phone} /><Row k="CPF/CNPJ" v={c.document} /><Row k="E-mail" v={c.email} />
+              <Row k="Nascimento" v={fmtDate(c.birth_date)} /><Row k="Endereço" v={addr} /><Row k="Obs." v={c.notes} />
+            </div>
+            <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.06] p-3">
+              <p className="text-xs text-slate-400">Falta pagar</p>
+              <p data-testid="gclient-owed" className="text-xl font-bold text-amber-300 tabular-nums">{brl(c.owed_cents)}</p>
+            </div>
+            <div>
+              <p className="text-sm font-semibold mb-2">Compras ({c.sales.length})</p>
+              <div className="space-y-2">
+                {c.sales.map((s) => (
+                  <div key={s.id} data-testid={`gclient-sale-${s.id}`} className={`rounded-lg border border-white/[0.06] p-3 text-sm ${s.status === "cancelled" ? "opacity-50" : ""}`}>
+                    <div className="flex justify-between gap-2"><span>{fmtDate(s.sale_date)}</span><span className="font-semibold tabular-nums">{brl(s.total_cents)}</span></div>
+                    <p className="text-xs text-slate-400 mt-0.5 truncate">{s.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{PAYMENT_LABELS[s.payment]}{s.payment === "prazo" ? ` em ${s.installments}x` : ""}{s.status === "cancelled" ? " · cancelada" : ""}</p>
+                  </div>
+                ))}
+                {c.sales.length === 0 && <p className="text-xs text-slate-500">Nenhuma compra ainda.</p>}
+              </div>
+            </div>
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}

@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { brl, toCents, centsInput, fieldCls, todayISO, PAYMENT_LABELS } from "@/components/gestao/shared";
+
+const START = () => ({ client_id: "", items: [], discount: "", payment: "pix", installments: 1, first_due: todayISO(), sale_date: todayISO() });
+
+function ItemRow({ it, i, onChange, onRemove }) {
+  return (
+    <div data-testid={`gsale-item-${i}`} className="grid grid-cols-12 gap-2 items-center">
+      <p className="col-span-12 sm:col-span-5 text-sm truncate">{it.name}</p>
+      <Input data-testid={`gsale-item-qty-${i}`} type="number" min={1} value={it.qty} onChange={(e) => onChange({ ...it, qty: Math.max(1, Number(e.target.value) || 1) })} className={`${fieldCls} col-span-3 sm:col-span-2 h-9`} />
+      <Input data-testid={`gsale-item-price-${i}`} inputMode="decimal" value={it.price} onChange={(e) => onChange({ ...it, price: e.target.value })} className={`${fieldCls} col-span-5 sm:col-span-3 h-9`} />
+      <p className="col-span-3 sm:col-span-1 text-xs text-right tabular-nums text-slate-300">{brl(it.qty * toCents(it.price))}</p>
+      <button type="button" data-testid={`gsale-item-remove-${i}`} onClick={onRemove} className="col-span-1 text-slate-500 hover:text-rose-400 justify-self-end"><Trash2 className="h-4 w-4" /></button>
+    </div>
+  );
+}
+
+const Pick = ({ value, onChange, items, placeholder, testId, label }) => (
+  <Select value={value} onValueChange={onChange}>
+    <SelectTrigger data-testid={testId} className={fieldCls}><SelectValue placeholder={placeholder} /></SelectTrigger>
+    <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100 max-h-72">
+      {items.map((x) => <SelectItem key={x.id} value={x.id} data-testid={`${testId}-opt-${x.id}`}>{label(x)}</SelectItem>)}
+    </SelectContent>
+  </Select>
+);
+
+export function SaleForm({ open, onOpenChange, onSaved }) {
+  const [f, setF] = useState(START);
+  const [clients, setClients] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setF(START());
+    api.get("/gestao/clients").then((r) => setClients(r.data));
+    api.get("/gestao/products").then((r) => setProducts(r.data.filter((p) => p.active)));
+  }, [open]);
+  const addProduct = (pid) => { const p = products.find((x) => x.id === pid); setF({ ...f, items: [...f.items, { product_id: p.id, name: p.name, qty: 1, price: centsInput(p.price_cents) }] }); };
+  const subtotal = f.items.reduce((s, it) => s + it.qty * toCents(it.price), 0);
+  const total = Math.max(subtotal - toCents(f.discount), 0);
+  const save = async () => {
+    if (!f.client_id) return toast.error("Escolha o cliente");
+    if (!f.items.length) return toast.error("Adicione pelo menos um produto");
+    setBusy(true);
+    try {
+      await api.post("/gestao/sales", { client_id: f.client_id, items: f.items.map((it) => ({ product_id: it.product_id, qty: it.qty, unit_cents: toCents(it.price) })),
+        discount_cents: toCents(f.discount), payment: f.payment, installments: f.payment === "prazo" ? Number(f.installments) : 1,
+        first_due: f.payment === "prazo" ? f.first_due : null, sale_date: f.sale_date });
+      toast.success("Venda registrada"); onSaved(); onOpenChange(false);
+    } catch (e) { toast.error(typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Não foi possível salvar a venda"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="gsale-form" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-2xl max-h-[92vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>Nova venda</DialogTitle></DialogHeader>
+        <div className="space-y-4">
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2"><Label className="text-xs text-slate-400">Cliente *</Label><div className="mt-1"><Pick testId="gsale-client" value={f.client_id} onChange={(client_id) => setF({ ...f, client_id })} items={clients} placeholder={clients.length ? "Escolha o cliente" : "Cadastre um cliente antes"} label={(c) => c.name} /></div></div>
+            <div><Label className="text-xs text-slate-400">Data da venda</Label><Input data-testid="gsale-date" type="date" value={f.sale_date} onChange={(e) => setF({ ...f, sale_date: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+          </div>
+          <div>
+            <Label className="text-xs text-slate-400">Produtos</Label>
+            <div className="mt-1 space-y-2">
+              {f.items.map((it, i) => <ItemRow key={i} it={it} i={i} onChange={(n) => setF({ ...f, items: f.items.map((x, j) => (j === i ? n : x)) })} onRemove={() => setF({ ...f, items: f.items.filter((_, j) => j !== i) })} />)}
+              <Pick testId="gsale-add-product" value="" onChange={addProduct} items={products} placeholder={<span className="flex items-center gap-1.5"><Plus className="h-3.5 w-3.5" /> Adicionar produto</span>} label={(p) => `${p.name} · ${brl(p.price_cents)}`} />
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div><Label className="text-xs text-slate-400">Desconto (R$)</Label><Input data-testid="gsale-discount" inputMode="decimal" placeholder="0,00" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+            <div><Label className="text-xs text-slate-400">Pagamento</Label><div className="mt-1"><Pick testId="gsale-payment" value={f.payment} onChange={(payment) => setF({ ...f, payment })} items={Object.keys(PAYMENT_LABELS).map((id) => ({ id }))} label={(x) => PAYMENT_LABELS[x.id]} /></div></div>
+          </div>
+          {f.payment === "prazo" && (
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-3">
+              <div><Label className="text-xs text-slate-400">Parcelas</Label><Input data-testid="gsale-installments" type="number" min={1} max={48} value={f.installments} onChange={(e) => setF({ ...f, installments: Math.min(48, Math.max(1, Number(e.target.value) || 1)) })} className={`${fieldCls} mt-1`} /></div>
+              <div><Label className="text-xs text-slate-400">1º vencimento</Label><Input data-testid="gsale-first-due" type="date" value={f.first_due} onChange={(e) => setF({ ...f, first_due: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+              <p className="col-span-2 text-xs text-amber-200/80">{f.installments}x de {brl(Math.floor(total / f.installments))} (parcelas vão para o Financeiro)</p>
+            </div>
+          )}
+          <div className="flex justify-between items-end border-t border-white/[0.06] pt-3">
+            <p className="text-xs text-slate-400">Subtotal {brl(subtotal)}</p>
+            <p className="text-right"><span className="text-xs text-slate-400 block">Total</span><span data-testid="gsale-total" className="text-2xl font-extrabold tabular-nums text-emerald-300">{brl(total)}</span></p>
+          </div>
+        </div>
+        <DialogFooter><Button data-testid="gsale-save" disabled={busy} onClick={save} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">Registrar venda</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

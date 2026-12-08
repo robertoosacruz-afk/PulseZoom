@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { fieldCls } from "@/components/gestao/shared";
+
+const EMPTY = { name: "", phone: "", document: "", email: "", birth_date: "", notes: "",
+  address: { street: "", number: "", district: "", city: "", state: "", zip: "" } };
+
+const F = ({ label, className = "", children }) => <div className={className}><Label className="text-xs text-slate-400">{label}</Label><div className="mt-1">{children}</div></div>;
+
+export function ClientForm({ open, onOpenChange, client, onSaved }) {
+  const [f, setF] = useState(EMPTY);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setF(client ? { ...EMPTY, ...client, birth_date: client.birth_date || "", address: { ...EMPTY.address, ...client.address } } : EMPTY); }, [open, client]);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const setA = (k) => (e) => setF({ ...f, address: { ...f.address, [k]: k === "state" ? e.target.value.toUpperCase().slice(0, 2) : e.target.value } });
+  const save = async () => {
+    if (!f.name.trim()) return toast.error("Informe o nome do cliente");
+    setBusy(true);
+    const { id, sales, owed_cents, created_at, updated_at, ...body } = f;
+    try {
+      const r = client ? await api.put(`/gestao/clients/${client.id}`, { ...body, birth_date: body.birth_date || null })
+        : await api.post("/gestao/clients", { ...body, birth_date: body.birth_date || null });
+      toast.success(client ? "Cliente atualizado" : "Cliente cadastrado");
+      onSaved(r.data); onOpenChange(false);
+    } catch (e) { toast.error(e.response?.data?.detail?.[0]?.msg || e.response?.data?.detail || "Não foi possível salvar"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="gclient-form" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>{client ? "Editar cliente" : "Novo cliente"}</DialogTitle></DialogHeader>
+        <div className="grid grid-cols-6 gap-3">
+          <F label="Nome *" className="col-span-6"><Input data-testid="gclient-name" value={f.name} onChange={set("name")} className={fieldCls} /></F>
+          <F label="Telefone / WhatsApp" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-phone" value={f.phone} onChange={set("phone")} className={fieldCls} /></F>
+          <F label="CPF / CNPJ" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-document" value={f.document} onChange={set("document")} className={fieldCls} /></F>
+          <F label="E-mail" className="col-span-6 sm:col-span-4"><Input data-testid="gclient-email" type="email" value={f.email} onChange={set("email")} className={fieldCls} /></F>
+          <F label="Nascimento" className="col-span-6 sm:col-span-2"><Input data-testid="gclient-birth" type="date" value={f.birth_date} onChange={set("birth_date")} className={fieldCls} /></F>
+          <F label="Rua" className="col-span-6 sm:col-span-4"><Input data-testid="gclient-street" value={f.address.street} onChange={setA("street")} className={fieldCls} /></F>
+          <F label="Número" className="col-span-2"><Input data-testid="gclient-number" value={f.address.number} onChange={setA("number")} className={fieldCls} /></F>
+          <F label="Bairro" className="col-span-4 sm:col-span-2"><Input data-testid="gclient-district" value={f.address.district} onChange={setA("district")} className={fieldCls} /></F>
+          <F label="Cidade" className="col-span-4 sm:col-span-2"><Input data-testid="gclient-city" value={f.address.city} onChange={setA("city")} className={fieldCls} /></F>
+          <F label="UF" className="col-span-2 sm:col-span-1"><Input data-testid="gclient-state" value={f.address.state} onChange={setA("state")} className={fieldCls} /></F>
+          <F label="CEP" className="col-span-6 sm:col-span-1"><Input data-testid="gclient-zip" value={f.address.zip} onChange={setA("zip")} className={fieldCls} /></F>
+          <F label="Observações" className="col-span-6"><Textarea data-testid="gclient-notes" rows={3} value={f.notes} onChange={set("notes")} className={fieldCls} /></F>
+        </div>
+        <DialogFooter>
+          <Button data-testid="gclient-save" disabled={busy} onClick={save} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">Salvar</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

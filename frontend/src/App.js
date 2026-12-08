@@ -15,6 +15,11 @@ import Servers from "@/pages/Servers";
 import Links from "@/pages/Links";
 import Lessons from "@/pages/Lessons";
 import Banners from "@/pages/Banners";
+import Gestao from "./pages/Gestao";
+import GClients from "./pages/gestao/GClients";
+import GProducts from "./pages/gestao/GProducts";
+import GSales from "./pages/gestao/GSales";
+import GFinance from "./pages/gestao/GFinance";
 import Releases from "@/pages/Releases";
 import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
@@ -66,6 +71,11 @@ export default function App() {
           <Route path="/links" element={<Protected><Links /></Protected>} />
           <Route path="/treinamentos" element={<Protected><Lessons /></Protected>} />
           <Route path="/banners" element={<Protected><Banners /></Protected>} />
+          <Route path="/gestao" element={<Protected><Gestao /></Protected>} />
+          <Route path="/gestao/clientes" element={<Protected><GClients /></Protected>} />
+          <Route path="/gestao/produtos" element={<Protected><GProducts /></Protected>} />
+          <Route path="/gestao/vendas" element={<Protected><GSales /></Protected>} />
+          <Route path="/gestao/financeiro" element={<Protected><GFinance /></Protected>} />
           <Route path="/versoes" element={<Protected><Releases /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

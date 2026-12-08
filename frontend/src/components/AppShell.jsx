@@ -5,7 +5,7 @@ import { useInstallPrompt } from "@/lib/useInstallPrompt";
 import { SignatureDialog } from "@/components/SignatureDialog";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import { useBrand } from "@/context/BrandContext";
-import { KeyRound, PackageCheck } from "lucide-react";
+import { KeyRound, PackageCheck, Store } from "lucide-react";
 import { WhatsNew } from "@/components/WhatsNew";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -15,6 +15,7 @@ import { toast } from "sonner";
 
 const nav = [
   { to: "/", label: "Atendimentos", icon: MessageSquare, testId: "nav-inbox" },
+  { to: "/gestao", label: "Gestão", icon: Store, testId: "nav-gestao" },
   { to: "/clientes", label: "Clientes", icon: BookUser, testId: "nav-clientes" },
   { to: "/conexao", label: "Conexão", icon: QrCode, testId: "nav-conexao" },
   { to: "/respostas", label: "Respostas", icon: Zap, testId: "nav-respostas" },

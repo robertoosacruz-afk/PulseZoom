@@ -1,0 +1,49 @@
+import { useEffect, useState } from "react";
+import { Plus, Ban } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { GPage, Confirm, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls } from "@/components/gestao/shared";
+import { SaleForm } from "@/components/gestao/SaleForm";
+
+export default function GSales() {
+  const [month, setMonth] = useState(todayISO().slice(0, 7));
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [cancel, setCancel] = useState(null);
+  const load = () => api.get("/gestao/sales", { params: { month } }).then((r) => setItems(r.data));
+  useEffect(() => { load(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doCancel = async () => {
+    try { await api.post(`/gestao/sales/${cancel.id}/cancel`); toast("Venda cancelada"); load(); }
+    catch (e) { toast.error(e.response?.data?.detail || "Não foi possível cancelar"); }
+    setCancel(null);
+  };
+  const total = items.filter((s) => s.status === "active").reduce((t, s) => t + s.total_cents, 0);
+  return (
+    <GPage testId="gsales-page" title="Vendas" subtitle={`Total do mês: ${brl(total)}`}
+      action={<Button data-testid="gsale-new" onClick={() => setOpen(true)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Plus className="h-4 w-4 mr-1.5" /> Nova venda</Button>}>
+      <Input data-testid="gsale-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={`${fieldCls} w-48`} />
+      <div className="mt-4 space-y-2">
+        {items.map((s) => (
+          <div key={s.id} data-testid={`gsale-row-${s.id}`} className={`rounded-xl border border-white/[0.07] bg-[#111622]/90 px-4 py-3 flex items-center gap-3 ${s.status === "cancelled" ? "opacity-50" : ""}`}>
+            <div className="min-w-0 flex-1">
+              <p className="font-medium truncate">{s.client_name}</p>
+              <p className="text-xs text-slate-400 truncate">{s.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}</p>
+              <p className="text-[11px] text-slate-500">{fmtDate(s.sale_date)} · {PAYMENT_LABELS[s.payment]}{s.payment === "prazo" ? ` em ${s.installments}x` : ""} · por {s.created_by_name}</p>
+            </div>
+            <div className="text-right">
+              <p data-testid={`gsale-total-${s.id}`} className="font-bold tabular-nums">{brl(s.total_cents)}</p>
+              {s.status === "cancelled" ? <p data-testid={`gsale-cancelled-${s.id}`} className="text-[10px] uppercase text-rose-300">Cancelada</p>
+                : <button type="button" data-testid={`gsale-cancel-${s.id}`} onClick={() => setCancel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Ban className="h-3 w-3" /> Cancelar</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+      {items.length === 0 && <Empty testId="gsale-empty">Nenhuma venda neste mês.</Empty>}
+      <SaleForm open={open} onOpenChange={setOpen} onSaved={load} />
+      <Confirm open={!!cancel} onOpenChange={(o) => !o && setCancel(null)} title="Cancelar venda?" confirmLabel="Cancelar venda"
+        description={`Venda de ${brl(cancel?.total_cents)} para ${cancel?.client_name}. As parcelas ainda não pagas saem do Financeiro.`} onConfirm={doCancel} />
+    </GPage>
+  );
+}

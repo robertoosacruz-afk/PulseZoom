@@ -127,3 +127,6 @@ code,
 .lesson-prose ol { list-style: decimal; padding-left: 1.4rem; margin: .5rem 0; }
 .lesson-prose blockquote { border-left: 3px solid #34d399; padding: .25rem .9rem; margin: .75rem 0; color: #cbd5e1; background: rgba(52,211,153,.06); border-radius: 0 .375rem .375rem 0; }
 .lesson-prose a { color: #6ee7b7; text-decoration: underline; }
+
+@keyframes gestao-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.gestao-tile { animation: gestao-in 0.4s ease-out both; }

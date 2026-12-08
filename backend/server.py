@@ -39,6 +39,7 @@ from local_auth import PasswordIn, check_strength, hash_password, local_mode, ro
 import branding
 from releases import STALE_HOURS, releases_origin, admin_router as releases_admin_router, client_message, router as releases_router
 import system
+import gestao
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
@@ -1947,6 +1948,7 @@ app.include_router(local_auth_router)
 app.include_router(releases_router)
 app.include_router(releases_admin_router(admin_user))
 app.include_router(system.router(admin_user))
+app.include_router(gestao.router(approved_user))
 app.include_router(branding.public_router)
 app.include_router(branding.admin_router(admin_user))
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])

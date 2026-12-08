@@ -1,0 +1,89 @@
+import { useEffect, useState } from "react";
+import { CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls } from "@/components/gestao/shared";
+
+const FILTERS = [["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
+const METHODS = ["dinheiro", "pix", "cartao"];
+
+function PayDialog({ rec, onOpenChange, onDone }) {
+  const [date, setDate] = useState(todayISO());
+  const [method, setMethod] = useState("pix");
+  useEffect(() => { if (rec) { setDate(todayISO()); setMethod("pix"); } }, [rec]);
+  const pay = async () => {
+    try { await api.post(`/gestao/receivables/${rec.id}/pay`, { paid_date: date, method }); toast.success("Parcela marcada como paga"); onDone(); onOpenChange(false); }
+    catch (e) { toast.error(e.response?.data?.detail || "Não foi possível marcar"); }
+  };
+  return (
+    <Dialog open={!!rec} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="gpay-dialog" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-sm">
+        <DialogHeader><DialogTitle>Marcar como paga</DialogTitle></DialogHeader>
+        {rec && <p className="text-sm text-slate-300">{rec.client_name} · parcela {rec.number}/{rec.of} · <b>{brl(rec.amount_cents)}</b></p>}
+        <div><Label className="text-xs text-slate-400">Data do pagamento</Label><Input data-testid="gpay-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${fieldCls} mt-1`} /></div>
+        <div className="flex gap-2">
+          {METHODS.map((m) => (
+            <button key={m} type="button" data-testid={`gpay-method-${m}`} onClick={() => setMethod(m)}
+              className={`flex-1 rounded-lg border px-2 py-2 text-sm transition-colors ${method === m ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400"}`}>{PAYMENT_LABELS[m]}</button>
+          ))}
+        </div>
+        <DialogFooter><Button data-testid="gpay-confirm" onClick={pay} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">Confirmar pagamento</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const Stat = ({ label, value, tone, testId }) => (
+  <div className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4"><p className="text-xs text-slate-400">{label}</p><p data-testid={testId} className={`text-xl font-bold tabular-nums ${tone}`}>{value}</p></div>
+);
+
+export default function GFinance() {
+  const [filter, setFilter] = useState("overdue");
+  const [items, setItems] = useState([]);
+  const [sum, setSum] = useState(null);
+  const [pay, setPay] = useState(null);
+  const load = () => {
+    api.get("/gestao/receivables", { params: { filter } }).then((r) => setItems(r.data));
+    api.get("/gestao/summary").then((r) => setSum(r.data));
+  };
+  useEffect(load, [filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const t = todayISO();
+  return (
+    <GPage testId="gfinance-page" title="Financeiro" subtitle="Contas a receber das vendas a prazo.">
+      <div className="grid grid-cols-2 gap-3">
+        <Stat testId="gfin-open-total" label={`Em aberto (${sum?.open_count ?? 0})`} value={brl(sum?.open_cents)} tone="text-amber-300" />
+        <Stat testId="gfin-received-month" label="Recebido no mês" value={brl(sum?.received_month_cents)} tone="text-emerald-300" />
+      </div>
+      <div className="mt-4 flex gap-2 flex-wrap">
+        {FILTERS.map(([id, label]) => (
+          <button key={id} type="button" data-testid={`gfin-filter-${id}`} onClick={() => setFilter(id)}
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${filter === id ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>
+            {label}{id === "overdue" && sum?.overdue_count ? ` (${sum.overdue_count})` : ""}
+          </button>
+        ))}
+      </div>
+      <div className="mt-4 space-y-2">
+        {items.map((r) => (
+          <div key={r.id} data-testid={`grec-row-${r.id}`} className="rounded-xl border border-white/[0.07] bg-[#111622]/90 px-4 py-3 flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium truncate">{r.client_name}</p>
+              <p className={`text-xs ${r.status === "open" && r.due_date < t ? "text-rose-300" : "text-slate-400"}`}>
+                Parcela {r.number}/{r.of} · {r.status === "paid" ? `paga em ${fmtDate(r.paid_date)} (${PAYMENT_LABELS[r.paid_method]})` : `vence ${fmtDate(r.due_date)}`}
+              </p>
+            </div>
+            <p className="font-bold tabular-nums">{brl(r.amount_cents)}</p>
+            {r.status === "open" ? (
+              <Button data-testid={`grec-pay-${r.id}`} size="sm" onClick={() => setPay(r)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 h-8"><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Paga</Button>
+            ) : <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
+          </div>
+        ))}
+      </div>
+      {items.length === 0 && <Empty testId="gfin-empty">Nada por aqui.</Empty>}
+      <PayDialog rec={pay} onOpenChange={(o) => !o && setPay(null)} onDone={load} />
+    </GPage>
+  );
+}
