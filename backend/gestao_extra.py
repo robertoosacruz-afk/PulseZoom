@@ -3,6 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from pymongo.errors import DuplicateKeyError
 
 from core import db, new_id, now_iso
 from gestao import DATE_RE, SaleItem, _get, build_items, out, today
@@ -58,6 +59,8 @@ def _by(user: dict) -> dict:
 
 async def cash_view(c: dict) -> dict:
     """The register with what should be in the drawer: opening + cash in (sales, installments, top-ups) - withdrawals - cash expenses."""
+    if c.get("snapshot"):  # closed registers keep the figures of the moment they were closed
+        return {**out(c), **c["snapshot"]}
     end = c.get("closed_at") or "9999"
     rng = {"$gte": c["opened_at"], "$lte": end}
     sales = await db.gestao_sales.find({"status": "active", "payment": "dinheiro", "created_at": rng}, {"total_cents": 1}).to_list(10000)
@@ -153,11 +156,14 @@ def router(approved_user) -> APIRouter:
 
     @r.post("/cash/open")
     async def cash_open(body: CashOpenIn, user=Depends(approved_user)):
-        if await db.gestao_cash.find_one({"status": "open"}):
-            raise HTTPException(400, "O caixa já está aberto")
         doc = {"_id": new_id(), "status": "open", "opening_cents": body.opening_cents, "opened_at": now_iso(), "date": today(),
                "opened_by_name": user.get("name") or user.get("email"), "movements": []}
-        await db.gestao_cash.insert_one(doc)
+        # Only one register may be open at a time, even with simultaneous clicks.
+        await db.gestao_cash.create_index("status", unique=True, name="one_open_register", partialFilterExpression={"status": "open"})
+        try:
+            await db.gestao_cash.insert_one(doc)
+        except DuplicateKeyError:
+            raise HTTPException(400, "O caixa já está aberto")
         return await cash_view(doc)
 
     @r.post("/cash/movement")
@@ -174,10 +180,14 @@ def router(approved_user) -> APIRouter:
         if not c:
             raise HTTPException(400, "O caixa não está aberto")
         closed_at = now_iso()
-        expected = (await cash_view({**c, "closed_at": closed_at}))["expected_cents"]
-        await db.gestao_cash.update_one({"_id": c["_id"], "status": "open"}, {"$set": {
+        view = await cash_view({**c, "closed_at": closed_at})
+        keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents")
+        res = await db.gestao_cash.update_one({"_id": c["_id"], "status": "open", "movements": c.get("movements", [])}, {"$set": {
             "status": "closed", "closed_at": closed_at, "closed_by_name": user.get("name") or user.get("email"),
-            "counted_cents": body.counted_cents, "closing_expected_cents": expected}})
+            "counted_cents": body.counted_cents, "closing_expected_cents": view["expected_cents"],
+            "snapshot": {k: view[k] for k in keys}}})
+        if not res.modified_count:
+            raise HTTPException(409, "O caixa mudou enquanto você fechava. Confira os valores e tente de novo.")
         return await cash_view(await db.gestao_cash.find_one({"_id": c["_id"]}))
 
     # ---------------- Settings ----------------

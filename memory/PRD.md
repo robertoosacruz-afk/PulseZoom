@@ -253,3 +253,12 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - As coleções da Gestão entraram no backup. O pacote de revenda foi gerado de novo (2026.12.08-1157) e chega aos clientes após o Deploy.
 - Backlog Fase 2: Orçamentos→venda, Caixa diário, Receitas/Despesas. Fase 3: estoque, recibo em PDF pelo WhatsApp, relatórios por vendedor/produto.
 - Pontos em aberto da revisão: dados da Gestão compartilhados por todas as contas aprovadas (por desenho do plano); gravação da venda e das parcelas sem transação; "Recebido no mês" soma também as vendas à vista.
+
+## 2026-12-08: Pulse Gestão (Fase 2)
+- Recibo de venda e orçamento em PDF (fpdf2, gestao_docs.py) enviados pela conversa de WhatsApp do cliente (POST /api/gestao/sales/{id}/send-receipt e /api/gestao/quotes/{id}/send).
+- Lembrete de parcelas: cron diário às 9h (America/Sao_Paulo) em /api/cron/gestao-reminders, também no agendador do docker-compose. Vai uma mensagem por cliente, todo dia até pagar, e cada parcela recebe no máximo um lembrete por dia. Há um botão "Enviar lembretes agora" e um lembrete por parcela; o texto e a opção de ligar/desligar ficam em /api/gestao/settings.
+- Orçamentos (gestao_extra.py): numeração sequencial; "Aprovar e virar venda" reserva o orçamento de forma atômica e grava a venda para o cliente do orçamento.
+- Despesas: lucro do mês = total vendido − despesas.
+- Caixa único da loja: um índice único impede dois caixas abertos ao mesmo tempo, e o fechamento guarda os valores daquele momento.
+- O pacote de revenda foi gerado de novo (2026.12.08-1223).
+- Pontos em aberto: a mensagem "enviado" aparece quando o envio entra na fila, mesmo antes de o WhatsApp confirmar a entrega; o lembrete individual não respeita o limite de um por dia; as gravações não usam transações ou chaves de repetição (idempotência).

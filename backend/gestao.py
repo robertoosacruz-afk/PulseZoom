@@ -177,10 +177,21 @@ def router(approved_user) -> APIRouter:
 
     @r.post("/sales")
     async def create_sale(body: SaleIn, user=Depends(approved_user)):
-        client = await _get(db.gestao_clients, body.client_id, "Cliente")
+        quote = None
+        if body.quote_id:  # atomic claim: one quote can become only one sale, always for the quote's own client
+            quote = await db.gestao_quotes.find_one_and_update({"_id": body.quote_id, "status": "open"}, {"$set": {"status": "approving"}})
+            if not quote:
+                raise HTTPException(400, "Orçamento não está mais em aberto")
+        try:
+            return await _insert_sale(body, user, quote)
+        except Exception:
+            if quote:
+                await db.gestao_quotes.update_one({"_id": quote["_id"], "status": "approving"}, {"$set": {"status": "open"}})
+            raise
+
+    async def _insert_sale(body: SaleIn, user: dict, quote: dict | None) -> dict:
+        client = await _get(db.gestao_clients, quote["client_id"] if quote else body.client_id, "Cliente")
         items, subtotal = await build_items(body.items)
-        if body.quote_id and not await db.gestao_quotes.find_one({"_id": body.quote_id, "status": "open"}):
-            raise HTTPException(400, "Orçamento não está mais em aberto")
         if body.discount_cents > subtotal:
             raise HTTPException(400, "O desconto é maior que o valor da venda")
         total = subtotal - body.discount_cents
