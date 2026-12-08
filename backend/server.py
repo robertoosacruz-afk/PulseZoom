@@ -10,6 +10,7 @@ import uuid
 import logging
 import secrets
 import asyncio
+import random
 import json
 import time
 import requests
@@ -1430,9 +1431,28 @@ class CallSettings(BaseModel):
     message: str = Field(min_length=1)
 
 
+class OutageTemplate(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    message: str = Field(min_length=1, max_length=2000)
+
+
 class OutageSettings(BaseModel):
     enabled: bool = False
     message: str = Field(min_length=1, max_length=2000)
+    back_enabled: bool = True
+    back_message: str = Field(min_length=1, max_length=2000)
+    templates: list[OutageTemplate] = Field(default_factory=list, max_length=20)
+
+
+async def send_back_notices(started_at: str, text: str) -> None:
+    """After the notice is turned off: tells each customer who got it that things are back, one by one."""
+    convs = await db.conversations.find({"outage_notified_at": {"$gte": started_at}, "customer_jid": {"$nin": [None, ""]}},
+                                        {"customer_jid": 1}).to_list(5000)
+    for c in convs:
+        claimed = await db.conversations.update_one({"_id": c["_id"], "outage_back_at": {"$ne": started_at}}, {"$set": {"outage_back_at": started_at}})
+        if claimed.modified_count:
+            await bridge._send_auto(c["_id"], c["customer_jid"], text)
+            await asyncio.sleep(random.uniform(2, 4))
 
 
 class SettingsIn(BaseModel):
@@ -1453,7 +1473,10 @@ async def update_settings(body: SettingsIn, user=Depends(approved_user)):
     prev = (await get_settings())["outage"]
     # Turning the notice on starts a new round: every customer gets it once again.
     data["outage"]["started_at"] = (prev.get("started_at") if prev.get("enabled") else now_iso()) if body.outage.enabled else None
-    return await save_settings(data)
+    saved = await save_settings(data)
+    if prev.get("enabled") and not body.outage.enabled and body.outage.back_enabled and prev.get("started_at"):
+        asyncio.create_task(send_back_notices(prev["started_at"], body.outage.back_message.strip()))
+    return saved
 
 
 # --------------------------- Quick Replies -----------------------------------
@@ -1462,6 +1485,44 @@ class QuickReplyIn(BaseModel):
     title: str
     content: str
     category: str = "Geral"
+    attachment_file_id: Optional[str] = None
+
+
+async def _quick_doc(body: QuickReplyIn) -> dict:
+    """The file a quick reply carries is looked up on the server, never trusted from the browser."""
+    doc = body.model_dump(exclude={"attachment_file_id"})
+    rec = await db.files.find_one({"_id": body.attachment_file_id, "is_deleted": {"$ne": True}}) if body.attachment_file_id else None
+    if body.attachment_file_id and not rec:
+        raise HTTPException(400, "Arquivo da resposta não encontrado")
+    doc["attachment"] = attachment_out(rec) if rec else None
+    return doc
+
+
+QUICK_FILE_MAX = 50 * 1024 * 1024
+
+
+@api.post("/quick-replies/file")
+async def upload_quick_file(file: UploadFile = File(...), user=Depends(approved_user)):
+    raw = await file.read(QUICK_FILE_MAX + 1)
+    if len(raw) > QUICK_FILE_MAX:
+        raise HTTPException(413, "Arquivo maior que 50 MB")
+    return await save_file(raw, file.filename or "arquivo", file.content_type or "application/octet-stream", uploaded_by=str(user["_id"]))
+
+
+class QuickSendBody(BaseModel):
+    quick_reply_id: str
+    caption: str = Field("", max_length=4000)
+    reply_to_id: Optional[str] = None
+
+
+@api.post("/conversations/{conv_id}/quick-file")
+async def send_quick_file(conv_id: str, body: QuickSendBody, user=Depends(approved_user)):
+    q = await db.quick_replies.find_one({"_id": body.quick_reply_id})
+    if not q or not q.get("attachment"):
+        raise HTTPException(404, "Resposta rápida sem arquivo")
+    conv = await get_conv_or_404(conv_id)
+    stored, job = await _reply_parts(conv, body.reply_to_id)
+    return await _deliver_file(conv, user, body.caption.strip(), q["attachment"], stored, job)
 
 
 @api.get("/quick-replies")
@@ -1473,17 +1534,18 @@ async def list_quick(user=Depends(approved_user)):
 @api.post("/quick-replies")
 async def create_quick(body: QuickReplyIn, user=Depends(approved_user)):
     qid = new_id()
-    doc = {"_id": qid, **body.model_dump(), "created_at": now_iso()}
+    doc = {"_id": qid, **(await _quick_doc(body)), "created_at": now_iso()}
     await db.quick_replies.insert_one(doc)
     return {**doc, "id": doc.pop("_id")}
 
 
 @api.put("/quick-replies/{qid}")
 async def update_quick(qid: str, body: QuickReplyIn, user=Depends(approved_user)):
-    res = await db.quick_replies.update_one({"_id": qid}, {"$set": {**body.model_dump(), "updated_at": now_iso()}})
+    doc = await _quick_doc(body)
+    res = await db.quick_replies.update_one({"_id": qid}, {"$set": {**doc, "updated_at": now_iso()}})
     if not res.matched_count:
         raise HTTPException(404, "Resposta não encontrada")
-    return {**body.model_dump(), "id": qid}
+    return {**doc, "id": qid}
 
 
 @api.delete("/quick-replies/{qid}")

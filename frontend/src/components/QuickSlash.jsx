@@ -1,4 +1,4 @@
-import { Zap } from "lucide-react";
+import { Paperclip, Zap } from "lucide-react";
 
 export const slashTerm = (text) => text.match(/(^|\s)\/(\S*)$/)?.[2]?.toLowerCase() ?? null;
 
@@ -16,7 +16,7 @@ export const QuickSlash = ({ items, active, onPick, onHover }) => (
       <button key={q.id} type="button" data-testid={`quick-slash-${q.shortcut}`} onMouseEnter={() => onHover(i)}
         onMouseDown={(e) => { e.preventDefault(); onPick(q); }}
         className={`w-full text-left px-3 py-1.5 flex flex-col transition-colors ${i === active ? "bg-emerald-500/10" : "hover:bg-white/[0.04]"}`}>
-        <span className="font-mono text-emerald-300 text-[11px]">/{q.shortcut}</span>
+        <span className="font-mono text-emerald-300 text-[11px] flex items-center gap-1">/{q.shortcut}{q.attachment && <Paperclip className="h-3 w-3 text-slate-400" />}</span>
         <span className="text-xs text-slate-300 line-clamp-1">{q.content}</span>
       </button>
     ))}

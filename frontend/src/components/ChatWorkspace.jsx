@@ -35,6 +35,7 @@ import { DueDateControl } from "@/components/DueDate";
 import { StickerPicker } from "@/components/StickerPicker";
 import { EmojiButton } from "@/components/EmojiButton";
 import { QuickSlash, slashTerm, filterQuick } from "@/components/QuickSlash";
+import { QuickFileBadge } from "@/components/QuickFile";
 import { DaySeparator, dayKey } from "@/components/DaySeparator";
 import { EditMessageDialog } from "@/components/EditMessageDialog";
 import { ImageEditor, CROPPABLE } from "@/components/ImageEditor";
@@ -55,6 +56,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [tagInput, setTagInput] = useState("");
   const [slashIdx, setSlashIdx] = useState(0);
   const [slashOff, setSlashOff] = useState(false);
+  const [quickFile, setQuickFile] = useState(null);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [uploadPct, setUploadPct] = useState(null);
   const [contact, setContact] = useState(null);
@@ -69,7 +71,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
   const [editMsg, setEditMsg] = useState(null);
   const [cropFile, setCropFile] = useState(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
-  useEffect(() => { setReplyTo(null); }, [conversationId]);
+  useEffect(() => { setReplyTo(null); setQuickFile(null); }, [conversationId]);
   const docRef = useRef(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const { others, signal } = usePresence(conversationId);
@@ -138,9 +140,13 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
 
   const send = async () => {
     const t = text.trim();
-    if (!t) return;
-    const r = await api.post(`/conversations/${conversationId}/messages`, { text: t, kind, reply_to_id: kind === "message" ? replyTo?.id : undefined });
+    const withFile = quickFile && kind === "message";
+    if (!t && !withFile) return;
+    const r = withFile
+      ? await api.post(`/conversations/${conversationId}/quick-file`, { quick_reply_id: quickFile.id, caption: t, reply_to_id: replyTo?.id })
+      : await api.post(`/conversations/${conversationId}/messages`, { text: t, kind, reply_to_id: kind === "message" ? replyTo?.id : undefined });
     setText("");
+    setQuickFile(null);
     setReplyTo(null);
     signal("viewing");
     if (r.data.delivery === "failed") toast.error("Mensagem salva, mas não foi entregue no WhatsApp");
@@ -171,11 +177,12 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     await load(); onChange?.();
   };
 
-  const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); };
+  const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); if (q.attachment) setQuickFile(q); };
   const term = slashOff ? null : slashTerm(text);
   const slashItems = term === null ? [] : filterQuick(quick, term);
   const pickSlash = (q) => {
     setText(text.replace(/\/\S*$/, "") + q.content); setSlashIdx(0);
+    if (q.attachment) { setKind("message"); setQuickFile(q); }
     setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 0);
   };
   const slashKey = (e) => {
@@ -520,6 +527,11 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               <p data-testid="reply-bar-text" className="text-xs text-slate-400 truncate">{replyTo.text || (replyTo.attachment ? replyTo.attachment.filename : replyTo.contact?.name) || "Mensagem"}</p>
             </div>
             <button data-testid="reply-cancel" type="button" onClick={() => setReplyTo(null)} className="p-1 rounded text-slate-400 hover:text-rose-300"><X className="h-4 w-4" /></button>
+          </div>
+        )}
+        {quickFile && kind === "message" && (
+          <div data-testid="quick-file-pending" className="mb-2 flex items-center gap-2 text-[11px] text-slate-400">
+            Vai junto: <QuickFileBadge a={quickFile.attachment} onRemove={() => setQuickFile(null)} testId="quick-file-chip" />
           </div>
         )}
         {term !== null && <QuickSlash items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onHover={setSlashIdx} onPick={pickSlash} />}

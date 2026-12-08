@@ -26,6 +26,13 @@ DEFAULT_SETTINGS = {
         "enabled": False,
         "message": "Olá! Estamos com uma instabilidade no sistema neste momento e nossa equipe já está trabalhando para resolver. Assim que normalizar, avisaremos por aqui. Obrigado pela paciência!",
         "started_at": None,
+        "back_enabled": True,
+        "back_message": "Olá! O sistema foi normalizado e já está funcionando. Obrigado pela paciência! Se precisar de algo, é só responder aqui.",
+        "templates": [
+            {"name": "Queda", "message": "Olá! Estamos com uma instabilidade no sistema neste momento e nossa equipe já está trabalhando para resolver. Assim que normalizar, avisaremos por aqui. Obrigado pela paciência!"},
+            {"name": "Manutenção", "message": "Olá! Estamos fazendo uma manutenção programada para melhorar o serviço. Alguns recursos podem ficar fora do ar por alguns minutos. Avisaremos assim que terminar."},
+            {"name": "Feriado", "message": "Olá! Hoje é feriado e a equipe está com atendimento reduzido. Sua mensagem foi recebida e responderemos assim que possível."},
+        ],
     },
     "calls": {
         "block": True,

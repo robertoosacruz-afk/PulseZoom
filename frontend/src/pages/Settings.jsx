@@ -6,7 +6,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
-import { Shuffle, Clock, PhoneOff, Save, Loader2, TriangleAlert } from "lucide-react";
+import { Shuffle, Clock, PhoneOff, Save, Loader2, TriangleAlert, X, Plus } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { BackupCard } from "@/components/BackupCard";
 import { BrandCard } from "@/components/BrandCard";
@@ -89,7 +90,32 @@ function HoursCard({ value, onChange }) {
   );
 }
 
-function OutageCard({ value, onChange, onToggle }) {
+function OutageTemplates({ value, onUse, onSaveAs, onRemove }) {
+  const [name, setName] = useState("");
+  return (
+    <div className="mt-4">
+      <Label className="block mb-1.5 text-xs text-slate-400">Avisos prontos: toque para ligar com o texto do modelo</Label>
+      <div className="flex flex-wrap gap-2">
+        {value.templates.map((t, i) => (
+          <span key={`${t.name}-${i}`} className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-400/10 text-amber-200 text-xs">
+            <button type="button" data-testid={`outage-template-${i}`} title={t.message} onClick={() => onUse(t)} className="pl-3 pr-2 py-1.5 hover:text-white">{t.name}</button>
+            <button type="button" data-testid={`outage-template-remove-${i}`} onClick={() => onRemove(i)} title="Apagar modelo" className="pr-2.5 text-amber-300/60 hover:text-rose-300"><X className="h-3 w-3" /></button>
+          </span>
+        ))}
+        {value.templates.length === 0 && <span className="text-xs text-slate-500">Nenhum modelo salvo.</span>}
+      </div>
+      <div className="mt-2 flex gap-2 max-w-md">
+        <Input data-testid="outage-template-name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Nome do modelo (ex.: Queda de servidor)" className="h-9 bg-[#1A2130] border-white/[0.08] text-xs" />
+        <Button data-testid="outage-template-save" type="button" variant="outline" size="sm" disabled={!name.trim() || !value.message.trim() || value.templates.length >= 20}
+          onClick={() => { onSaveAs(name.trim()); setName(""); }} className="h-9 bg-transparent border-white/[0.08] text-xs shrink-0">
+          <Plus className="h-3.5 w-3.5 mr-1" /> Salvar texto atual como modelo
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function OutageCard({ value, onChange, onToggle, onPersist }) {
   return (
     <section data-testid="settings-outage" className={`border rounded-2xl p-4 sm:p-6 transition-colors ${value.enabled ? "bg-amber-400/[0.07] border-amber-400/40" : "bg-[#111622]/90 border-white/[0.08]"}`}>
       <div className="flex items-start justify-between gap-4">
@@ -100,12 +126,29 @@ function OutageCard({ value, onChange, onToggle }) {
             <p className="text-xs text-slate-400 mt-0.5">Ligado, cada cliente que mandar mensagem recebe este aviso na hora, uma vez enquanto o aviso estiver ligado. Liga e desliga na hora, sem precisar salvar.</p>
           </div>
         </div>
-        <Switch data-testid="outage-toggle" checked={value.enabled} onCheckedChange={onToggle} />
+        <Switch data-testid="outage-toggle" checked={value.enabled} onCheckedChange={(v) => onToggle(v)} />
       </div>
       {value.enabled && <p data-testid="outage-active" className="mt-4 text-xs font-semibold text-amber-300">Aviso LIGADO: os clientes estão recebendo a mensagem abaixo.</p>}
+      <OutageTemplates value={value}
+        onUse={(t) => onToggle(true, t.message)}
+        onSaveAs={(name) => onPersist({ ...value, templates: [...value.templates, { name, message: value.message }] }, "Modelo salvo")}
+        onRemove={(i) => onPersist({ ...value, templates: value.templates.filter((_, j) => j !== i) }, "Modelo apagado")} />
       <div className="mt-4">
         <Label className="block mb-1.5 text-xs text-slate-400">Mensagem enviada automaticamente</Label>
         <Textarea data-testid="outage-message" rows={4} maxLength={2000} value={value.message} onChange={(e) => onChange({ ...value, message: e.target.value })} className="bg-[#1A2130] border-white/[0.08]" />
+      </div>
+      <div className="mt-5 pt-4 border-t border-white/[0.06]">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold">Avisar quando normalizar</p>
+            <p className="text-xs text-slate-400 mt-0.5">Ao desligar o aviso, quem recebeu a mensagem de problema recebe esta, um cliente por vez.</p>
+          </div>
+          <Switch data-testid="outage-back-toggle" checked={value.back_enabled} onCheckedChange={(v) => onChange({ ...value, back_enabled: v })} />
+        </div>
+        {value.back_enabled && (
+          <Textarea data-testid="outage-back-message" rows={3} maxLength={2000} value={value.back_message} onChange={(e) => onChange({ ...value, back_message: e.target.value })}
+            className="mt-3 bg-[#1A2130] border-white/[0.08]" />
+        )}
       </div>
     </section>
   );
@@ -130,20 +173,24 @@ export default function Settings() {
   const load = () => { setLoadError(false); api.get("/settings").then((r) => setS(r.data)).catch(() => setLoadError(true)); };
   useEffect(load, []);
 
-  const toggleOutage = async (enabled) => {
-    if (enabled && !s.outage.message.trim()) return toast.error("Escreva a mensagem do aviso antes de ligar.");
-    const next = { ...s, outage: { ...s.outage, enabled } };
+  const persistOutage = async (outage, msg, tone = "success") => {
+    const next = { ...s, outage };
     setS(next);
     try {
       const r = await api.put("/settings", next);
       setS(r.data);
       window.dispatchEvent(new Event("pz-settings"));
-      toast[enabled ? "warning" : "success"](enabled ? "Aviso de problema LIGADO" : "Aviso de problema desligado");
-    } catch { setS(s); toast.error("Não foi possível alterar o aviso"); }
+      toast[tone](msg);
+    } catch { setS(s); toast.error("Não foi possível salvar o aviso"); }
+  };
+  const toggleOutage = (enabled, message = s.outage.message) => {
+    if (enabled && !message.trim()) return toast.error("Escreva a mensagem do aviso antes de ligar.");
+    if (!enabled && s.outage.back_enabled && !s.outage.back_message.trim()) return toast.error("Escreva a mensagem de sistema normalizado.");
+    persistOutage({ ...s.outage, enabled, message }, enabled ? "Aviso de problema LIGADO" : s.outage.back_enabled ? "Aviso desligado: enviando \"sistema normalizado\" a quem recebeu" : "Aviso de problema desligado", enabled ? "warning" : "success");
   };
 
   const save = async () => {
-    if (!s.business_hours.message.trim() || !s.calls.message.trim() || !s.outage.message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
+    if (!s.business_hours.message.trim() || !s.calls.message.trim() || !s.outage.message.trim() || !s.outage.back_message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
     if (s.business_hours.days.some((d) => d.open && d.start >= d.end)) return toast.error("O horário de início precisa ser antes do fim.");
     setSaving(true);
     try {
@@ -180,7 +227,7 @@ export default function Settings() {
           </Button>
         </div>
         <div className="mt-8 space-y-6">
-          <OutageCard value={s.outage} onChange={(outage) => setS({ ...s, outage })} onToggle={toggleOutage} />
+          <OutageCard value={s.outage} onChange={(outage) => setS({ ...s, outage })} onToggle={toggleOutage} onPersist={persistOutage} />
           <DistributionCard value={s.distribution} onChange={(distribution) => setS({ ...s, distribution })} />
           <HoursCard value={s.business_hours} onChange={(business_hours) => setS({ ...s, business_hours })} />
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />

@@ -6,13 +6,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Plus, Trash2, Zap, Search, Pencil } from "lucide-react";
 import { toast } from "sonner";
+import { QuickFileField, QuickFileBadge } from "@/components/QuickFile";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 
 export default function QuickReplies() {
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
-  const EMPTY = { shortcut: "", title: "", content: "", category: "Geral" };
+  const EMPTY = { shortcut: "", title: "", content: "", category: "Geral", attachment: null };
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState(null);
 
@@ -23,12 +24,14 @@ export default function QuickReplies() {
   useEffect(() => { load(); }, []);
 
   const openNew = () => { setEditingId(null); setForm(EMPTY); setOpen(true); };
-  const openEdit = (q) => { setEditingId(q.id); setForm({ shortcut: q.shortcut, title: q.title, content: q.content, category: q.category || "Geral" }); setOpen(true); };
+  const openEdit = (q) => { setEditingId(q.id); setForm({ shortcut: q.shortcut, title: q.title, content: q.content, category: q.category || "Geral", attachment: q.attachment || null }); setOpen(true); };
   const create = async () => {
     if (!form.shortcut || !form.content) return toast.error("Preencha o atalho e o conteúdo.");
     try {
-      if (editingId) await api.put(`/quick-replies/${editingId}`, form);
-      else await api.post("/quick-replies", form);
+      const { attachment, ...rest } = form;
+      const body = { ...rest, attachment_file_id: attachment?.file_id || null };
+      if (editingId) await api.put(`/quick-replies/${editingId}`, body);
+      else await api.post("/quick-replies", body);
     } catch { return toast.error("Não foi possível salvar"); }
     setForm(EMPTY); setEditingId(null);
     setOpen(false);
@@ -81,8 +84,9 @@ export default function QuickReplies() {
                 <div>
                   <Label>Mensagem</Label>
                   <Textarea data-testid="qr-content" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })}
-                    rows={4} placeholder="Texto que será enviado" className="bg-[#1A2130] border-white/[0.08] mt-1" />
+                    rows={4} placeholder="Texto que será enviado (vira a legenda quando houver arquivo)" className="bg-[#1A2130] border-white/[0.08] mt-1" />
                 </div>
+                <QuickFileField value={form.attachment} onChange={(attachment) => setForm({ ...form, attachment })} />
               </div>
               <DialogFooter>
                 <Button data-testid="qr-save" onClick={create} className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400">Salvar</Button>
@@ -110,6 +114,7 @@ export default function QuickReplies() {
                   </div>
                   <p className="text-sm font-semibold mt-2">{q.title}</p>
                   <p className="text-xs text-slate-400 mt-1 leading-relaxed">{q.content}</p>
+                  {q.attachment && <div className="mt-2"><QuickFileBadge a={q.attachment} testId={`qr-attachment-${q.shortcut}`} /></div>}
                 </div>
                 <div className="flex shrink-0">
                 <Button data-testid={`qr-edit-${q.shortcut}`} variant="ghost" size="icon" title="Editar"
