@@ -279,3 +279,13 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - O gráfico agora cobre 12 meses, com vendas (verde) e cancelamentos (vermelho) e os totais do período (summary.chart traz cancelled_cents e cancelled_count).
 - Cliente: "Cancelar cadastro" (status=cancelled) tira o cliente da contagem e da escolha nas vendas e orçamentos, guarda o histórico e permite reativar (POST /clients/{id}/cancel e /reactivate; GET /clients?status=active|cancelled|all). A exclusão continua disponível.
 - 2026-12-08: Despesas: categorias novas criadas pelo seletor ('+ Criar nova categoria'), salvas em settings.gestao.expense_categories (POST/DELETE /api/gestao/expenses/categories).
+
+## 2026-12-08: Gestão: chat, avisos por horário, foto, categorias, pagamento estilo Vendas Plus
+- Chat: o botão "Gestão" no cabeçalho da conversa mostra o que o cliente deve, quanto está vencido, as próximas parcelas e as últimas compras (GET /api/gestao/by-phone). O phone_key agora usa DDD + número, sem o 55 (keys_v=2), e é recalculado ao iniciar o servidor.
+- Gráfico: mês abreviado em cima e o ano embaixo.
+- Lembretes: três tipos (vence em 3 dias, vence hoje, vencidos), cada um com sua chave de ligar/desligar, horário e mensagem. O cron roda a cada 15 minutos, cada tipo sai uma vez por dia (reminder_runs) e, se der erro, a marcação do dia é desfeita para tentar de novo.
+- Produtos: foto (POST /products/photo, exibida por /api/media/{id}).
+- Categorias de despesa e formas de pagamento: listas editáveis (criar, renomear e remover; ListManager). Renomear uma categoria atualiza as despesas já lançadas.
+- Venda: desconto em % ou R$ (o % é recalculado quando o subtotal muda), forma de pagamento e chave "Parcelas" com Pagamento, Quantidade, Prazo e uma tabela editável (vencimento, forma, valor, pago?).
+- Assinatura: cobrança mensal sem fim. São criados 12 meses de uma vez, e quando falta menos de 1 mês para a última parcela o sistema gera mais 12, com reserva atômica (subscription.provisioned_from); se a venda for cancelada nesse meio-tempo, essas parcelas novas são canceladas.
+- Pontos em aberto: os dados da Gestão são de uma loja só (sem separar por conta/loja); Boleto é tratado como forma parcelada; a tabela de parcelas é gerada de novo quando se muda quantidade, prazo ou valores; a deduplicação na importação pode juntar vendas legítimas iguais.

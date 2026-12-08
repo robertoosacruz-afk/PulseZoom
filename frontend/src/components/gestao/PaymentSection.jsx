@@ -62,6 +62,9 @@ export function PaymentSection({ f, setF, subtotal, total, methods, onMethods })
   useEffect(() => {
     if (f.split) setF((x) => ({ ...x, plan: buildPlan({ total, qty: x.qty, prazo: x.prazo, firstDue: x.first_due, method: x.splitMethod, subscription }) }));
   }, [f.split, f.qty, f.prazo, f.first_due, f.splitMethod, total, subscription]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // a % discount follows the products: recalculate when the subtotal changes
+    if (f.discountPct) setF((x) => ({ ...x, discount: centsInput(Math.round((subtotal * (parseFloat(String(x.discountPct).replace(",", ".")) || 0)) / 100)) }));
+  }, [subtotal]); // eslint-disable-line react-hooks/exhaustive-deps
   const planSum = (f.plan || []).reduce((t, r) => t + toCents(r.amount), 0);
   const pickMain = (method) => setF({ ...f, method, ...(isSplitMethod(method) ? { split: true, splitMethod: method } : {}) });
   const setPct = (pct) => setF({ ...f, discountPct: pct, discount: pct ? centsInput(Math.round((subtotal * (parseFloat(String(pct).replace(",", ".")) || 0)) / 100)) : "" });

@@ -131,11 +131,13 @@ def is_cancelled(s: str) -> bool:
 # ---------------- Matching ----------------
 def client_keys(document: str, phone: str) -> dict:
     d, p = digits(document), digits(phone)
-    return {"doc_key": d if len(d) >= 8 else None, "phone_key": p[-10:] if len(p) >= 8 else None}
+    if p.startswith("55") and len(p) in (12, 13):  # drop Brazil's country code; keep DDD + number intact
+        p = p[2:]
+    return {"doc_key": d if len(d) >= 8 else None, "phone_key": p[-11:] if len(p) >= 8 else None, "keys_v": 2}
 
 
 async def backfill_keys() -> None:
-    async for c in db.gestao_clients.find({"doc_key": {"$exists": False}}, {"document": 1, "phone": 1}):
+    async for c in db.gestao_clients.find({"keys_v": {"$ne": 2}}, {"document": 1, "phone": 1}):
         await db.gestao_clients.update_one({"_id": c["_id"]}, {"$set": client_keys(c.get("document"), c.get("phone"))})
 
 

@@ -1890,6 +1890,7 @@ async def autostart_whatsapp():
 
 @app.on_event("startup")
 async def startup():
+    await gestao_import.backfill_keys()
     asyncio.create_task(ensure_indexes())
     asyncio.create_task(init_storage_bg())
     await branding.load_brand()
@@ -2056,7 +2057,11 @@ async def _cron_gestao_reminders() -> None:
             continue
         if not claim.modified_count:
             await db.settings.update_one({"_id": "gestao"}, {"$set": {f"reminder_runs.{kind}": t}}, upsert=True)
-        log.info("gestao reminders %s: %s", kind, await run_gestao_reminders(admin, [kind]))
+        try:
+            log.info("gestao reminders %s: %s", kind, await run_gestao_reminders(admin, [kind]))
+        except Exception:  # let the next 15-min run try again instead of skipping the whole day
+            log.exception("gestao reminders %s failed", kind)
+            await db.settings.update_one({"_id": "gestao"}, {"$unset": {f"reminder_runs.{kind}": ""}})
 
 
 @app.post("/api/cron/gestao-reminders")
