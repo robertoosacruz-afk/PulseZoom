@@ -57,7 +57,7 @@ export default function AppShell({ children }) {
           <img data-testid="sidebar-logo" src={brand.logo} alt={brand.name}
             className={`h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg md:object-contain border border-white/[0.08] ${brand.custom ? "object-contain" : "object-cover object-[12%_50%]"}`} />
         </div>
-        <nav className="flex-1 py-3 px-2 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto py-3 px-2 space-y-1">
           {[...nav, ...(mode !== "local" && user?.role === "admin" ? [{ to: "/versoes", label: "Versões e clientes", icon: PackageCheck, testId: "nav-versoes" }] : [])].map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === "/"} data-testid={item.testId}
               className={({ isActive }) =>

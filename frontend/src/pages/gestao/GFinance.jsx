@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls } from "@/components/gestao/shared";
 
-const FILTERS = [["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
+const FILTERS = [["open", "Todas em aberto"], ["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
 const METHODS = ["dinheiro", "pix", "cartao"];
 
 function PayDialog({ rec, onOpenChange, onDone }) {
@@ -42,7 +42,7 @@ const Stat = ({ label, value, tone, testId }) => (
 );
 
 export default function GFinance() {
-  const [filter, setFilter] = useState("overdue");
+  const [filter, setFilter] = useState("open");
   const [items, setItems] = useState([]);
   const [sum, setSum] = useState(null);
   const [pay, setPay] = useState(null);

@@ -4,7 +4,12 @@ import { Input } from "@/components/ui/input";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 export const brl = (cents) => ((cents || 0) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-export const toCents = (txt) => Math.round(parseFloat(String(txt || "0").replace(/\./g, "").replace(",", ".")) * 100) || 0;
+export const toCents = (txt) => {
+  let t = String(txt || "").replace(/[^\d.,]/g, "");
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if (!/^\d*\.\d{1,2}$/.test(t)) t = t.replace(/\./g, "");
+  return Math.round(parseFloat(t) * 100) || 0;
+};
 export const centsInput = (cents) => ((cents || 0) / 100).toFixed(2).replace(".", ",");
 export const fmtDate = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 export const todayISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);

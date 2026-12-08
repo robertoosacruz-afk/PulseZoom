@@ -246,3 +246,10 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - O "normalizado" agora usa a fila persistente (wa_outbox) com intervalo de 2–4 s. Funciona em qualquer réplica e sobrevive a reinício.
 - Quando o aviso de problema não é entregue, a marcação do cliente é liberada (`release_outage_claim`), e ele volta a receber o aviso na próxima mensagem.
 - Pontos em aberto da revisão (antes destas mudanças): rascunho do chat mantido ao trocar de conversa (R-BUG-022) e itens de segurança do modo self-hosted (R-BUG-009/010/028).
+
+## 2026-12-08: Pulse Gestão (Fase 1)
+- backend/gestao.py (/api/gestao/*): clientes próprios, produtos, vendas (valores em centavos, parcelas a prazo mensais com o resto na 1ª parcela), contas a receber (marcar como paga) e resumo (total do mês, contadores e gráfico de 6 meses). Cancelar uma venda marca as parcelas em aberto como canceladas.
+- Frontend: /gestao (painel), /gestao/clientes, /gestao/produtos, /gestao/vendas e /gestao/financeiro; botão Gestão no menu.
+- As coleções da Gestão entraram no backup. O pacote de revenda foi gerado de novo (2026.12.08-1157) e chega aos clientes após o Deploy.
+- Backlog Fase 2: Orçamentos→venda, Caixa diário, Receitas/Despesas. Fase 3: estoque, recibo em PDF pelo WhatsApp, relatórios por vendedor/produto.
+- Pontos em aberto da revisão: dados da Gestão compartilhados por todas as contas aprovadas (por desenho do plano); gravação da venda e das parcelas sem transação; "Recebido no mês" soma também as vendas à vista.
