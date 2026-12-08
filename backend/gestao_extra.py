@@ -29,10 +29,6 @@ class ExpenseIn(BaseModel):
     method: Literal["dinheiro", "pix", "cartao", "boleto"] = "pix"
 
 
-class CategoryIn(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
-
-
 class CashOpenIn(BaseModel):
     opening_cents: int = Field(0, ge=0, le=10**10)
 
@@ -47,14 +43,82 @@ class CashCloseIn(BaseModel):
     counted_cents: int = Field(ge=0, le=10**10)
 
 
+PAYMENT_METHODS = ["PIX", "Assinatura", "Parcelamento", "Cartão de débito", "Cartão de crédito", "Dinheiro"]
+REMINDER_KINDS = ("before", "today", "overdue")
+DEFAULT_TEMPLATES = {
+    "before": "Olá, {nome}! Passando para lembrar que você tem pagamento vencendo em 3 dias:\n{parcelas}\nTotal: *{valor}*\nQualquer dúvida, é só responder aqui.",
+    "today": "Olá, {nome}! Hoje é o dia do seu pagamento:\n{parcelas}\nTotal: *{valor}*\nSe já pagou, por favor desconsidere. Obrigado!",
+    "overdue": DEFAULT_REMINDER,
+}
+
+
+class ReminderKindIn(BaseModel):
+    enabled: bool = True
+    time: str = Field("09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    template: str = Field(min_length=1, max_length=2000)
+
+
 class GSettingsIn(BaseModel):
-    reminders_enabled: bool = True
-    reminder_template: str = Field(min_length=1, max_length=2000)
+    reminders: dict[Literal["before", "today", "overdue"], ReminderKindIn]
+
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class RenameIn(BaseModel):
+    old: str = Field(min_length=1, max_length=40)
+    new: str = Field(min_length=1, max_length=40)
 
 
 async def get_gsettings() -> dict:
     d = await db.settings.find_one({"_id": "gestao"}) or {}
-    return {"reminders_enabled": d.get("reminders_enabled", True), "reminder_template": d.get("reminder_template") or DEFAULT_REMINDER}
+    legacy_on, legacy_tpl = d.get("reminders_enabled", True), d.get("reminder_template")
+    saved = d.get("reminders") or {}
+    rem = {}
+    for k in REMINDER_KINDS:
+        base = {"enabled": legacy_on if k != "before" else False, "time": "09:00", "template": (legacy_tpl if k == "overdue" else None) or DEFAULT_TEMPLATES[k]}
+        rem[k] = {**base, **saved.get(k, {})}
+    return {"reminders": rem, "last_runs": d.get("reminder_runs", {})}
+
+
+async def list_setting(key: str, defaults: list[str]) -> list[str]:
+    d = await db.settings.find_one({"_id": "gestao"}) or {}
+    if key in d:
+        return d[key]
+    if key == "expense_cats":  # first use: defaults + categories created before categories became editable
+        return list(EXPENSE_CATEGORIES[:-1]) + sorted(d.get("expense_categories", []), key=str.lower) + ["Outros"]
+    return list(defaults)
+
+
+async def add_to_list(key: str, defaults: list[str], name: str) -> list[str]:
+    name = " ".join(name.split())
+    items = await list_setting(key, defaults)
+    if name.lower() in (c.lower() for c in items):
+        raise HTTPException(400, "Esse nome já existe")
+    items.append(name)
+    await db.settings.update_one({"_id": "gestao"}, {"$set": {key: items}}, upsert=True)
+    return items
+
+
+async def rename_in_list(key: str, defaults: list[str], old: str, new: str) -> list[str]:
+    new = " ".join(new.split())
+    items = await list_setting(key, defaults)
+    if old not in items:
+        raise HTTPException(404, "Item não encontrado")
+    if new.lower() != old.lower() and new.lower() in (c.lower() for c in items):
+        raise HTTPException(400, "Esse nome já existe")
+    items[items.index(old)] = new
+    await db.settings.update_one({"_id": "gestao"}, {"$set": {key: items}}, upsert=True)
+    return items
+
+
+async def remove_from_list(key: str, defaults: list[str], name: str) -> list[str]:
+    items = [c for c in await list_setting(key, defaults) if c != name]
+    if not items:
+        raise HTTPException(400, "Deixe pelo menos um item na lista")
+    await db.settings.update_one({"_id": "gestao"}, {"$set": {key: items}}, upsert=True)
+    return items
 
 
 def _by(user: dict) -> dict:
@@ -133,29 +197,44 @@ def router(approved_user) -> APIRouter:
         q = {"date": {"$regex": f"^{month[:7]}"}} if month else {}
         return [out(d) for d in await db.gestao_expenses.find(q).sort([("date", -1), ("created_at", -1)]).to_list(2000)]
 
-    async def _categories() -> list[str]:
-        custom = (await db.settings.find_one({"_id": "gestao"}) or {}).get("expense_categories", [])
-        return list(EXPENSE_CATEGORIES[:-1]) + sorted(custom, key=str.lower) + ["Outros"]
+    CATS = list(EXPENSE_CATEGORIES)
 
     @r.get("/expenses/categories")
     async def expense_categories():
-        return await _categories()
+        return await list_setting("expense_cats", CATS)
 
     @r.post("/expenses/categories")
-    async def add_category(body: CategoryIn):
-        name = " ".join(body.name.split())
-        if not name:
-            raise HTTPException(400, "Informe o nome da categoria")
-        if name.lower() in (c.lower() for c in await _categories()):
-            raise HTTPException(400, "Essa categoria já existe")
-        await db.settings.update_one({"_id": "gestao"}, {"$addToSet": {"expense_categories": name}}, upsert=True)
-        return await _categories()
+    async def add_category(body: NameIn):
+        return await add_to_list("expense_cats", CATS, body.name)
+
+    @r.put("/expenses/categories")
+    async def rename_category(body: RenameIn):
+        """Renames any category (including the default ones); expenses already saved follow the new name."""
+        items = await rename_in_list("expense_cats", CATS, body.old, body.new)
+        await db.gestao_expenses.update_many({"category": body.old}, {"$set": {"category": " ".join(body.new.split())}})
+        return items
 
     @r.delete("/expenses/categories/{name}")
     async def remove_category(name: str):
-        """Removes a custom category from the list; expenses already saved keep it."""
-        await db.settings.update_one({"_id": "gestao"}, {"$pull": {"expense_categories": name}})
-        return await _categories()
+        """Removes a category from the list; expenses already saved keep it."""
+        return await remove_from_list("expense_cats", CATS, name)
+
+    # ---------------- Payment methods ----------------
+    @r.get("/payment-methods")
+    async def payment_methods():
+        return await list_setting("payment_methods", PAYMENT_METHODS)
+
+    @r.post("/payment-methods")
+    async def add_payment_method(body: NameIn):
+        return await add_to_list("payment_methods", PAYMENT_METHODS, body.name)
+
+    @r.put("/payment-methods")
+    async def rename_payment_method(body: RenameIn):
+        return await rename_in_list("payment_methods", PAYMENT_METHODS, body.old, body.new)
+
+    @r.delete("/payment-methods/{name}")
+    async def remove_payment_method(name: str):
+        return await remove_from_list("payment_methods", PAYMENT_METHODS, name)
 
     @r.post("/expenses")
     async def create_expense(body: ExpenseIn, user=Depends(approved_user)):
@@ -221,7 +300,7 @@ def router(approved_user) -> APIRouter:
 
     @r.put("/settings")
     async def save_gsettings(body: GSettingsIn):
-        await db.settings.update_one({"_id": "gestao"}, {"$set": {**body.model_dump(), "updated_at": now_iso()}}, upsert=True)
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items()}, "updated_at": now_iso()}}, upsert=True)
         return await get_gsettings()
 
     return r

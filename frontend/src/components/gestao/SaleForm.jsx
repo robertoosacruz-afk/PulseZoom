@@ -7,9 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { brl, toCents, centsInput, fieldCls, todayISO, PAYMENT_LABELS } from "@/components/gestao/shared";
+import { brl, toCents, centsInput, fieldCls, todayISO, methodCode, addMonths } from "@/components/gestao/shared";
+import { PaymentSection } from "@/components/gestao/PaymentSection";
 
-const START = () => ({ client_id: "", items: [], discount: "", payment: "pix", installments: 1, first_due: todayISO(), sale_date: todayISO(), valid_until: "", notes: "" });
+const START = () => ({ client_id: "", items: [], discount: "", discountPct: "", method: "PIX", split: false, splitMethod: "Parcelamento", qty: 2, prazo: 30,
+  plan: [], first_due: addMonths(todayISO(), 1), sale_date: todayISO(), valid_until: "", notes: "" });
 const fromDoc = (d) => ({ ...START(), client_id: d.client_id, discount: d.discount_cents ? centsInput(d.discount_cents) : "", valid_until: d.valid_until || "", notes: d.notes || "",
   items: d.items.map((i) => ({ product_id: i.product_id, name: i.name, qty: i.qty, price: centsInput(i.unit_cents) })) });
 
@@ -41,8 +43,10 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
   const [clients, setClients] = useState([]);
   const [products, setProducts] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [methods, setMethods] = useState([]);
   useEffect(() => {
     if (!open) return;
+    api.get("/gestao/payment-methods").then((r) => { setMethods(r.data); setF((x) => ({ ...x, method: r.data.includes(x.method) ? x.method : r.data[0] })); });
     setF(source ? fromDoc(source) : START());
     api.get("/gestao/clients").then((r) => setClients(r.data));
     api.get("/gestao/products").then((r) => setProducts(r.data.filter((p) => p.active)));
@@ -63,10 +67,14 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
       } catch (e) { toast.error(typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Não foi possível salvar o orçamento"); }
       return setBusy(false);
     }
+    const subscription = f.split && methodCode(f.splitMethod) === "assinatura";
+    const plan = f.split ? f.plan.map((r) => ({ due_date: r.due_date, amount_cents: toCents(r.amount), method: r.method, paid: r.paid })) : null;
+    if (plan && !subscription && plan.reduce((t, r) => t + r.amount_cents, 0) !== total) { setBusy(false); return toast.error("A soma das parcelas precisa ser igual ao total"); }
+    const code = methodCode(f.method);
     try {
-      await api.post("/gestao/sales", { quote_id: source?.quote ? source.id : undefined, client_id: f.client_id, items: f.items.map((it) => ({ product_id: it.product_id, qty: it.qty, unit_cents: toCents(it.price) })),
-        discount_cents: toCents(f.discount), payment: f.payment, installments: f.payment === "prazo" ? Number(f.installments) : 1,
-        first_due: f.payment === "prazo" ? f.first_due : null, sale_date: f.sale_date });
+      await api.post("/gestao/sales", { quote_id: source?.quote ? source.id : undefined, client_id: f.client_id, items,
+        discount_cents: toCents(f.discount), payment: f.split ? "prazo" : ["dinheiro", "pix", "cartao"].includes(code) ? code : "outro",
+        payment_label: f.split ? f.splitMethod : f.method, plan, subscription, sale_date: f.sale_date });
       toast.success("Venda registrada"); onSaved(); onOpenChange(false);
     } catch (e) { toast.error(typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Não foi possível salvar a venda"); }
     finally { setBusy(false); }
@@ -88,18 +96,12 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
               <Pick testId="gsale-add-product" value="" onChange={addProduct} items={products} placeholder={<span className="flex items-center gap-1.5"><Plus className="h-3.5 w-3.5" /> Adicionar produto</span>} label={(p) => `${p.name} · ${brl(p.price_cents)}`} />
             </div>
           </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div><Label className="text-xs text-slate-400">Desconto (R$)</Label><Input data-testid="gsale-discount" inputMode="decimal" placeholder="0,00" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} className={`${fieldCls} mt-1`} /></div>
-            {isQuote ? <div><Label className="text-xs text-slate-400">Observações</Label><Input data-testid="gquote-notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Prazo de entrega, condições…" className={`${fieldCls} mt-1`} /></div>
-            : <div><Label className="text-xs text-slate-400">Pagamento</Label><div className="mt-1"><Pick testId="gsale-payment" value={f.payment} onChange={(payment) => setF({ ...f, payment })} items={Object.keys(PAYMENT_LABELS).map((id) => ({ id }))} label={(x) => PAYMENT_LABELS[x.id]} /></div></div>}
-          </div>
-          {!isQuote && f.payment === "prazo" && (
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-3">
-              <div><Label className="text-xs text-slate-400">Parcelas</Label><Input data-testid="gsale-installments" type="number" min={1} max={48} value={f.installments} onChange={(e) => setF({ ...f, installments: Math.min(48, Math.max(1, Number(e.target.value) || 1)) })} className={`${fieldCls} mt-1`} /></div>
-              <div><Label className="text-xs text-slate-400">1º vencimento</Label><Input data-testid="gsale-first-due" type="date" value={f.first_due} onChange={(e) => setF({ ...f, first_due: e.target.value })} className={`${fieldCls} mt-1`} /></div>
-              <p className="col-span-2 text-xs text-amber-200/80">{f.installments}x de {brl(Math.floor(total / f.installments))}{total % f.installments ? ` (1ª de ${brl(Math.floor(total / f.installments) + (total % f.installments))})` : ""} · vão para o Financeiro</p>
+          {isQuote ? (
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div><Label className="text-xs text-slate-400">Desconto (R$)</Label><Input data-testid="gsale-discount" inputMode="decimal" placeholder="0,00" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+              <div><Label className="text-xs text-slate-400">Observações</Label><Input data-testid="gquote-notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Prazo de entrega, condições…" className={`${fieldCls} mt-1`} /></div>
             </div>
-          )}
+          ) : <PaymentSection f={f} setF={setF} subtotal={subtotal} total={total} methods={methods} onMethods={setMethods} />}
           <div className="flex justify-between items-end border-t border-white/[0.06] pt-3">
             <p className="text-xs text-slate-400">Subtotal {brl(subtotal)}</p>
             <p className="text-right"><span className="text-xs text-slate-400 block">Total</span><span data-testid="gsale-total" className="text-2xl font-extrabold tabular-nums text-emerald-300">{brl(total)}</span></p>

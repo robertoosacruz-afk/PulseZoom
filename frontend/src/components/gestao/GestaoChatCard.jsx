@@ -1,0 +1,55 @@
+import { useEffect, useState } from "react";
+import { Store, ChevronDown } from "lucide-react";
+import { api } from "@/lib/api";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { brl, fmtDate, todayISO, payLabel } from "@/components/gestao/shared";
+
+// Chat header button: shows the Gestão record of this customer (purchases and what is still owed).
+export function GestaoChatCard({ phone }) {
+  const [d, setD] = useState(null);
+  useEffect(() => {
+    setD(null);
+    if (phone) api.get("/gestao/by-phone", { params: { phone } }).then((r) => setD(r.data)).catch(() => {});
+  }, [phone]);
+  if (!d) return null;
+  const t = todayISO();
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" data-testid="chat-gestao-btn" title="Dados na Gestão"
+          className={`h-9 inline-flex items-center gap-1.5 rounded-md border px-2.5 text-xs ${d.overdue_cents ? "border-rose-400/40 text-rose-300" : "border-white/[0.08] text-slate-300"} hover:bg-white/[0.04]`}>
+          <Store className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Gestão</span>{d.owed_cents > 0 && <span className="tabular-nums">· {brl(d.owed_cents)}</span>}<ChevronDown className="h-3 w-3 opacity-60" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent data-testid="chat-gestao-card" align="end" className="w-80 bg-[#111622] border-white/[0.08] text-slate-100 p-4">
+        <p className="font-semibold truncate">{d.client.name}</p>
+        <p className="text-[11px] text-slate-400">{[d.client.document, d.client.address?.city].filter(Boolean).join(" · ") || "Cliente da Gestão"}{d.client.status === "cancelled" ? " · cadastro cancelado" : ""}</p>
+        <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+          <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-owed" className="text-sm font-bold text-amber-300 tabular-nums">{brl(d.owed_cents)}</p><p className="text-[10px] text-slate-500">a pagar</p></div>
+          <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-overdue" className="text-sm font-bold text-rose-300 tabular-nums">{brl(d.overdue_cents)}</p><p className="text-[10px] text-slate-500">vencido</p></div>
+          <div className="rounded-lg bg-white/[0.03] p-2"><p className="text-sm font-bold tabular-nums">{d.sales_count}</p><p className="text-[10px] text-slate-500">compras</p></div>
+        </div>
+        {d.open.length > 0 && (
+          <div className="mt-3">
+            <p className="text-[11px] text-slate-400 mb-1">Próximas parcelas ({d.open_count})</p>
+            {d.open.map((r) => (
+              <p key={r.id} className={`text-xs flex justify-between ${r.due_date < t ? "text-rose-300" : "text-slate-300"}`}>
+                <span>{fmtDate(r.due_date)} · {r.of ? `${r.number}/${r.of}` : `mensalidade ${r.number}`}</span><span className="tabular-nums">{brl(r.amount_cents)}</span>
+              </p>
+            ))}
+          </div>
+        )}
+        {d.sales.length > 0 && (
+          <div className="mt-3">
+            <p className="text-[11px] text-slate-400 mb-1">Últimas compras</p>
+            {d.sales.map((s) => (
+              <p key={s.id} className={`text-xs flex justify-between gap-2 ${s.status === "cancelled" ? "line-through opacity-50" : "text-slate-300"}`}>
+                <span className="truncate">{fmtDate(s.sale_date)} · {s.items.map((i) => i.name).join(", ")} · {payLabel(s)}</span><span className="tabular-nums shrink-0">{brl(s.total_cents)}</span>
+              </p>
+            ))}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}

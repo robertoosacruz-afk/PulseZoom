@@ -44,7 +44,7 @@ import gestao_extra
 import gestao_import
 import hmac
 from fastapi import BackgroundTasks
-from gestao_docs import build_pdf, due_by_client, get_gsettings, reminder_text
+from gestao_docs import build_pdf, due_by_client, get_gsettings, kind_of, reminder_text
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
@@ -2012,12 +2012,13 @@ async def _remind_client(client_id: str, recs: list[dict], user: dict, template:
     return msg["delivery"]
 
 
-async def run_gestao_reminders(user: dict) -> dict:
-    tpl = (await get_gsettings())["reminder_template"]
+async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
+    rem = (await get_gsettings())["reminders"]
     stats: dict = {}
-    for cid, recs in (await due_by_client()).items():
-        st = await _remind_client(cid, recs, user, tpl)
-        stats[st] = stats.get(st, 0) + 1
+    for kind in kinds:
+        for cid, recs in (await due_by_client(kind)).items():
+            st = await _remind_client(cid, recs, user, rem[kind]["template"])
+            stats[st] = stats.get(st, 0) + 1
     return stats
 
 
@@ -2028,22 +2029,34 @@ async def gestao_remind_one(rid: str, user=Depends(approved_user)):
         raise HTTPException(404, "Parcela não encontrada ou já paga")
     client = await db.gestao_clients.find_one({"_id": r["client_id"]})
     conv = await _gestao_conv(client or {}, user)
-    msg = await _deliver_text(conv, user, reminder_text((await get_gsettings())["reminder_template"], client, [r], _company()), {}, {})
-    await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
+    tpl = (await get_gsettings())["reminders"][kind_of(r["due_date"]) if r["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"]["template"]
+    msg = await _deliver_text(conv, user, reminder_text(tpl, client, [r], _company()), {}, {})
+    await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso(), "reminded_on": gestao.today()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
 
 
 @api.post("/gestao/reminders/run")
 async def gestao_remind_all(user=Depends(approved_user)):
-    return await run_gestao_reminders(user)
+    rem = (await get_gsettings())["reminders"]
+    return await run_gestao_reminders(user, [k for k, v in rem.items() if v["enabled"]])
 
 
 async def _cron_gestao_reminders() -> None:
-    if not (await get_gsettings())["reminders_enabled"]:
-        return
+    """Runs every 15 min: each reminder kind fires once a day, at or after the time chosen for it."""
+    await gestao.provision_subscriptions()
+    rem = await get_gsettings()
+    now = datetime.now(gestao.TZ).strftime("%H:%M")
+    t = gestao.today()
     admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
-    if admin:
-        log.info("gestao reminders: %s", await run_gestao_reminders(admin))
+    for kind, cfg in rem["reminders"].items():
+        if not cfg["enabled"] or now < cfg["time"] or not admin:
+            continue
+        claim = await db.settings.update_one({"_id": "gestao", f"reminder_runs.{kind}": {"$ne": t}}, {"$set": {f"reminder_runs.{kind}": t}}, upsert=False)
+        if not claim.modified_count and await db.settings.find_one({"_id": "gestao"}):
+            continue
+        if not claim.modified_count:
+            await db.settings.update_one({"_id": "gestao"}, {"$set": {f"reminder_runs.{kind}": t}}, upsert=True)
+        log.info("gestao reminders %s: %s", kind, await run_gestao_reminders(admin, [kind]))
 
 
 @app.post("/api/cron/gestao-reminders")

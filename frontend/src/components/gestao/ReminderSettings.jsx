@@ -4,49 +4,58 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fieldCls } from "@/components/gestao/shared";
 
-// Daily 9am WhatsApp reminders for installments due today or overdue (every day until paid).
+const KINDS = [["before", "Vence em 3 dias", "Aviso antecipado"], ["today", "Vence hoje", "No dia do vencimento"], ["overdue", "Vencidos", "Todo dia até pagar"]];
+
+function KindRow({ id, label, hint, cfg, onChange }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid={`greminder-${id}`} className="rounded-lg border border-white/[0.06] p-3">
+      <div className="flex items-center gap-3 flex-wrap">
+        <Switch data-testid={`greminder-${id}-toggle`} checked={cfg.enabled} onCheckedChange={(enabled) => onChange({ ...cfg, enabled })} />
+        <div className="flex-1 min-w-[120px]"><p className="text-sm font-medium">{label}</p><p className="text-[11px] text-slate-500">{hint}</p></div>
+        <Input data-testid={`greminder-${id}-time`} type="time" value={cfg.time} onChange={(e) => onChange({ ...cfg, time: e.target.value })} className={`${fieldCls} h-9 w-[110px]`} />
+        <button type="button" data-testid={`greminder-${id}-edit`} onClick={() => setOpen(!open)} className="text-xs text-slate-400 hover:text-slate-200 flex items-center">Mensagem <ChevronDown className={`h-3.5 w-3.5 ml-0.5 transition-transform ${open ? "rotate-180" : ""}`} /></button>
+      </div>
+      {open && <Textarea data-testid={`greminder-${id}-template`} rows={4} value={cfg.template} onChange={(e) => onChange({ ...cfg, template: e.target.value })} className={`${fieldCls} mt-3`} />}
+    </div>
+  );
+}
+
+// WhatsApp reminders: due in 3 days, due today and overdue — each with its own time, switch and message.
 export function ReminderSettings({ onRun }) {
   const [s, setS] = useState(null);
-  const [open, setOpen] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get("/gestao/settings").then((r) => setS(r.data)); }, []);
-  const save = async (next, msg) => {
-    try { setS((await api.put("/gestao/settings", next)).data); toast.success(msg); } catch { toast.error("Não foi possível salvar"); }
+  useEffect(() => { api.get("/gestao/settings").then((r) => setS(r.data.reminders)); }, []);
+  const change = (id, cfg) => { setS({ ...s, [id]: cfg }); setDirty(true); };
+  const save = async () => {
+    if (Object.values(s).some((k) => !k.template.trim() || !k.time)) return toast.error("Preencha o horário e a mensagem de cada aviso");
+    try { setS((await api.put("/gestao/settings", { reminders: s })).data.reminders); setDirty(false); toast.success("Avisos salvos"); } catch { toast.error("Não foi possível salvar"); }
   };
   const runNow = async () => {
     setBusy(true);
     try {
       const r = (await api.post("/gestao/reminders/run")).data;
       const sent = (r.queued || 0) + (r.local || 0);
-      toast[sent ? "success" : "message"](sent ? `Lembrete enviado para ${sent} cliente(s)` : r.failed ? "WhatsApp desconectado: lembretes não saíram" : "Nenhum lembrete pendente hoje");
+      toast[sent ? "success" : "message"](sent ? `Lembrete enviado para ${sent} cliente(s)` : r.failed ? "WhatsApp desconectado: lembretes não saíram" : "Nenhum lembrete pendente agora");
       onRun?.();
     } catch { toast.error("Não foi possível enviar"); } finally { setBusy(false); }
   };
   if (!s) return null;
   return (
     <div data-testid="greminder-card" className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4">
-      <div className="flex items-center gap-3">
-        <BellRing className="h-4 w-4 text-emerald-400 shrink-0" />
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold">Lembrete automático no WhatsApp</p>
-          <p className="text-[11px] text-slate-400">Todo dia às 9h para quem tem parcela vencendo hoje ou vencida, até pagar.</p>
-        </div>
-        <Switch data-testid="greminder-toggle" checked={s.reminders_enabled} onCheckedChange={(v) => save({ ...s, reminders_enabled: v }, v ? "Lembretes automáticos ligados" : "Lembretes automáticos desligados")} />
-      </div>
+      <p className="text-sm font-semibold flex items-center gap-2"><BellRing className="h-4 w-4 text-emerald-400" /> Lembretes automáticos no WhatsApp</p>
+      <p className="text-[11px] text-slate-400 mt-0.5">Escolha o horário de cada aviso. Cada parcela recebe no máximo um lembrete por dia.</p>
+      <div className="mt-3 space-y-2">{KINDS.map(([id, label, hint]) => <KindRow key={id} id={id} label={label} hint={hint} cfg={s[id]} onChange={(c) => change(id, c)} />)}</div>
+      <p className="text-[11px] text-slate-500 mt-2">Na mensagem use {"{nome}"}, {"{parcelas}"}, {"{valor}"}, {"{vencimento}"} e {"{empresa}"}.</p>
       <div className="flex gap-2 mt-3 flex-wrap">
-        <Button data-testid="greminder-run" size="sm" disabled={busy} onClick={runNow} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Enviar lembretes agora</Button>
-        <Button data-testid="greminder-edit" size="sm" variant="ghost" onClick={() => setOpen(!open)} className="h-8 text-slate-400">Mensagem <ChevronDown className={`h-3.5 w-3.5 ml-1 transition-transform ${open ? "rotate-180" : ""}`} /></Button>
+        <Button data-testid="greminder-save" size="sm" disabled={!dirty} onClick={save} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar avisos</Button>
+        <Button data-testid="greminder-run" size="sm" variant="outline" disabled={busy} onClick={runNow} className="h-8 bg-transparent border-white/[0.1]">Enviar lembretes agora</Button>
       </div>
-      {open && (
-        <div className="mt-3">
-          <Textarea data-testid="greminder-template" rows={5} value={s.reminder_template} onChange={(e) => setS({ ...s, reminder_template: e.target.value })} className={fieldCls} />
-          <p className="text-[11px] text-slate-500 mt-1">Use {"{nome}"}, {"{parcelas}"}, {"{valor}"}, {"{vencimento}"} e {"{empresa}"}.</p>
-          <Button data-testid="greminder-save" size="sm" disabled={!s.reminder_template.trim()} onClick={() => save(s, "Mensagem salva")} className="mt-2 h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar mensagem</Button>
-        </div>
-      )}
     </div>
   );
 }

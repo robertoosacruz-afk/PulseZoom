@@ -4,7 +4,7 @@ import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight, FileTe
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { brl, monthLabel } from "@/components/gestao/shared";
+import { brl, monthLabel, MONTHS } from "@/components/gestao/shared";
 
 const Tile = ({ to, icon: Icon, label, count, badge, hint, testId, delay }) => (
   <Link to={to} data-testid={testId} style={{ animationDelay: `${delay}ms` }}
@@ -24,10 +24,17 @@ const Tile = ({ to, icon: Icon, label, count, badge, hint, testId, delay }) => (
   </Link>
 );
 
+const MonthTick = ({ x, y, payload }) => (
+  <g transform={`translate(${x},${y})`}>
+    <text dy={12} textAnchor="middle" fill="#94a3b8" fontSize={11}>{MONTHS[Number(payload.value.slice(5, 7)) - 1]}</text>
+    <text dy={25} textAnchor="middle" fill="#475569" fontSize={9}>{payload.value.slice(0, 4)}</text>
+  </g>
+);
+
 const LEGEND = [["#10b981", "Vendas"], ["#f43f5e", "Cancelamentos"]];
 
 function SalesChart({ data }) {
-  const rows = data.map((d) => ({ name: monthLabel(d.month), v: d.total_cents / 100, c: d.cancelled_cents / 100, n: d.cancelled_count }));
+  const rows = data.map((d) => ({ name: d.month, v: d.total_cents / 100, c: d.cancelled_cents / 100, n: d.cancelled_count }));
   const sold = data.reduce((t, d) => t + d.total_cents, 0);
   const lost = data.reduce((t, d) => t + d.cancelled_cents, 0);
   return (
@@ -42,8 +49,8 @@ function SalesChart({ data }) {
       <div className="h-56 mt-3">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={rows} barGap={2}>
-            <XAxis dataKey="name" tick={{ fill: "#64748b", fontSize: 10 }} axisLine={false} tickLine={false} interval={0} />
-            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }}
+            <XAxis dataKey="name" tick={<MonthTick />} height={34} axisLine={false} tickLine={false} interval={0} />
+            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }} labelFormatter={(m) => monthLabel(m)}
               formatter={(v, key, item) => (key === "c" ? [`${brl(Math.round(v * 100))} (${item.payload.n})`, "Cancelado"] : [brl(Math.round(v * 100)), "Vendido"])}
               contentStyle={{ background: "#0A0D14", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12 }} />
             <Bar dataKey="v" fill="#10b981" radius={[4, 4, 0, 0]} />

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Plus, Pencil, Trash2, ImagePlus, Package, X, Loader2 } from "lucide-react";
+import { useRef } from "react";
+import { API } from "@/lib/api";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -9,12 +11,46 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GPage, SearchBox, Confirm, Empty, brl, toCents, centsInput, fieldCls } from "@/components/gestao/shared";
 
+const photoUrl = (p) => (p?.file_id ? `${API}/media/${p.file_id}` : null);
+
+export const ProductThumb = ({ p, size = "h-11 w-11" }) => (
+  <div className={`${size} shrink-0 rounded-lg overflow-hidden bg-white/[0.04] grid place-items-center`}>
+    {p.photo ? <img src={photoUrl(p.photo)} alt={p.name} loading="lazy" className="h-full w-full object-cover" /> : <Package className="h-4 w-4 text-slate-600" />}
+  </div>
+);
+
+function PhotoField({ value, onChange }) {
+  const ref = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const pick = async (e) => {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    const form = new FormData(); form.append("file", file);
+    try { onChange((await api.post("/gestao/products/photo", form)).data); } catch (err) { toast.error(err.response?.data?.detail || "Não foi possível enviar a foto"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="flex items-center gap-3">
+      <input ref={ref} type="file" accept="image/*" className="hidden" data-testid="gproduct-photo-input" onChange={pick} />
+      <button type="button" data-testid="gproduct-photo-btn" onClick={() => ref.current?.click()}
+        className="h-20 w-20 rounded-xl border border-dashed border-white/[0.15] overflow-hidden grid place-items-center text-slate-400 hover:border-emerald-500/60 hover:text-emerald-300 transition-colors">
+        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : value ? <img src={photoUrl(value)} alt="Foto do produto" className="h-full w-full object-cover" /> : <ImagePlus className="h-5 w-5" />}
+      </button>
+      <div className="text-xs text-slate-400">
+        <p>{value ? "Toque na foto para trocar" : "Foto do produto (opcional)"}</p>
+        {value && <button type="button" data-testid="gproduct-photo-remove" onClick={() => onChange(null)} className="mt-1 inline-flex items-center gap-1 text-rose-300 hover:text-rose-200"><X className="h-3 w-3" /> Remover foto</button>}
+      </div>
+    </div>
+  );
+}
+
 function ProductForm({ open, onOpenChange, product, onSaved }) {
-  const [f, setF] = useState({ name: "", code: "", price: "", active: true });
-  useEffect(() => { if (open) setF(product ? { ...product, price: centsInput(product.price_cents) } : { name: "", code: "", price: "", active: true }); }, [open, product]);
+  const [f, setF] = useState({ name: "", code: "", price: "", active: true, photo: null });
+  useEffect(() => { if (open) setF(product ? { ...product, photo: product.photo || null, price: centsInput(product.price_cents) } : { name: "", code: "", price: "", active: true, photo: null }); }, [open, product]);
   const save = async () => {
     if (!f.name.trim()) return toast.error("Informe o nome do produto");
-    const body = { name: f.name, code: f.code, price_cents: toCents(f.price), active: f.active };
+    const body = { name: f.name, code: f.code, price_cents: toCents(f.price), active: f.active, photo_file_id: f.photo?.file_id || null };
     try {
       product ? await api.put(`/gestao/products/${product.id}`, body) : await api.post("/gestao/products", body);
       toast.success(product ? "Produto atualizado" : "Produto cadastrado"); onSaved(); onOpenChange(false);
@@ -25,6 +61,7 @@ function ProductForm({ open, onOpenChange, product, onSaved }) {
       <DialogContent data-testid="gproduct-form" className="bg-[#111622] border-white/[0.08] text-slate-100">
         <DialogHeader><DialogTitle>{product ? "Editar produto" : "Novo produto"}</DialogTitle></DialogHeader>
         <div className="space-y-3">
+          <PhotoField value={f.photo} onChange={(photo) => setF({ ...f, photo })} />
           <div><Label className="text-xs text-slate-400">Nome *</Label><Input data-testid="gproduct-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={`${fieldCls} mt-1`} /></div>
           <div className="grid grid-cols-2 gap-3">
             <div><Label className="text-xs text-slate-400">Código</Label><Input data-testid="gproduct-code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} className={`${fieldCls} mt-1`} /></div>
@@ -56,6 +93,7 @@ export default function GProducts() {
       <div className="mt-4 rounded-xl border border-white/[0.07] divide-y divide-white/[0.05] bg-[#111622]/90">
         {items.map((p) => (
           <div key={p.id} data-testid={`gproduct-row-${p.id}`} className="flex items-center gap-3 px-4 py-3">
+            <ProductThumb p={p} />
             <div className="min-w-0 flex-1">
               <p className="font-medium truncate">{p.name} {!p.active && <span className="ml-1 text-[10px] uppercase tracking-wider text-slate-500 border border-white/10 rounded px-1.5 py-0.5">inativo</span>}</p>
               {p.code && <p className="text-xs text-slate-500 font-mono">{p.code}</p>}

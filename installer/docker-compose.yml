@@ -51,7 +51,7 @@ services:
       sh -c "apk add --no-cache curl tzdata >/dev/null &&
              cp /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime &&
              echo \"0 3 * * * curl -fsS -X POST -H 'Authorization: Bearer $$WEBHOOK_CRON_SECRET' -H 'Content-Type: application/json' -d '{}' http://backend:8001/api/cron/daily-backup\" > /etc/crontabs/root &&
-             echo \"0 9 * * * curl -fsS -X POST -H 'Authorization: Bearer $$WEBHOOK_CRON_SECRET' -H 'Content-Type: application/json' -d '{}' http://backend:8001/api/cron/gestao-reminders\" >> /etc/crontabs/root &&
+             echo \"*/15 * * * * curl -fsS -X POST -H 'Authorization: Bearer $$WEBHOOK_CRON_SECRET' -H 'Content-Type: application/json' -d '{}' http://backend:8001/api/cron/gestao-reminders\" >> /etc/crontabs/root &&
              crond -f -l 8"
     depends_on:
       - backend

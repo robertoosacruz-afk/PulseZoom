@@ -32,6 +32,7 @@ import { prepareUpload } from "@/lib/chunkedUpload";
 import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { DueDateControl } from "@/components/DueDate";
+import { GestaoChatCard } from "@/components/gestao/GestaoChatCard";
 import { StickerPicker } from "@/components/StickerPicker";
 import { EmojiButton } from "@/components/EmojiButton";
 import { QuickSlash, slashTerm, filterQuick } from "@/components/QuickSlash";
@@ -334,6 +335,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             </Button>
           )}
           <MediaGallery conversationId={conversationId} open={galleryOpen} onOpenChange={setGalleryOpen} triggerClassName="hidden sm:inline-flex" />
+          {!conv.is_group && <GestaoChatCard phone={conv.customer_phone || conv.phone_key} />}
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
           {!conv.is_group && (
           <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}

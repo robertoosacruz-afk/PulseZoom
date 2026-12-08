@@ -8,8 +8,8 @@ crons:
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
   - name: gestao-reminders
-    description: "Sends WhatsApp reminders for installments due today or overdue at 9am (Brasília time)"
-    cron: "0 9 * * *"
+    description: "Every 15 min: sends each Gestão reminder kind (due in 3 days, due today, overdue) once a day at its chosen time, and renews subscriptions"
+    cron: "*/15 * * * *"
     timezone: "America/Sao_Paulo"
     endpoint: "{{BASE_URL}}/api/cron/gestao-reminders"
     method: POST

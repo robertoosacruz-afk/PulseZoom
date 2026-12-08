@@ -2,10 +2,10 @@
 from fpdf import FPDF
 
 from core import db
-from gestao import today
+from gestao import add_days, today
 from gestao_extra import get_gsettings
 
-PAY = {"dinheiro": "Dinheiro", "pix": "Pix", "cartao": "Cartão", "prazo": "A prazo"}
+PAY = {"dinheiro": "Dinheiro", "pix": "Pix", "cartao": "Cartão", "prazo": "A prazo", "assinatura": "Assinatura", "outro": "Outro"}
 
 
 def brl(cents: int) -> str:
@@ -73,12 +73,14 @@ def build_pdf(kind: str, doc: dict, client: dict, company: str, receivables: lis
     pdf.cell(36, 9, _t(brl(doc["total_cents"])), align="R", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 10)
     if kind == "receipt":
-        pay = PAY.get(doc["payment"], doc["payment"]) + (f" em {doc['installments']}x" if doc["payment"] == "prazo" else "")
+        pay = (doc.get("payment_label") or PAY.get(doc["payment"], doc["payment"])) + (
+            f" em {doc['installments']}x" if doc["payment"] == "prazo" else " (mensal)" if doc["payment"] == "assinatura" else "")
         pdf.ln(3)
         pdf.cell(0, 6, _t(f"Pagamento: {pay}"), new_x="LMARGIN", new_y="NEXT")
         for rec in receivables or []:
             st = f"paga em {br_date(rec['paid_date'])}" if rec["status"] == "paid" else f"vence {br_date(rec['due_date'])}"
-            pdf.cell(0, 6, _t(f"  Parcela {rec['number']}/{rec['of']}: {brl(rec['amount_cents'])} - {st}"), new_x="LMARGIN", new_y="NEXT")
+            label = f"Parcela {rec['number']}/{rec['of']}" if rec.get("of") else f"Mensalidade {rec['number']}"
+            pdf.cell(0, 6, _t(f"  {label}: {brl(rec['amount_cents'])} - {st}"), new_x="LMARGIN", new_y="NEXT")
     if doc.get("notes"):
         pdf.ln(3)
         pdf.multi_cell(0, 6, _t(f"Observações: {doc['notes']}"))
@@ -91,8 +93,10 @@ def build_pdf(kind: str, doc: dict, client: dict, company: str, receivables: lis
 
 def reminder_text(template: str, client: dict, recs: list[dict], company: str) -> str:
     t = today()
-    lines = [f"• Parcela {r['number']}/{r['of']} - {brl(r['amount_cents'])} - "
-             f"{'vence hoje' if r['due_date'] == t else 'venceu em ' + br_date(r['due_date'])}" for r in recs]
+    def when(d: str) -> str:
+        return "vence hoje" if d == t else f"venceu em {br_date(d)}" if d < t else f"vence em {br_date(d)}"
+    lines = [f"• {'Mensalidade' if not r.get('of') else 'Parcela'} {r['number']}{'/' + str(r['of']) if r.get('of') else ''} - "
+             f"{brl(r['amount_cents'])} - {when(r['due_date'])}" for r in recs]
     values = {"nome": client["name"].split()[0], "valor": brl(sum(r["amount_cents"] for r in recs)), "parcelas": "\n".join(lines),
               "vencimento": br_date(min(r["due_date"] for r in recs)), "empresa": company}
     out = template
@@ -101,13 +105,20 @@ def reminder_text(template: str, client: dict, recs: list[dict], company: str) -
     return out
 
 
-async def due_by_client(client_id: str | None = None) -> dict[str, list[dict]]:
-    """Open installments due today or overdue, grouped by client."""
-    q = {"status": "open", "due_date": {"$lte": today()}, **({"client_id": client_id} if client_id else {})}
+def kind_of(due: str) -> str:
+    t = today()
+    return "today" if due == t else "overdue" if due < t else "before"
+
+
+async def due_by_client(kind: str) -> dict[str, list[dict]]:
+    """Open installments for one reminder kind (due in 3 days / today / overdue), grouped by client."""
+    t = today()
+    due = {"before": add_days(t, 3), "today": t, "overdue": {"$lt": t}}[kind]
+    q = {"status": "open", "due_date": due}
     groups: dict[str, list[dict]] = {}
     for r in await db.gestao_receivables.find(q).sort("due_date", 1).to_list(10000):
         groups.setdefault(r["client_id"], []).append(r)
     return groups
 
 
-__all__ = ["build_pdf", "reminder_text", "due_by_client", "get_gsettings", "brl"]
+__all__ = ["build_pdf", "reminder_text", "due_by_client", "get_gsettings", "brl", "kind_of"]

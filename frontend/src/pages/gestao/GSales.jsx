@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { GPage, Confirm, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls } from "@/components/gestao/shared";
+import { GPage, Confirm, Empty, brl, fmtDate, todayISO, payLabel, fieldCls } from "@/components/gestao/shared";
 import { SaleForm } from "@/components/gestao/SaleForm";
 
 export default function GSales() {
@@ -31,7 +31,7 @@ export default function GSales() {
             <div className="min-w-0 flex-1">
               <p className="font-medium truncate">{s.client_name}</p>
               <p className="text-xs text-slate-400 truncate">{s.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}</p>
-              <p className="text-[11px] text-slate-500">{fmtDate(s.sale_date)} · {PAYMENT_LABELS[s.payment]}{s.payment === "prazo" ? ` em ${s.installments}x` : ""} · por {s.created_by_name}</p>
+              <p className="text-[11px] text-slate-500">{fmtDate(s.sale_date)} · {payLabel(s)}{s.payment === "prazo" ? ` em ${s.installments}x` : s.payment === "assinatura" ? " mensal" : ""} · por {s.created_by_name}</p>
             </div>
             <div className="text-right">
               <p data-testid={`gsale-total-${s.id}`} className="font-bold tabular-nums">{brl(s.total_cents)}</p>

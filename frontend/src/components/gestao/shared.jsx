@@ -13,7 +13,20 @@ export const toCents = (txt) => {
 export const centsInput = (cents) => ((cents || 0) / 100).toFixed(2).replace(".", ",");
 export const fmtDate = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 export const todayISO = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-export const PAYMENT_LABELS = { dinheiro: "Dinheiro", pix: "Pix", cartao: "Cartão", prazo: "A prazo" };
+export const PAYMENT_LABELS = { dinheiro: "Dinheiro", pix: "Pix", cartao: "Cartão", prazo: "A prazo", assinatura: "Assinatura", outro: "Outro" };
+export const payLabel = (s) => s.payment_label || PAYMENT_LABELS[s.payment] || s.payment;
+export const methodCode = (label) => {
+  const n = String(label || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const rules = [["assinatura", ["assinat", "mensalid", "recorr"]], ["pix", ["pix"]], ["cartao", ["cart", "credito", "debito"]], ["dinheiro", ["dinheiro", "especie"]], ["prazo", ["parcel", "prazo", "crediario", "boleto", "fiado", "carne"]]];
+  return (rules.find(([, w]) => w.some((x) => n.includes(x))) || ["outro"])[0];
+};
+export const addDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+export const addMonths = (iso, n) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const last = new Date(y, m - 1 + n + 1, 0).getDate();
+  const dt = new Date(y, m - 1 + n, Math.min(d, last), 12);
+  return dt.toISOString().slice(0, 10);
+};
 export const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 export const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
 export const fieldCls = "bg-[#1A2130] border-white/[0.08]";

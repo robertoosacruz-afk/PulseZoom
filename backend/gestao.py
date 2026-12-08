@@ -1,17 +1,19 @@
 """Pulse Gestão: own customer base, products, sales and accounts receivable (money in cents)."""
 import calendar
 import re
-from datetime import date, datetime
+import unicodedata
+from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
 from core import db, new_id, now_iso
 
 TZ = ZoneInfo("America/Sao_Paulo")
-PAYMENTS = ("dinheiro", "pix", "cartao", "prazo")
+PAYMENTS = ("dinheiro", "pix", "cartao", "prazo", "assinatura", "outro")
+INSTALLMENT_PAYMENTS = ("prazo", "assinatura")
 DATE_RE = r"^\d{4}-\d{2}-\d{2}$"
 
 
@@ -19,11 +21,25 @@ def today() -> str:
     return datetime.now(TZ).date().isoformat()
 
 
+def add_days(iso: str, n: int) -> str:
+    return (date.fromisoformat(iso) + timedelta(days=n)).isoformat()
+
+
 def add_months(iso: str, n: int) -> str:
     d = date.fromisoformat(iso)
     y, m = divmod(d.month - 1 + n, 12)
     y, m = d.year + y, m + 1
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1])).isoformat()
+
+
+def method_code(label: str) -> str:
+    """Maps a payment method name (incl. ones the team created) to the code used by cash/summary logic."""
+    n = unicodedata.normalize("NFKD", label or "").encode("ascii", "ignore").decode().lower()
+    for code, words in (("assinatura", ("assinat", "mensalid", "recorr")), ("pix", ("pix",)), ("cartao", ("cart", "credito", "debito")),
+                        ("dinheiro", ("dinheiro", "especie")), ("prazo", ("parcel", "prazo", "crediario", "boleto", "fiado", "carne"))):
+        if any(w in n for w in words):
+            return code
+    return "outro"
 
 
 def out(d: dict) -> dict:
@@ -68,6 +84,17 @@ class ProductIn(BaseModel):
     code: str = Field("", max_length=40)
     price_cents: int = Field(ge=0, le=10**10)
     active: bool = True
+    photo_file_id: str | None = None
+
+
+async def _product_doc(body: ProductIn) -> dict:
+    doc = {**body.model_dump(exclude={"photo_file_id"}), "name": body.name.strip(), "photo": None}
+    if body.photo_file_id:
+        rec = await db.files.find_one({"_id": body.photo_file_id, "is_deleted": {"$ne": True}})
+        if not rec or not str(rec.get("content_type", "")).startswith("image/"):
+            raise HTTPException(400, "Foto do produto não encontrada")
+        doc["photo"] = {"file_id": rec["_id"], "filename": rec["filename"], "content_type": rec["content_type"]}
+    return doc
 
 
 class SaleItem(BaseModel):
@@ -85,6 +112,16 @@ class SaleIn(BaseModel):
     first_due: str | None = Field(None, pattern=DATE_RE)
     sale_date: str | None = Field(None, pattern=DATE_RE)
     quote_id: str | None = None
+    payment_label: str = Field("", max_length=40)
+    plan: list["PlanRow"] | None = Field(None, max_length=120)
+    subscription: bool = False
+
+
+class PlanRow(BaseModel):
+    due_date: str = Field(pattern=DATE_RE)
+    amount_cents: int = Field(ge=0, le=10**10)
+    method: str = Field("", max_length=40)
+    paid: bool = False
 
 
 async def build_items(raw: list[SaleItem]) -> tuple[list[dict], int]:
@@ -96,9 +133,38 @@ async def build_items(raw: list[SaleItem]) -> tuple[list[dict], int]:
     return items, sum(i["total_cents"] for i in items)
 
 
+SaleIn.model_rebuild()
+
+
 class PayIn(BaseModel):
     paid_date: str = Field(pattern=DATE_RE)
-    method: Literal["dinheiro", "pix", "cartao"]
+    method: str = Field(min_length=1, max_length=40)
+
+
+def receivable_doc(sale: dict, k: int, n: int, row: dict) -> dict:
+    paid = row.get("paid")
+    label = row.get("method") or sale.get("payment_label") or ""
+    return {"_id": new_id(), "sale_id": sale["_id"], "client_id": sale["client_id"], "client_name": sale["client_name"],
+            "number": k + 1, "of": n, "amount_cents": row["amount_cents"], "due_date": row["due_date"], "method_label": label,
+            "status": "paid" if paid else "open", "created_at": now_iso(),
+            **({"paid_date": row["due_date"] if row["due_date"] < today() else today(), "paid_method": method_code(label),
+                "paid_method_label": label, "paid_at": now_iso()} if paid else {})}
+
+
+async def provision_subscriptions() -> int:
+    """Subscriptions bill monthly with no end: when fewer than 30 days of installments are left, the next 12 months are created."""
+    added = 0
+    limit = add_months(today(), 1)
+    async for s in db.gestao_sales.find({"status": "active", "subscription.active": True}):
+        last = await db.gestao_receivables.find_one({"sale_id": s["_id"], "status": {"$ne": "cancelled"}}, sort=[("due_date", -1)])
+        if last and last["due_date"] > limit:
+            continue
+        base = last["due_date"] if last else s["sale_date"]
+        start = (last or {}).get("number", 0)
+        rows = [{"due_date": add_months(base, k + 1), "amount_cents": s["subscription"]["monthly_cents"], "method": s.get("payment_label")} for k in range(12)]
+        await db.gestao_receivables.insert_many([receivable_doc(s, start + k, 0, r) for k, r in enumerate(rows)])
+        added += 12
+    return added
 
 
 async def _get(coll, _id: str, what: str) -> dict:
@@ -169,15 +235,42 @@ def router(approved_user) -> APIRouter:
 
     @r.post("/products")
     async def create_product(body: ProductIn):
-        doc = {"_id": new_id(), **body.model_dump(), "name": body.name.strip(), "created_at": now_iso()}
+        doc = {"_id": new_id(), **(await _product_doc(body)), "created_at": now_iso()}
         await db.gestao_products.insert_one(doc)
         return out(doc)
 
     @r.put("/products/{pid}")
     async def update_product(pid: str, body: ProductIn):
         await _get(db.gestao_products, pid, "Produto")
-        await db.gestao_products.update_one({"_id": pid}, {"$set": {**body.model_dump(), "name": body.name.strip(), "updated_at": now_iso()}})
+        await db.gestao_products.update_one({"_id": pid}, {"$set": {**(await _product_doc(body)), "updated_at": now_iso()}})
         return out(await db.gestao_products.find_one({"_id": pid}))
+
+    @r.post("/products/photo")
+    async def product_photo(file: UploadFile = File(...), user=Depends(approved_user)):
+        from storage import save_file
+        if not (file.content_type or "").startswith("image/"):
+            raise HTTPException(400, "Envie uma imagem (JPG, PNG ou WEBP)")
+        raw = await file.read(10 * 1024 * 1024 + 1)
+        if len(raw) > 10 * 1024 * 1024:
+            raise HTTPException(413, "Foto maior que 10 MB")
+        att = await save_file(raw, file.filename or "produto.jpg", file.content_type, uploaded_by=str(user["_id"]))
+        return {"file_id": att["file_id"], "filename": att["filename"], "content_type": att["content_type"]}
+
+    @r.get("/by-phone")
+    async def by_phone(phone: str):
+        """Gestão summary for the chat: matches the conversation's number with a Gestão client."""
+        from gestao_import import client_keys
+        key = client_keys("", phone)["phone_key"]
+        c = await db.gestao_clients.find_one({"phone_key": key}) if key else None
+        if not c:
+            return None
+        t = today()
+        open_recs = await db.gestao_receivables.find({"client_id": c["_id"], "status": "open"}).sort("due_date", 1).to_list(500)
+        sales = await db.gestao_sales.find({"client_id": c["_id"]}).sort("sale_date", -1).to_list(5)
+        return {"client": out(c), "owed_cents": sum(x["amount_cents"] for x in open_recs),
+                "overdue_cents": sum(x["amount_cents"] for x in open_recs if x["due_date"] < t),
+                "open": [out(x) for x in open_recs[:6]], "open_count": len(open_recs),
+                "sales": [out(x) for x in sales], "sales_count": await db.gestao_sales.count_documents({"client_id": c["_id"], "status": "active"})}
 
     @r.delete("/products/{pid}")
     async def delete_product(pid: str):
@@ -213,20 +306,30 @@ def router(approved_user) -> APIRouter:
         if body.discount_cents > subtotal:
             raise HTTPException(400, "O desconto é maior que o valor da venda")
         total = subtotal - body.discount_cents
-        prazo = body.payment == "prazo"
+        plan = [p.model_dump() for p in body.plan] if body.plan else None
+        payment = body.payment
+        if plan:
+            payment = "assinatura" if body.subscription else "prazo"
+            if not body.subscription and sum(p["amount_cents"] for p in plan) != total:
+                raise HTTPException(400, "A soma das parcelas precisa ser igual ao total da venda")
+        prazo = payment == "prazo" and not plan
         if prazo and not body.first_due:
             raise HTTPException(400, "Informe o primeiro vencimento")
-        n = body.installments if prazo else 1
+        n = len(plan) if plan else body.installments if prazo else 1
         sid = new_id()
         sale = {"_id": sid, "client_id": client["_id"], "client_name": client["name"], "items": items,
                 "subtotal_cents": subtotal, "discount_cents": body.discount_cents, "total_cents": total,
-                "payment": body.payment, "installments": n, "first_due": body.first_due if prazo else None,
+                "payment_label": body.payment_label.strip(),
+                **({"subscription": {"active": True, "monthly_cents": total}} if plan and body.subscription else {}),
+                "payment": payment, "installments": n, "first_due": plan[0]["due_date"] if plan else body.first_due if prazo else None,
                 "sale_date": body.sale_date or today(), "status": "active",
                 "created_by": user["_id"], "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso(),
                 "quote_id": body.quote_id}
         await db.gestao_sales.insert_one(sale)
         if body.quote_id:
             await db.gestao_quotes.update_one({"_id": body.quote_id}, {"$set": {"status": "approved", "sale_id": sid, "approved_at": now_iso()}})
+        if plan:
+            await db.gestao_receivables.insert_many([receivable_doc(sale, k, 0 if body.subscription else n, row) for k, row in enumerate(plan)])
         if prazo:
             base, rest = divmod(total, n)
             await db.gestao_receivables.insert_many([{
@@ -240,7 +343,8 @@ def router(approved_user) -> APIRouter:
         s = await _get(db.gestao_sales, sid, "Venda")
         if s["status"] != "active":
             raise HTTPException(400, "Venda já cancelada")
-        await db.gestao_sales.update_one({"_id": sid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        await db.gestao_sales.update_one({"_id": sid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "subscription.active": False}
+                                         if s.get("subscription") else {"status": "cancelled", "cancelled_at": now_iso()}})
         await db.gestao_receivables.update_many({"sale_id": sid, "status": "open"}, {"$set": {"status": "cancelled"}})
         return {"ok": True}
 
@@ -257,7 +361,8 @@ def router(approved_user) -> APIRouter:
     @r.post("/receivables/{rid}/pay")
     async def pay(rid: str, body: PayIn):
         res = await db.gestao_receivables.update_one({"_id": rid, "status": "open"}, {"$set": {
-            "status": "paid", "paid_date": body.paid_date, "paid_method": body.method, "paid_at": now_iso()}})
+            "status": "paid", "paid_date": body.paid_date, "paid_method": method_code(body.method) if body.method not in PAYMENTS else body.method,
+            "paid_method_label": body.method, "paid_at": now_iso()}})
         if not res.modified_count:
             raise HTTPException(404, "Parcela não encontrada ou já paga")
         return out(await db.gestao_receivables.find_one({"_id": rid}))
@@ -278,7 +383,7 @@ def router(approved_user) -> APIRouter:
             {"$match": {"status": "paid", "paid_date": {"$regex": f"^{month}"}}},
             {"$group": {"_id": None, "t": {"$sum": "$amount_cents"}}}]).to_list(1)
         cash = await db.gestao_sales.aggregate([
-            {"$match": {"status": "active", "payment": {"$ne": "prazo"}, "sale_date": {"$regex": f"^{month}"}}},
+            {"$match": {"status": "active", "payment": {"$nin": list(INSTALLMENT_PAYMENTS)}, "sale_date": {"$regex": f"^{month}"}}},
             {"$group": {"_id": None, "t": {"$sum": "$total_cents"}}}]).to_list(1)
         exp = await db.gestao_expenses.aggregate([
             {"$match": {"date": {"$regex": f"^{month}"}}}, {"$group": {"_id": None, "t": {"$sum": "$amount_cents"}}}]).to_list(1)

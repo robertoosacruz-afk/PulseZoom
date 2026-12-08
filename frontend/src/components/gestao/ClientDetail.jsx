@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { brl, fmtDate, PAYMENT_LABELS } from "@/components/gestao/shared";
+import { brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
 
@@ -31,7 +31,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                   <div key={s.id} data-testid={`gclient-sale-${s.id}`} className={`rounded-lg border border-white/[0.06] p-3 text-sm ${s.status === "cancelled" ? "opacity-50" : ""}`}>
                     <div className="flex justify-between gap-2"><span>{fmtDate(s.sale_date)}</span><span className="font-semibold tabular-nums">{brl(s.total_cents)}</span></div>
                     <p className="text-xs text-slate-400 mt-0.5 truncate">{s.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{PAYMENT_LABELS[s.payment]}{s.payment === "prazo" ? ` em ${s.installments}x` : ""}{s.status === "cancelled" ? " · cancelada" : ""}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{payLabel(s)}{s.payment === "prazo" ? ` em ${s.installments}x` : s.payment === "assinatura" ? " mensal" : ""}{s.status === "cancelled" ? " · cancelada" : ""}</p>
                   </div>
                 ))}
                 {c.sales.length === 0 && <p className="text-xs text-slate-500">Nenhuma compra ainda.</p>}

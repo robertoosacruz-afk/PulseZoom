@@ -8,15 +8,23 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls } from "@/components/gestao/shared";
+import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls, methodCode } from "@/components/gestao/shared";
 
 const FILTERS = [["open", "Todas em aberto"], ["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
-const METHODS = ["dinheiro", "pix", "cartao"];
 
 function PayDialog({ rec, onOpenChange, onDone }) {
   const [date, setDate] = useState(todayISO());
-  const [method, setMethod] = useState("pix");
-  useEffect(() => { if (rec) { setDate(todayISO()); setMethod("pix"); } }, [rec]);
+  const [methods, setMethods] = useState([]);
+  const [method, setMethod] = useState("PIX");
+  useEffect(() => {
+    if (!rec) return;
+    setDate(todayISO());
+    api.get("/gestao/payment-methods").then((r) => {
+      const list = r.data.filter((m) => !["prazo", "assinatura"].includes(methodCode(m)));
+      setMethods(list.length ? list : r.data);
+      setMethod(list.includes("PIX") ? "PIX" : list[0] || r.data[0]);
+    });
+  }, [rec]);
   const pay = async () => {
     try { await api.post(`/gestao/receivables/${rec.id}/pay`, { paid_date: date, method }); toast.success("Parcela marcada como paga"); onDone(); onOpenChange(false); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível marcar"); }
@@ -27,10 +35,10 @@ function PayDialog({ rec, onOpenChange, onDone }) {
         <DialogHeader><DialogTitle>Marcar como paga</DialogTitle></DialogHeader>
         {rec && <p className="text-sm text-slate-300">{rec.client_name} · parcela {rec.number}/{rec.of} · <b>{brl(rec.amount_cents)}</b></p>}
         <div><Label className="text-xs text-slate-400">Data do pagamento</Label><Input data-testid="gpay-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${fieldCls} mt-1`} /></div>
-        <div className="flex gap-2">
-          {METHODS.map((m) => (
+        <div className="flex gap-2 flex-wrap">
+          {methods.map((m) => (
             <button key={m} type="button" data-testid={`gpay-method-${m}`} onClick={() => setMethod(m)}
-              className={`flex-1 rounded-lg border px-2 py-2 text-sm transition-colors ${method === m ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400"}`}>{PAYMENT_LABELS[m]}</button>
+              className={`flex-1 min-w-[30%] rounded-lg border px-2 py-2 text-xs transition-colors ${method === m ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400"}`}>{m}</button>
           ))}
         </div>
         <DialogFooter><Button data-testid="gpay-confirm" onClick={pay} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">Confirmar pagamento</Button></DialogFooter>
@@ -75,7 +83,7 @@ export default function GFinance() {
             <div className="min-w-0 flex-1">
               <p className="font-medium truncate">{r.client_name}</p>
               <p className={`text-xs ${r.status === "open" && r.due_date < t ? "text-rose-300" : "text-slate-400"}`}>
-                Parcela {r.number}/{r.of} · {r.status === "paid" ? `paga em ${fmtDate(r.paid_date)} (${PAYMENT_LABELS[r.paid_method]})` : `vence ${fmtDate(r.due_date)}`}
+                {r.of ? `Parcela ${r.number}/${r.of}` : `Mensalidade ${r.number}`}{r.method_label ? ` · ${r.method_label}` : ""} · {r.status === "paid" ? `paga em ${fmtDate(r.paid_date)} (${r.paid_method_label || PAYMENT_LABELS[r.paid_method] || r.paid_method})` : `vence ${fmtDate(r.due_date)}`}
               </p>
             </div>
             <p className="font-bold tabular-nums">{brl(r.amount_cents)}</p>
