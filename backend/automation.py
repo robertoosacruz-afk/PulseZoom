@@ -295,16 +295,29 @@ async def ingest_customer_message(msg: Inbound) -> tuple[str, str | None]:
 
 
 async def store_system_message(conv_id: str, text: str, author: str = "bot", delivery: str = "local",
-                               wa_id: str | None = None) -> None:
+                               wa_id: str | None = None, extra: dict | None = None) -> str:
     created = now_iso()
+    mid = new_id()
     await db.messages.insert_one({
-        "_id": new_id(), "conversation_id": conv_id, "author": author, "author_id": None,
+        **(extra or {}), "_id": mid, "conversation_id": conv_id, "author": author, "author_id": None,
         "author_name": "Automático" if author == "bot" else "Sistema", "text": text,
         "delivery": delivery, "created_at": created, **({"wa_id": wa_id} if wa_id else {}),
     })
     if author == "bot":
         await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_message": text, "last_message_at": created}})
     await notify(conv_id, "message", author)
+    return mid
+
+
+async def release_outage_claim(conv_id: str) -> None:
+    """The outage notice did not reach the customer: let their next message try again and keep the report honest."""
+    out = (await get_settings())["outage"]
+    if not (out.get("enabled") and out.get("started_at")):
+        return
+    res = await db.conversations.update_one({"_id": conv_id, "outage_notified_at": {"$gte": out["started_at"]}},
+                                            {"$unset": {"outage_notified_at": ""}})
+    if res.modified_count:
+        await db.outage_rounds.update_one({"_id": out["started_at"]}, {"$inc": {"notified": -1}})
 
 
 SIGNATURE_PREFIX = re.compile(r"^\*[^*\n]{1,80} \| [^*\n]{1,40}:\*\n?")

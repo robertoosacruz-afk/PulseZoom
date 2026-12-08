@@ -27,7 +27,7 @@ from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
 from neonize.utils import gen_vcard
 from neonize.utils.enum import MediaType
 
-from automation import Inbound, apply_remote_change, apply_remote_reaction, save_caller_contact, get_settings, ingest_customer_message, store_system_message
+from automation import Inbound, apply_remote_change, apply_remote_reaction, save_caller_contact, get_settings, ingest_customer_message, store_system_message, release_outage_claim
 from contacts import import_entries
 from core import db, now_iso, phone_key
 from realtime import notify
@@ -672,8 +672,8 @@ class WhatsAppBridge:
             conv_id, auto_reply = await ingest_customer_message(msg)
             if conv_id and not msg.is_group:
                 asyncio.create_task(self.refresh_avatar(conv_id))
-            if conv_id and auto_reply:
-                await self._send_auto(conv_id, msg.jid, auto_reply)
+            if conv_id and auto_reply and not await self._send_auto(conv_id, msg.jid, auto_reply):
+                await release_outage_claim(conv_id)
         except Exception:
             log.exception("failed to ingest WhatsApp message")
 

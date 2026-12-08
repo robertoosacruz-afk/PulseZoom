@@ -1445,16 +1445,19 @@ class OutageSettings(BaseModel):
 
 
 async def send_back_notices(started_at: str, text: str) -> None:
-    """After the notice is turned off: tells each customer who got it that things are back, one by one."""
+    """After the notice is turned off: queues 'back to normal' for each customer who got it, spaced out (survives restarts)."""
     convs = await db.conversations.find({"outage_notified_at": {"$gte": started_at}, "customer_jid": {"$nin": [None, ""]}},
                                         {"customer_jid": 1}).to_list(5000)
-    await db.outage_rounds.update_one({"_id": started_at}, {"$set": {"back_total": len(convs)}}, upsert=True)
+    paired = await wa_paired()
+    at = datetime.now(timezone.utc)
     for c in convs:
         claimed = await db.conversations.update_one({"_id": c["_id"], "outage_back_at": {"$ne": started_at}}, {"$set": {"outage_back_at": started_at}})
-        if claimed.modified_count:
-            ok = await bridge._send_auto(c["_id"], c["customer_jid"], text)
-            await db.outage_rounds.update_one({"_id": started_at}, {"$inc": {"back_sent" if ok else "back_failed": 1}})
-            await asyncio.sleep(random.uniform(2, 4))
+        if not claimed.modified_count:
+            continue
+        mid = await store_system_message(c["_id"], text, delivery="queued" if paired else "failed", extra={"outage_back": started_at})
+        if paired:
+            await enqueue_text(c["_id"], mid, c["customer_jid"], text, created_at=at.isoformat())
+            at += timedelta(seconds=random.uniform(2, 4))
 
 
 class SettingsIn(BaseModel):
@@ -1481,7 +1484,7 @@ async def update_settings(body: SettingsIn, user=Depends(approved_user)):
     if prev.get("enabled") and not body.outage.enabled and prev.get("started_at"):
         await db.outage_rounds.update_one({"_id": prev["started_at"]}, {"$set": {"ended_at": now_iso(), "back_enabled": body.outage.back_enabled}}, upsert=True)
         if body.outage.back_enabled:
-            asyncio.create_task(send_back_notices(prev["started_at"], body.outage.back_message.strip()))
+            await send_back_notices(prev["started_at"], body.outage.back_message.strip())
     return saved
 
 
@@ -1489,9 +1492,15 @@ async def update_settings(body: SettingsIn, user=Depends(approved_user)):
 async def outage_report(user=Depends(approved_user)):
     """Last notice rounds: how many customers got the problem notice and the 'back to normal' one."""
     docs = await db.outage_rounds.find({}).sort("_id", -1).to_list(10)
-    keys = ("notified", "back_total", "back_sent", "back_failed")
-    return [{"started_at": d["_id"], "ended_at": d.get("ended_at"), "back_enabled": d.get("back_enabled"),
-             **{k: d.get(k, 0) for k in keys}} for d in docs]
+    out = []
+    for d in docs:
+        states = {r["_id"]: r["n"] for r in await db.messages.aggregate([
+            {"$match": {"outage_back": d["_id"]}}, {"$group": {"_id": "$delivery", "n": {"$sum": 1}}}]).to_list(10)}
+        out.append({"started_at": d["_id"], "ended_at": d.get("ended_at"), "back_enabled": d.get("back_enabled"),
+                    "notified": max(d.get("notified", 0), 0), "back_total": sum(states.values()),
+                    "back_sent": sum(n for k, n in states.items() if k in ("sent", "delivered", "read")),
+                    "back_failed": states.get("failed", 0)})
+    return out
 
 
 # --------------------------- Quick Replies -----------------------------------
