@@ -9,7 +9,9 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { brl, toCents, centsInput, fieldCls, todayISO, PAYMENT_LABELS } from "@/components/gestao/shared";
 
-const START = () => ({ client_id: "", items: [], discount: "", payment: "pix", installments: 1, first_due: todayISO(), sale_date: todayISO() });
+const START = () => ({ client_id: "", items: [], discount: "", payment: "pix", installments: 1, first_due: todayISO(), sale_date: todayISO(), valid_until: "", notes: "" });
+const fromDoc = (d) => ({ ...START(), client_id: d.client_id, discount: d.discount_cents ? centsInput(d.discount_cents) : "", valid_until: d.valid_until || "", notes: d.notes || "",
+  items: d.items.map((i) => ({ product_id: i.product_id, name: i.name, qty: i.qty, price: centsInput(i.unit_cents) })) });
 
 function ItemRow({ it, i, onChange, onRemove }) {
   return (
@@ -32,17 +34,19 @@ const Pick = ({ value, onChange, items, placeholder, testId, label }) => (
   </Select>
 );
 
-export function SaleForm({ open, onOpenChange, onSaved }) {
+// mode "sale" registers a sale (optionally from an approved quote); mode "quote" creates/edits a quote.
+export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = null }) {
+  const isQuote = mode === "quote";
   const [f, setF] = useState(START);
   const [clients, setClients] = useState([]);
   const [products, setProducts] = useState([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setF(START());
+    setF(source ? fromDoc(source) : START());
     api.get("/gestao/clients").then((r) => setClients(r.data));
     api.get("/gestao/products").then((r) => setProducts(r.data.filter((p) => p.active)));
-  }, [open]);
+  }, [open, source]);
   const addProduct = (pid) => { const p = products.find((x) => x.id === pid); setF({ ...f, items: [...f.items, { product_id: p.id, name: p.name, qty: 1, price: centsInput(p.price_cents) }] }); };
   const subtotal = f.items.reduce((s, it) => s + it.qty * toCents(it.price), 0);
   const total = Math.max(subtotal - toCents(f.discount), 0);
@@ -50,8 +54,17 @@ export function SaleForm({ open, onOpenChange, onSaved }) {
     if (!f.client_id) return toast.error("Escolha o cliente");
     if (!f.items.length) return toast.error("Adicione pelo menos um produto");
     setBusy(true);
+    const items = f.items.map((it) => ({ product_id: it.product_id, qty: it.qty, unit_cents: toCents(it.price) }));
+    if (isQuote) {
+      const body = { client_id: f.client_id, items, discount_cents: toCents(f.discount), valid_until: f.valid_until || null, notes: f.notes };
+      try {
+        source?.id ? await api.put(`/gestao/quotes/${source.id}`, body) : await api.post("/gestao/quotes", body);
+        toast.success(source?.id ? "Orçamento atualizado" : "Orçamento criado"); onSaved(); onOpenChange(false);
+      } catch (e) { toast.error(typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Não foi possível salvar o orçamento"); }
+      return setBusy(false);
+    }
     try {
-      await api.post("/gestao/sales", { client_id: f.client_id, items: f.items.map((it) => ({ product_id: it.product_id, qty: it.qty, unit_cents: toCents(it.price) })),
+      await api.post("/gestao/sales", { quote_id: source?.quote ? source.id : undefined, client_id: f.client_id, items: f.items.map((it) => ({ product_id: it.product_id, qty: it.qty, unit_cents: toCents(it.price) })),
         discount_cents: toCents(f.discount), payment: f.payment, installments: f.payment === "prazo" ? Number(f.installments) : 1,
         first_due: f.payment === "prazo" ? f.first_due : null, sale_date: f.sale_date });
       toast.success("Venda registrada"); onSaved(); onOpenChange(false);
@@ -61,11 +74,12 @@ export function SaleForm({ open, onOpenChange, onSaved }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-testid="gsale-form" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-2xl max-h-[92vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Nova venda</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{isQuote ? (source?.id ? `Editar orçamento nº ${source.number}` : "Novo orçamento") : source?.quote ? `Venda do orçamento nº ${source.number}` : "Nova venda"}</DialogTitle></DialogHeader>
         <div className="space-y-4">
           <div className="grid sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2"><Label className="text-xs text-slate-400">Cliente *</Label><div className="mt-1"><Pick testId="gsale-client" value={f.client_id} onChange={(client_id) => setF({ ...f, client_id })} items={clients} placeholder={clients.length ? "Escolha o cliente" : "Cadastre um cliente antes"} label={(c) => c.name} /></div></div>
-            <div><Label className="text-xs text-slate-400">Data da venda</Label><Input data-testid="gsale-date" type="date" value={f.sale_date} onChange={(e) => setF({ ...f, sale_date: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+            {isQuote ? <div><Label className="text-xs text-slate-400">Válido até</Label><Input data-testid="gquote-valid" type="date" value={f.valid_until} onChange={(e) => setF({ ...f, valid_until: e.target.value })} className={`${fieldCls} mt-1`} /></div>
+              : <div><Label className="text-xs text-slate-400">Data da venda</Label><Input data-testid="gsale-date" type="date" value={f.sale_date} onChange={(e) => setF({ ...f, sale_date: e.target.value })} className={`${fieldCls} mt-1`} /></div>}
           </div>
           <div>
             <Label className="text-xs text-slate-400">Produtos</Label>
@@ -76,13 +90,14 @@ export function SaleForm({ open, onOpenChange, onSaved }) {
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <div><Label className="text-xs text-slate-400">Desconto (R$)</Label><Input data-testid="gsale-discount" inputMode="decimal" placeholder="0,00" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} className={`${fieldCls} mt-1`} /></div>
-            <div><Label className="text-xs text-slate-400">Pagamento</Label><div className="mt-1"><Pick testId="gsale-payment" value={f.payment} onChange={(payment) => setF({ ...f, payment })} items={Object.keys(PAYMENT_LABELS).map((id) => ({ id }))} label={(x) => PAYMENT_LABELS[x.id]} /></div></div>
+            {isQuote ? <div><Label className="text-xs text-slate-400">Observações</Label><Input data-testid="gquote-notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Prazo de entrega, condições…" className={`${fieldCls} mt-1`} /></div>
+            : <div><Label className="text-xs text-slate-400">Pagamento</Label><div className="mt-1"><Pick testId="gsale-payment" value={f.payment} onChange={(payment) => setF({ ...f, payment })} items={Object.keys(PAYMENT_LABELS).map((id) => ({ id }))} label={(x) => PAYMENT_LABELS[x.id]} /></div></div>}
           </div>
-          {f.payment === "prazo" && (
+          {!isQuote && f.payment === "prazo" && (
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-3">
               <div><Label className="text-xs text-slate-400">Parcelas</Label><Input data-testid="gsale-installments" type="number" min={1} max={48} value={f.installments} onChange={(e) => setF({ ...f, installments: Math.min(48, Math.max(1, Number(e.target.value) || 1)) })} className={`${fieldCls} mt-1`} /></div>
               <div><Label className="text-xs text-slate-400">1º vencimento</Label><Input data-testid="gsale-first-due" type="date" value={f.first_due} onChange={(e) => setF({ ...f, first_due: e.target.value })} className={`${fieldCls} mt-1`} /></div>
-              <p className="col-span-2 text-xs text-amber-200/80">{f.installments}x de {brl(Math.floor(total / f.installments))} (parcelas vão para o Financeiro)</p>
+              <p className="col-span-2 text-xs text-amber-200/80">{f.installments}x de {brl(Math.floor(total / f.installments))}{total % f.installments ? ` (1ª de ${brl(Math.floor(total / f.installments) + (total % f.installments))})` : ""} · vão para o Financeiro</p>
             </div>
           )}
           <div className="flex justify-between items-end border-t border-white/[0.06] pt-3">
@@ -90,7 +105,7 @@ export function SaleForm({ open, onOpenChange, onSaved }) {
             <p className="text-right"><span className="text-xs text-slate-400 block">Total</span><span data-testid="gsale-total" className="text-2xl font-extrabold tabular-nums text-emerald-300">{brl(total)}</span></p>
           </div>
         </div>
-        <DialogFooter><Button data-testid="gsale-save" disabled={busy} onClick={save} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">Registrar venda</Button></DialogFooter>
+        <DialogFooter><Button data-testid="gsale-save" disabled={busy} onClick={save} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">{isQuote ? "Salvar orçamento" : "Registrar venda"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight } from "lucide-react";
+import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight, FileText, Landmark, Receipt } from "lucide-react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { brl, monthLabel } from "@/components/gestao/shared";
 
-const Tile = ({ to, icon: Icon, label, count, badge, testId, delay }) => (
+const Tile = ({ to, icon: Icon, label, count, badge, hint, testId, delay }) => (
   <Link to={to} data-testid={testId} style={{ animationDelay: `${delay}ms` }}
     className="gestao-tile group relative rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-4 sm:p-5 min-h-[120px] flex flex-col justify-between hover:border-emerald-500/40 hover:bg-[#131a28] transition-colors">
     {badge > 0 && <span data-testid={`${testId}-badge`} className="absolute -top-2 -right-2 min-w-[24px] h-6 px-1.5 rounded-full bg-rose-500 text-white text-xs font-bold grid place-items-center shadow-lg">{badge}</span>}
@@ -16,6 +16,7 @@ const Tile = ({ to, icon: Icon, label, count, badge, testId, delay }) => (
     <div className="flex items-end justify-between gap-2 mt-3">
       <div>
         <p className="text-sm font-semibold">{label}</p>
+        {hint && <p data-testid={`${testId}-hint`} className="text-xs text-slate-400">{hint}</p>}
         {count !== undefined && <p data-testid={`${testId}-count`} className="text-xs text-slate-400 tabular-nums">{count} {count === 1 ? "cadastro" : "cadastros"}</p>}
       </div>
       <ChevronRight className="h-4 w-4 text-slate-600 group-hover:text-emerald-300 group-hover:translate-x-0.5 transition-transform" />
@@ -61,13 +62,16 @@ export default function Gestao() {
               {hide ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
             </button>
           </div>
-          {s && <p className="text-xs text-slate-400 mt-1">{s.month_sales} {s.month_sales === 1 ? "venda" : "vendas"} no mês · {hide ? "•••" : brl(s.open_cents)} a receber</p>}
+          {s && <p className="text-xs text-slate-400 mt-1">{s.month_sales} {s.month_sales === 1 ? "venda" : "vendas"} no mês · {hide ? "•••" : brl(s.open_cents)} a receber · lucro <span data-testid="gestao-profit" className={s.profit_month_cents >= 0 ? "text-emerald-300" : "text-rose-300"}>{hide ? "•••" : brl(s.profit_month_cents)}</span></p>}
         </div>
         <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Tile to="/gestao/vendas" icon={ShoppingCart} label="Vendas" testId="gestao-tile-vendas" delay={0} />
           <Tile to="/gestao/clientes" icon={Users} label="Clientes" count={s?.clients} testId="gestao-tile-clientes" delay={60} />
           <Tile to="/gestao/produtos" icon={Package} label="Produtos" count={s?.products} testId="gestao-tile-produtos" delay={120} />
           <Tile to="/gestao/financeiro" icon={Wallet} label="Financeiro" badge={s?.open_count} testId="gestao-tile-financeiro" delay={180} />
+          <Tile to="/gestao/orcamentos" icon={FileText} label="Orçamentos" badge={s?.quotes_open} hint={s ? `${s.quotes_open} em aberto` : ""} testId="gestao-tile-orcamentos" delay={240} />
+          <Tile to="/gestao/caixa" icon={Landmark} label="Caixa" hint={s ? (s.cash_open ? "Aberto" : "Fechado") : ""} testId="gestao-tile-caixa" delay={300} />
+          <Tile to="/gestao/despesas" icon={Receipt} label="Despesas e lucro" hint={s ? (hide ? "Lucro •••" : `Lucro ${brl(s.profit_month_cents)}`) : ""} testId="gestao-tile-despesas" delay={360} />
         </div>
         <div className="mt-5">{s && <SalesChart data={s.chart} />}</div>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Plus, Ban } from "lucide-react";
+import { Plus, Ban, Send } from "lucide-react";
+import { sendDoc } from "@/components/gestao/sendDoc";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,9 @@ export default function GSales() {
             <div className="text-right">
               <p data-testid={`gsale-total-${s.id}`} className="font-bold tabular-nums">{brl(s.total_cents)}</p>
               {s.status === "cancelled" ? <p data-testid={`gsale-cancelled-${s.id}`} className="text-[10px] uppercase text-rose-300">Cancelada</p>
-                : <button type="button" data-testid={`gsale-cancel-${s.id}`} onClick={() => setCancel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Ban className="h-3 w-3" /> Cancelar</button>}
+                : <span className="inline-flex items-center gap-2.5 mt-0.5">
+                  <button type="button" data-testid={`gsale-receipt-${s.id}`} onClick={() => sendDoc(`/gestao/sales/${s.id}/send-receipt`, "Recibo").then(load)} className="text-[11px] text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1"><Send className="h-3 w-3" /> {s.receipt_sent_at ? "Reenviar recibo" : "Recibo no WhatsApp"}</button>
+                  <button type="button" data-testid={`gsale-cancel-${s.id}`} onClick={() => setCancel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Ban className="h-3 w-3" /> Cancelar</button></span>}
             </div>
           </div>
         ))}

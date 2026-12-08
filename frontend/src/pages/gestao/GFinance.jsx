@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, BellRing } from "lucide-react";
+import { sendDoc } from "@/components/gestao/sendDoc";
+import { ReminderSettings } from "@/components/gestao/ReminderSettings";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -58,6 +60,7 @@ export default function GFinance() {
         <Stat testId="gfin-open-total" label={`Em aberto (${sum?.open_count ?? 0})`} value={brl(sum?.open_cents)} tone="text-amber-300" />
         <Stat testId="gfin-received-month" label="Recebido no mês" value={brl(sum?.received_month_cents)} tone="text-emerald-300" />
       </div>
+      <div className="mt-3"><ReminderSettings onRun={load} /></div>
       <div className="mt-4 flex gap-2 flex-wrap">
         {FILTERS.map(([id, label]) => (
           <button key={id} type="button" data-testid={`gfin-filter-${id}`} onClick={() => setFilter(id)}
@@ -76,6 +79,10 @@ export default function GFinance() {
               </p>
             </div>
             <p className="font-bold tabular-nums">{brl(r.amount_cents)}</p>
+            {r.status === "open" && r.due_date <= t && (
+              <Button data-testid={`grec-remind-${r.id}`} size="icon" variant="ghost" title={r.reminders ? `Lembrar agora (${r.reminders} enviados)` : "Lembrar agora no WhatsApp"}
+                onClick={() => sendDoc(`/gestao/receivables/${r.id}/remind`, "Lembrete").then(load)} className="h-8 w-8 text-amber-300 hover:bg-amber-400/10"><BellRing className="h-4 w-4" /></Button>
+            )}
             {r.status === "open" ? (
               <Button data-testid={`grec-pay-${r.id}`} size="sm" onClick={() => setPay(r)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 h-8"><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Paga</Button>
             ) : <CheckCircle2 className="h-5 w-5 text-emerald-400" />}

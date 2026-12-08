@@ -40,6 +40,10 @@ import branding
 from releases import STALE_HOURS, releases_origin, admin_router as releases_admin_router, client_message, router as releases_router
 import system
 import gestao
+import gestao_extra
+import hmac
+from fastapi import BackgroundTasks
+from gestao_docs import build_pdf, due_by_client, get_gsettings, reminder_text
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
@@ -1942,6 +1946,126 @@ async def root():
     return {"service": "Pulse Zoom API", "version": "1.0"}
 
 
+# --------------------------- Gestão: WhatsApp (receipts, quotes, reminders) ---
+def _company() -> str:
+    return branding.BRAND["name"] if branding.BRAND["custom"] else COMPANY_SIGNATURE
+
+
+async def _gestao_conv(client: dict, user: dict) -> dict:
+    if not (client.get("phone") or "").strip():
+        raise HTTPException(400, "Cadastre o telefone/WhatsApp do cliente antes de enviar")
+    started = await _open_chat(intl_digits(client["phone"]), client["name"], user)
+    return await db.conversations.find_one({"_id": started["id"]})
+
+
+async def _gestao_pdf(conv: dict, user: dict, kind: str, doc: dict, client: dict, recs: list[dict] | None, caption: str) -> dict:
+    data = await run_in_threadpool(build_pdf, kind, doc, client, _company(), recs)
+    name = f"recibo-{doc['sale_date']}.pdf" if kind == "receipt" else f"orcamento-{doc.get('number', '')}.pdf"
+    att = await save_file(data, name, "application/pdf", uploaded_by=str(user["_id"]))
+    return await _deliver_file(conv, user, caption, att, {}, {})
+
+
+@api.post("/gestao/sales/{sid}/send-receipt")
+async def gestao_send_receipt(sid: str, user=Depends(approved_user)):
+    sale = await db.gestao_sales.find_one({"_id": sid})
+    if not sale or sale["status"] != "active":
+        raise HTTPException(404, "Venda não encontrada ou cancelada")
+    client = await db.gestao_clients.find_one({"_id": sale["client_id"]}) or {"name": sale["client_name"]}
+    recs = await db.gestao_receivables.find({"sale_id": sid, "status": {"$ne": "cancelled"}}).sort("number", 1).to_list(48)
+    conv = await _gestao_conv(client, user)
+    msg = await _gestao_pdf(conv, user, "receipt", sale, client, recs, f"Olá, {client['name'].split()[0]}! Segue o comprovante da sua compra.")
+    await db.gestao_sales.update_one({"_id": sid}, {"$set": {"receipt_sent_at": now_iso()}})
+    return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+@api.post("/gestao/quotes/{qid}/send")
+async def gestao_send_quote(qid: str, user=Depends(approved_user)):
+    q = await db.gestao_quotes.find_one({"_id": qid})
+    if not q:
+        raise HTTPException(404, "Orçamento não encontrado")
+    client = await db.gestao_clients.find_one({"_id": q["client_id"]}) or {"name": q["client_name"]}
+    conv = await _gestao_conv(client, user)
+    msg = await _gestao_pdf(conv, user, "quote", q, client, None, f"Olá, {client['name'].split()[0]}! Segue o orçamento solicitado.")
+    await db.gestao_quotes.update_one({"_id": qid}, {"$set": {"sent_at": now_iso()}})
+    return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+async def _remind_client(client_id: str, recs: list[dict], user: dict, template: str) -> str:
+    """One message per client listing what is due; each installment at most once a day."""
+    t = gestao.today()
+    claimed = []
+    for r in recs:
+        res = await db.gestao_receivables.update_one({"_id": r["_id"], "reminded_on": {"$ne": t}}, {"$set": {"reminded_on": t}})
+        if res.modified_count:
+            claimed.append(r)
+    if not claimed:
+        return "skipped"
+    client = await db.gestao_clients.find_one({"_id": client_id})
+    try:
+        conv = await _gestao_conv(client or {}, user)
+    except HTTPException:
+        await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$unset": {"reminded_on": ""}})
+        return "no_phone"
+    msg = await _deliver_text(conv, user, reminder_text(template, client, claimed, _company()), {}, {})
+    await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
+    return msg["delivery"]
+
+
+async def run_gestao_reminders(user: dict) -> dict:
+    tpl = (await get_gsettings())["reminder_template"]
+    stats: dict = {}
+    for cid, recs in (await due_by_client()).items():
+        st = await _remind_client(cid, recs, user, tpl)
+        stats[st] = stats.get(st, 0) + 1
+    return stats
+
+
+@api.post("/gestao/receivables/{rid}/remind")
+async def gestao_remind_one(rid: str, user=Depends(approved_user)):
+    r = await db.gestao_receivables.find_one({"_id": rid, "status": "open"})
+    if not r:
+        raise HTTPException(404, "Parcela não encontrada ou já paga")
+    client = await db.gestao_clients.find_one({"_id": r["client_id"]})
+    conv = await _gestao_conv(client or {}, user)
+    msg = await _deliver_text(conv, user, reminder_text((await get_gsettings())["reminder_template"], client, [r], _company()), {}, {})
+    await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
+    return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+@api.post("/gestao/reminders/run")
+async def gestao_remind_all(user=Depends(approved_user)):
+    return await run_gestao_reminders(user)
+
+
+async def _cron_gestao_reminders() -> None:
+    if not (await get_gsettings())["reminders_enabled"]:
+        return
+    admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+    if admin:
+        log.info("gestao reminders: %s", await run_gestao_reminders(admin))
+
+
+@app.post("/api/cron/gestao-reminders")
+async def cron_gestao_reminders(request: Request, background: BackgroundTasks):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    secret = os.environ.get("WEBHOOK_CRON_SECRET", "")
+    auth = request.headers.get("authorization", "")
+    token = auth[7:] if auth.lower().startswith("bearer ") else ""
+    if not secret or not token or not hmac.compare_digest(token, secret):
+        raise HTTPException(401, "unauthorized")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "invalid body")
+    run_id = request.headers.get("x-webhook-id") or (body or {}).get("run_id") or new_id()
+    try:
+        await db.cron_runs.insert_one({"_id": f"gestao-reminders:{run_id}", "at": now_iso()})
+    except DuplicateKeyError:
+        return {"ok": True, "duplicate": True}
+    background.add_task(_cron_gestao_reminders)
+    return {"ok": True}
+
+
 app.include_router(api)
 app.include_router(clerk_router)
 app.include_router(local_auth_router)
@@ -1949,6 +2073,7 @@ app.include_router(releases_router)
 app.include_router(releases_admin_router(admin_user))
 app.include_router(system.router(admin_user))
 app.include_router(gestao.router(approved_user))
+app.include_router(gestao_extra.router(approved_user))
 app.include_router(branding.public_router)
 app.include_router(branding.admin_router(admin_user))
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])

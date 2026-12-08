@@ -20,6 +20,9 @@ import GClients from "./pages/gestao/GClients";
 import GProducts from "./pages/gestao/GProducts";
 import GSales from "./pages/gestao/GSales";
 import GFinance from "./pages/gestao/GFinance";
+import GQuotes from "./pages/gestao/GQuotes";
+import GCash from "./pages/gestao/GCash";
+import GExpenses from "./pages/gestao/GExpenses";
 import Releases from "@/pages/Releases";
 import PendingApproval from "@/pages/PendingApproval";
 import { Loader2 } from "lucide-react";
@@ -76,6 +79,9 @@ export default function App() {
           <Route path="/gestao/produtos" element={<Protected><GProducts /></Protected>} />
           <Route path="/gestao/vendas" element={<Protected><GSales /></Protected>} />
           <Route path="/gestao/financeiro" element={<Protected><GFinance /></Protected>} />
+          <Route path="/gestao/orcamentos" element={<Protected><GQuotes /></Protected>} />
+          <Route path="/gestao/caixa" element={<Protected><GCash /></Protected>} />
+          <Route path="/gestao/despesas" element={<Protected><GExpenses /></Protected>} />
           <Route path="/versoes" element={<Protected><Releases /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

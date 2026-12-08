@@ -84,6 +84,16 @@ class SaleIn(BaseModel):
     installments: int = Field(1, ge=1, le=48)
     first_due: str | None = Field(None, pattern=DATE_RE)
     sale_date: str | None = Field(None, pattern=DATE_RE)
+    quote_id: str | None = None
+
+
+async def build_items(raw: list[SaleItem]) -> tuple[list[dict], int]:
+    prods = {p["_id"]: p for p in await db.gestao_products.find({"_id": {"$in": [i.product_id for i in raw]}}).to_list(100)}
+    if len(prods) != len({i.product_id for i in raw}):
+        raise HTTPException(400, "Produto não encontrado")
+    items = [{"product_id": i.product_id, "name": prods[i.product_id]["name"], "qty": i.qty, "unit_cents": i.unit_cents,
+              "total_cents": i.qty * i.unit_cents} for i in raw]
+    return items, sum(i["total_cents"] for i in items)
 
 
 class PayIn(BaseModel):
@@ -168,12 +178,9 @@ def router(approved_user) -> APIRouter:
     @r.post("/sales")
     async def create_sale(body: SaleIn, user=Depends(approved_user)):
         client = await _get(db.gestao_clients, body.client_id, "Cliente")
-        prods = {p["_id"]: p for p in await db.gestao_products.find({"_id": {"$in": [i.product_id for i in body.items]}}).to_list(100)}
-        if len(prods) != len({i.product_id for i in body.items}):
-            raise HTTPException(400, "Produto não encontrado")
-        items = [{"product_id": i.product_id, "name": prods[i.product_id]["name"], "qty": i.qty, "unit_cents": i.unit_cents,
-                  "total_cents": i.qty * i.unit_cents} for i in body.items]
-        subtotal = sum(i["total_cents"] for i in items)
+        items, subtotal = await build_items(body.items)
+        if body.quote_id and not await db.gestao_quotes.find_one({"_id": body.quote_id, "status": "open"}):
+            raise HTTPException(400, "Orçamento não está mais em aberto")
         if body.discount_cents > subtotal:
             raise HTTPException(400, "O desconto é maior que o valor da venda")
         total = subtotal - body.discount_cents
@@ -186,8 +193,11 @@ def router(approved_user) -> APIRouter:
                 "subtotal_cents": subtotal, "discount_cents": body.discount_cents, "total_cents": total,
                 "payment": body.payment, "installments": n, "first_due": body.first_due if prazo else None,
                 "sale_date": body.sale_date or today(), "status": "active",
-                "created_by": user["_id"], "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso()}
+                "created_by": user["_id"], "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso(),
+                "quote_id": body.quote_id}
         await db.gestao_sales.insert_one(sale)
+        if body.quote_id:
+            await db.gestao_quotes.update_one({"_id": body.quote_id}, {"$set": {"status": "approved", "sale_id": sid, "approved_at": now_iso()}})
         if prazo:
             base, rest = divmod(total, n)
             await db.gestao_receivables.insert_many([{
@@ -240,7 +250,13 @@ def router(approved_user) -> APIRouter:
         cash = await db.gestao_sales.aggregate([
             {"$match": {"status": "active", "payment": {"$ne": "prazo"}, "sale_date": {"$regex": f"^{month}"}}},
             {"$group": {"_id": None, "t": {"$sum": "$total_cents"}}}]).to_list(1)
+        exp = await db.gestao_expenses.aggregate([
+            {"$match": {"date": {"$regex": f"^{month}"}}}, {"$group": {"_id": None, "t": {"$sum": "$amount_cents"}}}]).to_list(1)
+        expenses = exp[0]["t"] if exp else 0
         return {
+            "expenses_month_cents": expenses, "profit_month_cents": by_month.get(month, 0) - expenses,
+            "quotes_open": await db.gestao_quotes.count_documents({"status": "open"}),
+            "cash_open": bool(await db.gestao_cash.find_one({"status": "open"}, {"_id": 1})),
             "month": month, "month_total_cents": by_month.get(month, 0),
             "month_sales": await db.gestao_sales.count_documents({"status": "active", "sale_date": {"$regex": f"^{month}"}}),
             "clients": await db.gestao_clients.count_documents({}),
