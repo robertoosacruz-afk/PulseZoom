@@ -1,12 +1,12 @@
 """Pulse Gestão phase 2: quotes, expenses, the store's cash register and reminder settings (money in cents)."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from core import db, new_id, now_iso
-from gestao import DATE_RE, SaleItem, _get, build_items, out, today
+from gestao import DATE_RE, SaleItem, _get, build_items, out, today, with_profit
 
 DEFAULT_REMINDER = ("Olá, {nome}! Passando para lembrar do pagamento pendente:\n{parcelas}\n"
                     "Total: *{valor}*\nSe já pagou, por favor desconsidere. Obrigado!")
@@ -196,6 +196,16 @@ def router(approved_user) -> APIRouter:
     async def list_expenses(month: str = ""):
         q = {"date": {"$regex": f"^{month[:7]}"}} if month else {}
         return [out(d) for d in await db.gestao_expenses.find(q).sort([("date", -1), ("created_at", -1)]).to_list(2000)]
+
+    @r.get("/profit")
+    async def profit_report(month: str = Query(pattern=r"^\d{4}-\d{2}$")):
+        sales = await with_profit(await db.gestao_sales.find({"status": "active", "sale_date": {"$regex": f"^{month}"}}).sort("sale_date", -1).to_list(5000))
+        exp = await db.gestao_expenses.aggregate([{"$match": {"date": {"$regex": f"^{month}"}}}, {"$group": {"_id": None, "t": {"$sum": "$amount_cents"}}}]).to_list(1)
+        revenue, cost = sum(s["total_cents"] for s in sales), sum(s["cost_cents"] for s in sales)
+        expenses = exp[0]["t"] if exp else 0
+        return {"month": month, "revenue_cents": revenue, "cost_cents": cost, "gross_cents": revenue - cost, "expenses_cents": expenses,
+                "net_cents": revenue - cost - expenses, "missing_cost": sum(1 for s in sales if s["cost_missing"]),
+                "sales": [{k: s.get(k) for k in ("client_name", "sale_date", "total_cents", "cost_cents", "profit_cents", "cost_missing", "items")} | {"id": s["_id"]} for s in sales]}
 
     CATS = list(EXPENSE_CATEGORIES)
 

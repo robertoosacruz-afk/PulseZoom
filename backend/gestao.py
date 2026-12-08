@@ -130,8 +130,26 @@ async def build_items(raw: list[SaleItem]) -> tuple[list[dict], int]:
     if len(prods) != len({i.product_id for i in raw}):
         raise HTTPException(400, "Produto não encontrado")
     items = [{"product_id": i.product_id, "name": prods[i.product_id]["name"], "qty": i.qty, "unit_cents": i.unit_cents,
-              "total_cents": i.qty * i.unit_cents} for i in raw]
+              "total_cents": i.qty * i.unit_cents, "unit_cost_cents": prods[i.product_id].get("cost_cents")} for i in raw]
     return items, sum(i["total_cents"] for i in items)
+
+
+async def with_profit(docs: list[dict]) -> list[dict]:
+    """Adds cost/profit to sales; lines saved before cost tracking use the product's current cost."""
+    old = {i["product_id"] for d in docs for i in d.get("items", []) if i.get("unit_cost_cents") is None}
+    costs = {p["_id"]: p.get("cost_cents") for p in await db.gestao_products.find({"_id": {"$in": list(old)}}, {"cost_cents": 1}).to_list(5000)} if old else {}
+    for d in docs:
+        cost, missing = 0, False
+        for i in d.get("items", []):
+            unit = i.get("unit_cost_cents")
+            if unit is None:
+                unit = costs.get(i["product_id"])
+            if unit is None:
+                missing = True
+            else:
+                cost += unit * i["qty"]
+        d.update(cost_cents=cost, profit_cents=d["total_cents"] - cost, cost_missing=missing)
+    return docs
 
 
 SaleIn.model_rebuild()
@@ -298,7 +316,7 @@ def router(approved_user) -> APIRouter:
     async def list_sales(month: str = ""):
         q = {"sale_date": {"$regex": f"^{re.escape(month)}"}} if month else {}
         docs = await db.gestao_sales.find(q).sort([("sale_date", -1), ("created_at", -1)]).to_list(2000)
-        return [out(d) for d in docs]
+        return [out(d) for d in await with_profit(docs)]
 
     @r.post("/sales")
     async def create_sale(body: SaleIn, user=Depends(approved_user)):

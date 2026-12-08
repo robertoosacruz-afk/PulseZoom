@@ -302,3 +302,10 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - a reserva da renovação da assinatura é liberada se a gravação falhar;
   - a ficha do cliente ignora respostas atrasadas e avisa quando o cliente não existe;
   - a prévia avisa quando o tipo de lembrete está desligado.
+
+## 2026-12-08: Relatório de lucro real
+- Cada item de venda guarda o custo do produto no momento da venda (unit_cost_cents). Vendas antigas usam o custo atual do produto.
+- GET /api/gestao/sales passa a trazer cost_cents, profit_cents e cost_missing.
+- Novo GET /api/gestao/profit?month=YYYY-MM com vendido, custo, lucro bruto, despesas, lucro real e lucro por venda.
+- Na tela "Despesas e lucro" há 5 cartões e a lista "Lucro por venda" (com %). Há aviso quando algum produto está sem custo.
+- Em Vendas, cada venda mostra o lucro. Em Produtos, a margem aparece com uma casa decimal.

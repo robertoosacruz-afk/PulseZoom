@@ -39,6 +39,7 @@ export default function GSales() {
             </div>
             <div className="text-right">
               <p data-testid={`gsale-total-${s.id}`} className="font-bold tabular-nums">{brl(s.total_cents)}</p>
+              {s.status !== "cancelled" && <p data-testid={`gsale-profit-${s.id}`} title={s.cost_missing ? "Algum produto está sem preço de custo" : "Total menos o custo dos produtos"} className={`text-[11px] tabular-nums ${s.profit_cents >= 0 ? "text-emerald-300/90" : "text-rose-300"}`}>Lucro {brl(s.profit_cents)}{s.cost_missing ? " *" : ""}</p>}
               {s.status === "cancelled" ? <p data-testid={`gsale-cancelled-${s.id}`} className="text-[10px] uppercase text-rose-300">Cancelada</p>
                 : <span className="inline-flex items-center gap-2.5 mt-0.5">
                   <button type="button" data-testid={`gsale-receipt-${s.id}`} onClick={() => sendDoc(`/gestao/sales/${s.id}/send-receipt`, "Recibo").then(load)} className="text-[11px] text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1"><Send className="h-3 w-3" /> {s.receipt_sent_at ? "Reenviar recibo" : "Recibo no WhatsApp"}</button>

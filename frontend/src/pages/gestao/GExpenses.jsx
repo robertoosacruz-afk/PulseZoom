@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CategoryField } from "@/components/gestao/CategoryField";
+import { ProfitBySale } from "@/components/gestao/ProfitBySale";
 import { GPage, Confirm, Empty, brl, fmtDate, todayISO, toCents, fieldCls } from "@/components/gestao/shared";
 
 const METHODS = { dinheiro: "Dinheiro (sai do caixa)", pix: "Pix", cartao: "Cartão", boleto: "Boleto" };
@@ -54,28 +55,34 @@ const Stat = ({ label, value, tone, testId }) => (
 export default function GExpenses() {
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [items, setItems] = useState([]);
-  const [sales, setSales] = useState(0);
+  const [rep, setRep] = useState(null);
   const [cats, setCats] = useState([]);
   const [open, setOpen] = useState(false);
   const [del, setDel] = useState(null);
   const load = () => {
     api.get("/gestao/expenses", { params: { month } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar as despesas"));
-    api.get("/gestao/sales", { params: { month } }).then((r) => setSales(r.data.filter((s) => s.status === "active").reduce((t, s) => t + s.total_cents, 0)));
+    api.get("/gestao/profit", { params: { month } }).then((r) => setRep(r.data)).catch(() => toast.error("Não foi possível calcular o lucro"));
   };
   useEffect(() => { load(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { api.get("/gestao/expenses/categories").then((r) => setCats(r.data)); }, []);
   const spent = items.reduce((t, e) => t + e.amount_cents, 0);
+  const sold = rep?.revenue_cents || 0, cost = rep?.cost_cents || 0, net = sold - cost - spent;
   const remove = async () => { await api.delete(`/gestao/expenses/${del.id}`).catch(() => toast.error("Não foi possível excluir")); setDel(null); load(); };
   return (
-    <GPage testId="gexpenses-page" title="Despesas e lucro" subtitle="Lucro do mês = total vendido − despesas."
+    <GPage testId="gexpenses-page" title="Despesas e lucro" subtitle="Lucro real = total vendido − custo dos produtos − despesas."
       action={<Button data-testid="gexp-new" onClick={() => setOpen(true)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Plus className="h-4 w-4 mr-1.5" /> Nova despesa</Button>}>
       <Input data-testid="gexp-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={`${fieldCls} w-48`} />
-      <div className="mt-4 grid grid-cols-3 gap-3">
-        <Stat testId="gexp-sold" label="Vendido" value={brl(sales)} tone="text-slate-100" />
+      <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <Stat testId="gexp-sold" label="Vendido" value={brl(sold)} tone="text-slate-100" />
+        <Stat testId="gexp-cost" label="Custo dos produtos" value={brl(cost)} tone="text-amber-300" />
+        <Stat testId="gexp-gross" label="Lucro bruto" value={brl(sold - cost)} tone={sold - cost >= 0 ? "text-emerald-300" : "text-rose-300"} />
         <Stat testId="gexp-spent" label="Despesas" value={brl(spent)} tone="text-rose-300" />
-        <Stat testId="gexp-profit" label="Lucro" value={brl(sales - spent)} tone={sales - spent >= 0 ? "text-emerald-300" : "text-rose-300"} />
+        <Stat testId="gexp-profit" label="Lucro real" value={brl(net)} tone={net >= 0 ? "text-emerald-300" : "text-rose-300"} />
       </div>
-      <div className="mt-4 rounded-xl border border-white/[0.07] divide-y divide-white/[0.05] bg-[#111622]/90">
+      {rep?.missing_cost > 0 && <p data-testid="gexp-missing-cost" className="mt-2 text-xs text-amber-300/90">{rep.missing_cost} venda(s) têm produto sem preço de custo; para esses itens o custo conta como R$ 0. Cadastre o custo em Produtos.</p>}
+      <ProfitBySale sales={rep?.sales || []} />
+      <h2 className="mt-6 mb-2 text-sm font-semibold text-slate-300">Despesas do mês</h2>
+      <div className="rounded-xl border border-white/[0.07] divide-y divide-white/[0.05] bg-[#111622]/90">
         {items.map((e) => (
           <div key={e.id} data-testid={`gexp-row-${e.id}`} className="flex items-center gap-3 px-4 py-3">
             <div className="min-w-0 flex-1">

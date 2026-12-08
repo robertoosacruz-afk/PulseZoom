@@ -71,7 +71,7 @@ function ProductForm({ open, onOpenChange, product, onSaved }) {
             <div><Label className="text-xs text-slate-400">Código</Label><Input data-testid="gproduct-code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} className={`${fieldCls} mt-1`} /></div>
             <div><Label className="text-xs text-slate-400">Preço de venda (R$)</Label><Input data-testid="gproduct-price" inputMode="decimal" placeholder="0,00" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} className={`${fieldCls} mt-1`} /></div>
             <div><Label className="text-xs text-slate-400">Preço de custo (R$)</Label><Input data-testid="gproduct-cost" inputMode="decimal" placeholder="0,00" value={f.cost} onChange={(e) => setF({ ...f, cost: e.target.value })} className={`${fieldCls} mt-1`} /></div>
-            {cost !== null && price > 0 && <p data-testid="gproduct-margin" className={`self-end pb-2 text-xs ${price - cost >= 0 ? "text-emerald-300" : "text-rose-300"}`}>Lucro {brl(price - cost)} ({Math.round(((price - cost) / price) * 100)}%)</p>}
+            {cost !== null && price > 0 && <p data-testid="gproduct-margin" className={`self-end pb-2 text-xs ${price - cost >= 0 ? "text-emerald-300" : "text-rose-300"}`}>Lucro {brl(price - cost)} ({(((price - cost) / price) * 100).toFixed(1).replace(".", ",")}%)</p>}
           </div>
           <label className="flex items-center justify-between rounded-lg border border-white/[0.06] px-3 py-2.5">
             <span className="text-sm">Ativo (aparece nas vendas)</span>
