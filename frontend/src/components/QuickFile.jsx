@@ -12,27 +12,43 @@ export const QuickFileBadge = ({ a, onRemove, testId }) => (
   </span>
 );
 
-// Picks the photo or PDF a quick reply sends together with its text.
+export const QUICK_MAX_FILES = 10;
+
+// Picks the photos or PDFs a quick reply sends together with its text.
 export function QuickFileField({ value, onChange }) {
   const ref = useRef(null);
   const [busy, setBusy] = useState(false);
   const upload = async (e) => {
-    const f = e.target.files?.[0]; e.target.value = "";
-    if (!f) return;
-    if (f.size > 50 * 1024 * 1024) return toast.error("Arquivo maior que 50 MB");
+    const picked = Array.from(e.target.files || []); e.target.value = "";
+    const room = QUICK_MAX_FILES - value.length;
+    if (!picked.length) return;
+    if (picked.length > room) toast.error(`Máximo de ${QUICK_MAX_FILES} arquivos por resposta`);
     setBusy(true);
-    const form = new FormData(); form.append("file", f);
-    try { onChange((await api.post("/quick-replies/file", form)).data); }
-    catch (err) { toast.error(err.response?.data?.detail || "Não foi possível enviar o arquivo"); } finally { setBusy(false); }
+    const added = [];
+    for (const f of picked.slice(0, room)) {
+      if (f.size > 50 * 1024 * 1024) { toast.error(`${f.name}: maior que 50 MB`); continue; }
+      const form = new FormData(); form.append("file", f);
+      try { added.push((await api.post("/quick-replies/file", form)).data); }
+      catch (err) { toast.error(err.response?.data?.detail || `Não foi possível enviar ${f.name}`); }
+    }
+    setBusy(false);
+    if (added.length) onChange([...value, ...added]);
   };
   return (
-    <div className="flex items-center gap-2 flex-wrap">
-      <input ref={ref} type="file" className="hidden" data-testid="qr-file-input" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx" onChange={upload} />
-      {value ? <QuickFileBadge a={value} onRemove={() => onChange(null)} testId="qr-file" /> : (
+    <div className="space-y-2">
+      <input ref={ref} type="file" multiple className="hidden" data-testid="qr-file-input" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx" onChange={upload} />
+      {value.length > 0 && (
+        <div data-testid="qr-file-list" className="flex flex-wrap gap-1.5">
+          {value.map((a, i) => <QuickFileBadge key={a.file_id} a={a} onRemove={() => onChange(value.filter((_, j) => j !== i))} testId={`qr-file-${i}`} />)}
+        </div>
+      )}
+      {value.length < QUICK_MAX_FILES && (
         <Button data-testid="qr-file-btn" type="button" variant="outline" size="sm" disabled={busy} onClick={() => ref.current?.click()} className="bg-transparent border-white/[0.08] text-xs">
-          {busy ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5 mr-1.5" />} Anexar foto ou PDF (opcional)
+          {busy ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5 mr-1.5" />}
+          {value.length ? `Adicionar mais (${value.length}/${QUICK_MAX_FILES})` : "Anexar fotos ou PDFs (opcional)"}
         </Button>
       )}
+      {value.length > 1 && <p className="text-[11px] text-slate-500">Vão nesta ordem; o texto segue como legenda do primeiro arquivo.</p>}
     </div>
   );
 }

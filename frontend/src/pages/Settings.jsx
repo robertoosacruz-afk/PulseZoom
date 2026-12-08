@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { BackupCard } from "@/components/BackupCard";
 import { BrandCard } from "@/components/BrandCard";
 import { VersionCard } from "@/components/VersionCard";
+import { OutageReport } from "@/components/OutageReport";
 import { useAuth } from "@/context/AuthContext";
 
 const DAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -150,6 +151,7 @@ function OutageCard({ value, onChange, onToggle, onPersist }) {
             className="mt-3 bg-[#1A2130] border-white/[0.08]" />
         )}
       </div>
+      <OutageReport refreshKey={`${value.enabled}${value.started_at}`} />
     </section>
   );
 }

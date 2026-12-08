@@ -1448,10 +1448,12 @@ async def send_back_notices(started_at: str, text: str) -> None:
     """After the notice is turned off: tells each customer who got it that things are back, one by one."""
     convs = await db.conversations.find({"outage_notified_at": {"$gte": started_at}, "customer_jid": {"$nin": [None, ""]}},
                                         {"customer_jid": 1}).to_list(5000)
+    await db.outage_rounds.update_one({"_id": started_at}, {"$set": {"back_total": len(convs)}}, upsert=True)
     for c in convs:
         claimed = await db.conversations.update_one({"_id": c["_id"], "outage_back_at": {"$ne": started_at}}, {"$set": {"outage_back_at": started_at}})
         if claimed.modified_count:
-            await bridge._send_auto(c["_id"], c["customer_jid"], text)
+            ok = await bridge._send_auto(c["_id"], c["customer_jid"], text)
+            await db.outage_rounds.update_one({"_id": started_at}, {"$inc": {"back_sent" if ok else "back_failed": 1}})
             await asyncio.sleep(random.uniform(2, 4))
 
 
@@ -1474,9 +1476,22 @@ async def update_settings(body: SettingsIn, user=Depends(approved_user)):
     # Turning the notice on starts a new round: every customer gets it once again.
     data["outage"]["started_at"] = (prev.get("started_at") if prev.get("enabled") else now_iso()) if body.outage.enabled else None
     saved = await save_settings(data)
-    if prev.get("enabled") and not body.outage.enabled and body.outage.back_enabled and prev.get("started_at"):
-        asyncio.create_task(send_back_notices(prev["started_at"], body.outage.back_message.strip()))
+    if body.outage.enabled and not prev.get("enabled"):
+        await db.outage_rounds.update_one({"_id": data["outage"]["started_at"]}, {"$set": {"ended_at": None}}, upsert=True)
+    if prev.get("enabled") and not body.outage.enabled and prev.get("started_at"):
+        await db.outage_rounds.update_one({"_id": prev["started_at"]}, {"$set": {"ended_at": now_iso(), "back_enabled": body.outage.back_enabled}}, upsert=True)
+        if body.outage.back_enabled:
+            asyncio.create_task(send_back_notices(prev["started_at"], body.outage.back_message.strip()))
     return saved
+
+
+@api.get("/outage/report")
+async def outage_report(user=Depends(approved_user)):
+    """Last notice rounds: how many customers got the problem notice and the 'back to normal' one."""
+    docs = await db.outage_rounds.find({}).sort("_id", -1).to_list(10)
+    keys = ("notified", "back_total", "back_sent", "back_failed")
+    return [{"started_at": d["_id"], "ended_at": d.get("ended_at"), "back_enabled": d.get("back_enabled"),
+             **{k: d.get(k, 0) for k in keys}} for d in docs]
 
 
 # --------------------------- Quick Replies -----------------------------------
@@ -1485,17 +1500,23 @@ class QuickReplyIn(BaseModel):
     title: str
     content: str
     category: str = "Geral"
-    attachment_file_id: Optional[str] = None
+    attachment_file_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 async def _quick_doc(body: QuickReplyIn) -> dict:
-    """The file a quick reply carries is looked up on the server, never trusted from the browser."""
-    doc = body.model_dump(exclude={"attachment_file_id"})
-    rec = await db.files.find_one({"_id": body.attachment_file_id, "is_deleted": {"$ne": True}}) if body.attachment_file_id else None
-    if body.attachment_file_id and not rec:
+    """The files a quick reply carries are looked up on the server, never trusted from the browser."""
+    doc = body.model_dump(exclude={"attachment_file_ids"})
+    ids = list(dict.fromkeys(body.attachment_file_ids))
+    recs = {r["_id"]: r for r in await db.files.find({"_id": {"$in": ids}, "is_deleted": {"$ne": True}}).to_list(10)}
+    if len(recs) != len(ids):
         raise HTTPException(400, "Arquivo da resposta não encontrado")
-    doc["attachment"] = attachment_out(rec) if rec else None
+    doc["attachments"] = [attachment_out(recs[i]) for i in ids]
+    doc["attachment"] = None
     return doc
+
+
+def _quick_files(q: dict) -> list[dict]:
+    return q.get("attachments") or ([q["attachment"]] if q.get("attachment") else [])
 
 
 QUICK_FILE_MAX = 50 * 1024 * 1024
@@ -1513,22 +1534,28 @@ class QuickSendBody(BaseModel):
     quick_reply_id: str
     caption: str = Field("", max_length=4000)
     reply_to_id: Optional[str] = None
+    file_ids: Optional[list[str]] = None
 
 
 @api.post("/conversations/{conv_id}/quick-file")
 async def send_quick_file(conv_id: str, body: QuickSendBody, user=Depends(approved_user)):
+    """Sends the reply's files in order; the text goes as the caption of the first one."""
     q = await db.quick_replies.find_one({"_id": body.quick_reply_id})
-    if not q or not q.get("attachment"):
+    files = [a for a in _quick_files(q or {}) if body.file_ids is None or a["file_id"] in body.file_ids]
+    if not files:
         raise HTTPException(404, "Resposta rápida sem arquivo")
     conv = await get_conv_or_404(conv_id)
     stored, job = await _reply_parts(conv, body.reply_to_id)
-    return await _deliver_file(conv, user, body.caption.strip(), q["attachment"], stored, job)
+    first = await _deliver_file(conv, user, body.caption.strip(), files[0], stored, job)
+    for a in files[1:]:
+        await _deliver_file(conv, user, "", a, {}, {})
+    return {**first, "sent_files": len(files)}
 
 
 @api.get("/quick-replies")
 async def list_quick(user=Depends(approved_user)):
     docs = await db.quick_replies.find({}).sort("shortcut", 1).to_list(200)
-    return [{**d, "id": d.pop("_id")} for d in docs]
+    return [{**d, "id": d.pop("_id"), "attachments": _quick_files(d), "attachment": None} for d in docs]
 
 
 @api.post("/quick-replies")

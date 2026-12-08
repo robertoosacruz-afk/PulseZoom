@@ -16,7 +16,7 @@ export const QuickSlash = ({ items, active, onPick, onHover }) => (
       <button key={q.id} type="button" data-testid={`quick-slash-${q.shortcut}`} onMouseEnter={() => onHover(i)}
         onMouseDown={(e) => { e.preventDefault(); onPick(q); }}
         className={`w-full text-left px-3 py-1.5 flex flex-col transition-colors ${i === active ? "bg-emerald-500/10" : "hover:bg-white/[0.04]"}`}>
-        <span className="font-mono text-emerald-300 text-[11px] flex items-center gap-1">/{q.shortcut}{q.attachment && <Paperclip className="h-3 w-3 text-slate-400" />}</span>
+        <span className="font-mono text-emerald-300 text-[11px] flex items-center gap-1">/{q.shortcut}{q.attachments?.length > 0 && <Paperclip className="h-3 w-3 text-slate-400" />}{q.attachments?.length > 1 && <span className="text-[10px] text-slate-400">{q.attachments.length}</span>}</span>
         <span className="text-xs text-slate-300 line-clamp-1">{q.content}</span>
       </button>
     ))}

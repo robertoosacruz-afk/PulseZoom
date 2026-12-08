@@ -775,13 +775,14 @@ class WhatsAppBridge:
         await db.conversations.update_one({"_id": conv_id}, {"$set": {"last_call_reply_at": now_iso()}})
         await self._send_auto(conv_id, (conv or {}).get("customer_jid") or jid_str(caller), settings["calls"]["message"])
 
-    async def _send_auto(self, conv_id: str, jid: str, text: str) -> None:
+    async def _send_auto(self, conv_id: str, jid: str, text: str) -> bool:
         try:
             wa_id = await self.send_text(jid, text)
         except Exception:
             wa_id = None
         await store_system_message(conv_id, text, author="bot", delivery="sent" if wa_id else "failed",
                                    wa_id=wa_id if wa_id and wa_id != "sent" else None)
+        return bool(wa_id)
 
     async def _on_receipt(self, c, ev: ReceiptEv) -> None:
         """Delivered / read receipts turn the ticks of messages we sent."""

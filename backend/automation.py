@@ -258,7 +258,10 @@ async def _outage_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | N
     res = await db.conversations.update_one(
         {"_id": conv["_id"], "$or": [{"outage_notified_at": {"$exists": False}}, {"outage_notified_at": {"$lt": out["started_at"]}}]},
         {"$set": {"outage_notified_at": now_iso()}})
-    return out["message"] if res.modified_count else None
+    if not res.modified_count:
+        return None
+    await db.outage_rounds.update_one({"_id": out["started_at"]}, {"$inc": {"notified": 1}}, upsert=True)
+    return out["message"]
 
 
 async def _auto_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:

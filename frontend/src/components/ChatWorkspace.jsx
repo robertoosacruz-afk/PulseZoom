@@ -140,10 +140,10 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
 
   const send = async () => {
     const t = text.trim();
-    const withFile = quickFile && kind === "message";
+    const withFile = quickFile?.attachments.length > 0 && kind === "message";
     if (!t && !withFile) return;
     const r = withFile
-      ? await api.post(`/conversations/${conversationId}/quick-file`, { quick_reply_id: quickFile.id, caption: t, reply_to_id: replyTo?.id })
+      ? await api.post(`/conversations/${conversationId}/quick-file`, { quick_reply_id: quickFile.id, caption: t, reply_to_id: replyTo?.id, file_ids: quickFile.attachments.map((a) => a.file_id) })
       : await api.post(`/conversations/${conversationId}/messages`, { text: t, kind, reply_to_id: kind === "message" ? replyTo?.id : undefined });
     setText("");
     setQuickFile(null);
@@ -177,12 +177,12 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     await load(); onChange?.();
   };
 
-  const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); if (q.attachment) setQuickFile(q); };
+  const insertQuick = (q) => { setKind("message"); setText((prev) => (prev ? prev + "\n" : "") + q.content); if (q.attachments?.length) setQuickFile(q); };
   const term = slashOff ? null : slashTerm(text);
   const slashItems = term === null ? [] : filterQuick(quick, term);
   const pickSlash = (q) => {
     setText(text.replace(/\/\S*$/, "") + q.content); setSlashIdx(0);
-    if (q.attachment) { setKind("message"); setQuickFile(q); }
+    if (q.attachments?.length) { setKind("message"); setQuickFile(q); }
     setTimeout(() => document.querySelector('[data-testid="composer-input"]')?.focus(), 0);
   };
   const slashKey = (e) => {
@@ -529,9 +529,13 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <button data-testid="reply-cancel" type="button" onClick={() => setReplyTo(null)} className="p-1 rounded text-slate-400 hover:text-rose-300"><X className="h-4 w-4" /></button>
           </div>
         )}
-        {quickFile && kind === "message" && (
-          <div data-testid="quick-file-pending" className="mb-2 flex items-center gap-2 text-[11px] text-slate-400">
-            Vai junto: <QuickFileBadge a={quickFile.attachment} onRemove={() => setQuickFile(null)} testId="quick-file-chip" />
+        {quickFile?.attachments.length > 0 && kind === "message" && (
+          <div data-testid="quick-file-pending" className="mb-2 flex items-center gap-2 flex-wrap text-[11px] text-slate-400">
+            Vai junto ({quickFile.attachments.length}):
+            {quickFile.attachments.map((a, i) => (
+              <QuickFileBadge key={a.file_id} a={a} testId={`quick-file-chip-${i}`}
+                onRemove={() => setQuickFile({ ...quickFile, attachments: quickFile.attachments.filter((_, j) => j !== i) })} />
+            ))}
           </div>
         )}
         {term !== null && <QuickSlash items={slashItems} active={Math.min(slashIdx, slashItems.length - 1)} onHover={setSlashIdx} onPick={pickSlash} />}

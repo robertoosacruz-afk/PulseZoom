@@ -13,7 +13,7 @@ export default function QuickReplies() {
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
-  const EMPTY = { shortcut: "", title: "", content: "", category: "Geral", attachment: null };
+  const EMPTY = { shortcut: "", title: "", content: "", category: "Geral", attachments: [] };
   const [form, setForm] = useState(EMPTY);
   const [editingId, setEditingId] = useState(null);
 
@@ -24,12 +24,12 @@ export default function QuickReplies() {
   useEffect(() => { load(); }, []);
 
   const openNew = () => { setEditingId(null); setForm(EMPTY); setOpen(true); };
-  const openEdit = (q) => { setEditingId(q.id); setForm({ shortcut: q.shortcut, title: q.title, content: q.content, category: q.category || "Geral", attachment: q.attachment || null }); setOpen(true); };
+  const openEdit = (q) => { setEditingId(q.id); setForm({ shortcut: q.shortcut, title: q.title, content: q.content, category: q.category || "Geral", attachments: q.attachments || [] }); setOpen(true); };
   const create = async () => {
     if (!form.shortcut || !form.content) return toast.error("Preencha o atalho e o conteúdo.");
     try {
-      const { attachment, ...rest } = form;
-      const body = { ...rest, attachment_file_id: attachment?.file_id || null };
+      const { attachments, ...rest } = form;
+      const body = { ...rest, attachment_file_ids: attachments.map((a) => a.file_id) };
       if (editingId) await api.put(`/quick-replies/${editingId}`, body);
       else await api.post("/quick-replies", body);
     } catch { return toast.error("Não foi possível salvar"); }
@@ -86,7 +86,7 @@ export default function QuickReplies() {
                   <Textarea data-testid="qr-content" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })}
                     rows={4} placeholder="Texto que será enviado (vira a legenda quando houver arquivo)" className="bg-[#1A2130] border-white/[0.08] mt-1" />
                 </div>
-                <QuickFileField value={form.attachment} onChange={(attachment) => setForm({ ...form, attachment })} />
+                <QuickFileField value={form.attachments} onChange={(attachments) => setForm({ ...form, attachments })} />
               </div>
               <DialogFooter>
                 <Button data-testid="qr-save" onClick={create} className="bg-emerald-500 text-emerald-950 hover:bg-emerald-400">Salvar</Button>
@@ -114,7 +114,11 @@ export default function QuickReplies() {
                   </div>
                   <p className="text-sm font-semibold mt-2">{q.title}</p>
                   <p className="text-xs text-slate-400 mt-1 leading-relaxed">{q.content}</p>
-                  {q.attachment && <div className="mt-2"><QuickFileBadge a={q.attachment} testId={`qr-attachment-${q.shortcut}`} /></div>}
+                  {q.attachments?.length > 0 && (
+                    <div data-testid={`qr-attachments-${q.shortcut}`} className="mt-2 flex flex-wrap gap-1.5">
+                      {q.attachments.map((a, i) => <QuickFileBadge key={a.file_id} a={a} testId={`qr-attachment-${q.shortcut}-${i}`} />)}
+                    </div>
+                  )}
                 </div>
                 <div className="flex shrink-0">
                 <Button data-testid={`qr-edit-${q.shortcut}`} variant="ghost" size="icon" title="Editar"
