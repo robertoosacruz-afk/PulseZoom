@@ -199,6 +199,18 @@ def receivable_doc(sale: dict, k: int, n: int, row: dict) -> dict:
                 "paid_method_label": label, "paid_at": now_iso()} if paid else {})}
 
 
+async def filter_clients(q: str = "", status: str = "active", plan: str = "", server: str = "", due: str = "") -> list[dict]:
+    """Client list filters (search, status, plan, server, due date) — shared by the list and the bulk charge."""
+    st = {} if status == "all" else {"status": "cancelled"} if status == "cancelled" else {"status": {"$ne": "cancelled"}}
+    t = today()
+    f = {**({"plan.plan": plan} if plan else {}), **({"plan.server": server} if server else {})}
+    if due:
+        f["plan.due_date"] = {"week": {"$gte": t, "$lte": (date.fromisoformat(t) + timedelta(days=6)).isoformat()},
+                              "today": t, "overdue": {"$lt": t, "$ne": None}}[due]
+    return await db.gestao_clients.find({**search_q(q, ("name", "phone", "phone2", "document", "email")), **st, **f}).sort(
+        [("plan.due_date", 1), ("name", 1)] if due else [("name", 1)]).to_list(5000)
+
+
 async def provision_subscriptions() -> int:
     """Subscriptions bill monthly with no end: when fewer than 30 days of installments are left, the next 12 months are created."""
     added = 0
@@ -208,6 +220,10 @@ async def provision_subscriptions() -> int:
         if last and last["due_date"] > limit:
             continue
         base = last["due_date"] if last else s["sale_date"]
+        day = s["subscription"].get("due_day")
+        if not day:  # older subscriptions: the first installment's day is the fixed billing day
+            first = await db.gestao_receivables.find_one({"sale_id": s["_id"]}, sort=[("number", 1)])
+            day = int((first or {}).get("due_date", base)[8:])
         # claim this renewal: only one run can move the subscription past this last due date
         claim = await db.gestao_sales.update_one({"_id": s["_id"], "status": "active", "subscription.active": True,
                                                   "subscription.provisioned_from": {"$ne": base}},
@@ -216,7 +232,7 @@ async def provision_subscriptions() -> int:
             continue
         start = (last or {}).get("number", 0)
         monthly = (last or {}).get("amount_cents") or s["subscription"]["monthly_cents"]
-        rows = [{"due_date": add_months(base, k + 1), "amount_cents": monthly, "method": s.get("payment_label")} for k in range(12)]
+        rows = [{"due_date": add_months(base, k + 1, day), "amount_cents": monthly, "method": s.get("payment_label")} for k in range(12)]
         docs = [receivable_doc(s, start + k, 0, r) for k, r in enumerate(rows)]
         try:
             await db.gestao_receivables.insert_many(docs)
@@ -244,15 +260,7 @@ def router(approved_user) -> APIRouter:
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",
                            due: Literal["", "week", "today", "overdue"] = ""):
-        st = {} if status == "all" else {"status": "cancelled"} if status == "cancelled" else {"status": {"$ne": "cancelled"}}
-        t = today()
-        f = {**({"plan.plan": plan} if plan else {}), **({"plan.server": server} if server else {})}
-        if due:
-            f["plan.due_date"] = {"week": {"$gte": t, "$lte": (date.fromisoformat(t) + timedelta(days=6)).isoformat()},
-                                  "today": t, "overdue": {"$lt": t, "$ne": None}}[due]
-        docs = await db.gestao_clients.find({**search_q(q, ("name", "phone", "phone2", "document", "email")), **st, **f}).sort(
-            [("plan.due_date", 1), ("name", 1)] if due else [("name", 1)]).to_list(5000)
-        return [out(d) for d in docs]
+        return [out(d) for d in await filter_clients(q, status, plan, server, due)]
 
     @r.post("/clients/{cid}/cancel")
     async def cancel_client(cid: str):
@@ -415,7 +423,7 @@ def router(approved_user) -> APIRouter:
         sale = {"_id": sid, "client_id": client["_id"], "client_name": client["name"], "items": items,
                 "subtotal_cents": subtotal, "discount_cents": body.discount_cents, "total_cents": total,
                 "payment_label": body.payment_label.strip(),
-                **({"subscription": {"active": True, "monthly_cents": total}} if plan and body.subscription else {}),
+                **({"subscription": {"active": True, "monthly_cents": total, "due_day": int(plan[0]["due_date"][8:])}} if plan and body.subscription else {}),
                 "payment": payment, "installments": n, "first_due": plan[0]["due_date"] if plan else body.first_due if prazo else None,
                 "sale_date": body.sale_date or today(), "status": "active",
                 "created_by": user["_id"], "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso(),

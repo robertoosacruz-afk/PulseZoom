@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { brl, fmtDate, todayISO } from "@/components/gestao/shared";
+import { brl, fmtDate, todayISO, addMonths } from "@/components/gestao/shared";
+import { ChatReceiptBox } from "@/components/gestao/ChatReceiptBox";
+
+const PERIOD = (plan = "") => { const n = plan.toLowerCase(); return n.includes("anual") ? 12 : n.includes("semestr") ? 6 : n.includes("trimestr") ? 3 : n.includes("bimestr") ? 2 : 1; };
 
 // Plan + due date inside the chat's Gestão card, with a one-tap "dar baixa" on the open monthly charge.
 export function ChatPlanBox({ client, charge, onPaid }) {
@@ -10,15 +13,20 @@ export function ChatPlanBox({ client, charge, onPaid }) {
   const [methods, setMethods] = useState([]);
   const [method, setMethod] = useState("");
   const [busy, setBusy] = useState(false);
+  const [paid, setPaid] = useState(null);
   useEffect(() => { api.get("/gestao/payment-methods").then((r) => setMethods(r.data)).catch(() => {}); }, []);
   useEffect(() => { setMethod(["Assinatura", "Parcelamento"].includes(p.payment_method) ? "PIX" : p.payment_method || "PIX"); }, [p.payment_method, charge?.id]);
-  if (!p.plan && !p.server && !charge) return null;
+  if (!p.plan && !p.server && !charge && !paid) return null;
   const late = charge && charge.due_date < todayISO();
   const pay = async () => {
     setBusy(true);
     try {
       await api.post(`/gestao/receivables/${charge.id}/pay`, { paid_date: todayISO(), method });
       toast.success("Baixa registrada. O próximo vencimento já foi criado.");
+      const [y, mo] = addMonths(charge.due_date, PERIOD(p.plan)).split("-").map(Number);
+      const day = Math.min(p.due_day || Number(charge.due_date.slice(8)), new Date(y, mo, 0).getDate());
+      const next = fmtDate(`${y}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+      setPaid({ id: charge.id, message: `Olá, ${client.name.split(" ")[0]}! Recebemos seu pagamento de ${brl(charge.amount_cents)}${p.plan ? ` referente ao plano ${p.plan}` : ""}. Obrigado!\nPróximo vencimento: ${next}.\nSegue o recibo.` });
       onPaid();
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível dar baixa"); }
     finally { setBusy(false); }
@@ -38,7 +46,8 @@ export function ChatPlanBox({ client, charge, onPaid }) {
             <CheckCircle2 className="h-3.5 w-3.5" /> Dar baixa {brl(charge.amount_cents)}
           </button>
         </div>
-      ) : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
+      ) : paid ? null : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
+      {paid && <ChatReceiptBox paid={paid} onClose={() => setPaid(null)} />}
     </div>
   );
 }

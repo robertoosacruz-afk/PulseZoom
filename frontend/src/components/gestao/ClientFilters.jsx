@@ -16,7 +16,7 @@ const Pick = ({ testId, label, value, items, onChange }) => (
 );
 
 // Plan / server / due-date filters for the Gestão client list.
-export function ClientFilters({ value, onChange, count }) {
+export function ClientFilters({ value, onChange, count, onCharge }) {
   const [lists, setLists] = useState({ plans: [], servers: [] });
   useEffect(() => { api.get("/gestao/lists").then((r) => setLists(r.data)).catch(() => {}); }, []);
   const set = (k) => (v) => onChange({ ...value, [k]: v });
@@ -29,6 +29,7 @@ export function ClientFilters({ value, onChange, count }) {
         <button key={id || "all"} type="button" data-testid={`gclient-filter-due-${id || "all"}`} onClick={() => set("due")(id)}
           className={`h-9 rounded-full border px-3 text-xs transition-colors ${value.due === id ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{label}</button>
       ))}
+      {active && onCharge && <button type="button" data-testid="gclient-bulk-charge" onClick={onCharge} className="h-9 rounded-full bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400">Cobrar pelo WhatsApp</button>}
       {active && <span data-testid="gclient-filter-count" className="text-xs text-slate-400">{count} cliente(s) · <button type="button" data-testid="gclient-filter-clear" onClick={() => onChange({ plan: "", server: "", due: "" })} className="underline hover:text-slate-200">limpar</button></span>}
     </div>
   );

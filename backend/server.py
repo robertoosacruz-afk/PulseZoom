@@ -1892,6 +1892,7 @@ async def autostart_whatsapp():
 @app.on_event("startup")
 async def startup():
     await gestao_import.backfill_keys()
+    await db.gestao_bulk.update_many({"status": "running"}, {"$set": {"status": "interrupted"}})  # a restart stops bulk sends
     asyncio.create_task(ensure_indexes())
     asyncio.create_task(init_storage_bg())
     await branding.load_brand()
@@ -1992,6 +1993,119 @@ async def gestao_send_quote(qid: str, user=Depends(approved_user)):
     msg = await _gestao_pdf(conv, user, "quote", q, client, None, f"Olá, {client['name'].split()[0]}! Segue o orçamento solicitado.")
     await db.gestao_quotes.update_one({"_id": qid}, {"$set": {"sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+class GMessageIn(BaseModel):
+    message: str = Field("", max_length=2000)
+
+
+@api.post("/gestao/receivables/{rid}/send-receipt")
+async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(approved_user)):
+    """Payment receipt (PDF) for a paid installment / monthly charge, with an optional message written by the attendant."""
+    rec = await db.gestao_receivables.find_one({"_id": rid, "status": "paid"})
+    if not rec:
+        raise HTTPException(404, "Pagamento não encontrado")
+    client = await db.gestao_clients.find_one({"_id": rec["client_id"]}) or {"name": rec.get("client_name", "Cliente")}
+    nxt = await db.gestao_receivables.find_one({"client_id": rec["client_id"], "status": "open", **(
+        {"plan_client_id": rec["plan_client_id"]} if rec.get("plan_client_id") else {"sale_id": rec.get("sale_id")})}, sort=[("due_date", 1)])
+    conv = await _gestao_conv(client, user)
+    data = await run_in_threadpool(gestao_docs.build_payment_pdf, rec, client, _company(), (nxt or {}).get("due_date"))
+    att = await save_file(data, f"recibo-pagamento-{rec.get('paid_date', '')}.pdf", "application/pdf", uploaded_by=str(user["_id"]))
+    caption = body.message.strip() or f"Olá, {client['name'].split()[0]}! Recebemos seu pagamento de {gestao_docs.brl(rec['amount_cents'])}. Segue o recibo."
+    msg = await _deliver_file(conv, user, caption, att, {}, {})
+    await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"receipt_sent_at": now_iso()}})
+    return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+class GBulkIn(BaseModel):
+    q: str = Field("", max_length=100)
+    status: Literal["active", "cancelled", "all"] = "active"
+    plan: str = Field("", max_length=60)
+    server: str = Field("", max_length=60)
+    due: Literal["", "week", "today", "overdue"] = ""
+    message: str = Field("", max_length=2000)
+
+
+async def _bulk_targets(body: GBulkIn) -> tuple[list[dict], dict[str, int], int]:
+    clients = await gestao.filter_clients(body.q, body.status, body.plan, body.server, body.due)
+    charges = {r["plan_client_id"]: r["amount_cents"] for r in await db.gestao_receivables.find(
+        {"plan_client_id": {"$in": [c["_id"] for c in clients]}, "status": "open"}, {"plan_client_id": 1, "amount_cents": 1}).to_list(10000)}
+    with_phone = [c for c in clients if (c.get("phone") or "").strip()]
+    return with_phone, charges, len(clients) - len(with_phone)
+
+
+def _amount(c: dict, charges: dict[str, int]) -> int | None:
+    return charges.get(c["_id"]) or (c.get("plan") or {}).get("value_cents")
+
+
+@api.post("/gestao/charge-bulk/preview")
+async def gestao_bulk_preview(body: GBulkIn, user=Depends(approved_user)):
+    targets, charges, no_phone = await _bulk_targets(body)
+    t = gestao.today()
+    done = sum(1 for c in targets if c.get("bulk_charged_on") == t)
+    sample = targets[0] if targets else None
+    return {"clients": len(targets) - done, "no_phone": no_phone, "done_today": done,
+            "sample": sample and {"client": sample["name"], "text": gestao_docs.charge_text(body.message, sample, _amount(sample, charges), _company())}}
+
+
+async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], message: str, user: dict) -> None:
+    t = gestao.today()
+    for cid in ids:
+        if (await db.gestao_bulk.find_one({"_id": job_id}, {"status": 1}) or {}).get("status") == "stopped":
+            return
+        # each client gets at most one bulk charge a day, even if the button is pressed twice
+        c = await db.gestao_clients.find_one_and_update({"_id": cid, "bulk_charged_on": {"$ne": t}}, {"$set": {"bulk_charged_on": t}})
+        key = "skipped"
+        if c:
+            try:
+                conv = await _gestao_conv(c, user)
+                msg = await _deliver_text(conv, user, gestao_docs.charge_text(message, c, _amount(c, charges), _company()), {}, {})
+                key = "failed" if msg["delivery"] == "failed" else "sent"
+            except Exception:
+                log.exception("bulk charge %s", cid)
+                await db.gestao_clients.update_one({"_id": cid}, {"$unset": {"bulk_charged_on": ""}})
+                key = "failed"
+        await db.gestao_bulk.update_one({"_id": job_id}, {"$inc": {key: 1, "done": 1}})
+        if key != "skipped":
+            await asyncio.sleep(random.uniform(4, 8))  # spaced out so WhatsApp doesn't flag the number
+    await db.gestao_bulk.update_one({"_id": job_id, "status": "running"}, {"$set": {"status": "done", "finished_at": now_iso()}})
+
+
+@api.post("/gestao/charge-bulk")
+async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
+    if not body.message.strip():
+        raise HTTPException(400, "Escreva a mensagem da cobrança")
+    if await db.gestao_bulk.find_one({"status": "running"}, {"_id": 1}):
+        raise HTTPException(409, "Já existe uma cobrança em massa sendo enviada. Aguarde terminar.")
+    targets, charges, no_phone = await _bulk_targets(body)
+    t = gestao.today()
+    ids = [c["_id"] for c in targets if c.get("bulk_charged_on") != t]
+    if not ids:
+        raise HTTPException(400, "Nenhum cliente para cobrar neste filtro (sem telefone ou já cobrados hoje)")
+    job = {"_id": new_id(), "status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0,
+           "no_phone": no_phone, "created_at": now_iso(), "by": str(user["_id"])}
+    await db.gestao_bulk.insert_one(job)
+    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user))
+    BULK_TASKS.add(task)
+    task.add_done_callback(BULK_TASKS.discard)
+    return {"id": job["_id"], "total": len(ids), "no_phone": no_phone}
+
+
+@api.get("/gestao/charge-bulk/{job_id}")
+async def gestao_bulk_status(job_id: str, user=Depends(approved_user)):
+    j = await db.gestao_bulk.find_one({"_id": job_id})
+    if not j:
+        raise HTTPException(404, "Envio não encontrado")
+    return {"id": j["_id"], **{k: j.get(k) for k in ("status", "total", "done", "sent", "failed", "skipped", "no_phone")}}
+
+
+@api.post("/gestao/charge-bulk/{job_id}/stop")
+async def gestao_bulk_stop(job_id: str, user=Depends(approved_user)):
+    await db.gestao_bulk.update_one({"_id": job_id, "status": "running"}, {"$set": {"status": "stopped", "finished_at": now_iso()}})
+    return {"ok": True}
+
+
+BULK_TASKS: set = set()
 
 
 async def _remind_client(client_id: str, recs: list[dict], user: dict, template: str) -> str:

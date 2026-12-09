@@ -8,6 +8,7 @@ import { GPage, SearchBox, Confirm, Empty, brl, fmtDate, todayISO } from "@/comp
 import { ClientForm } from "@/components/gestao/ClientForm";
 import { ClientDetail } from "@/components/gestao/ClientDetail";
 import { ClientFilters } from "@/components/gestao/ClientFilters";
+import { BulkChargeDialog } from "@/components/gestao/BulkChargeDialog";
 
 export default function GClients() {
   const [items, setItems] = useState([]);
@@ -20,6 +21,7 @@ export default function GClients() {
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
   const [flt, setFlt] = useState({ plan: "", server: "", due: "" });
+  const [bulk, setBulk] = useState(false);
   const load = () => api.get("/gestao/clients", { params: { q, status, ...flt } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, status, flt]); // eslint-disable-line react-hooks/exhaustive-deps
   const doCancel = async () => {
@@ -45,7 +47,8 @@ export default function GClients() {
         ))}
       </div>
       <SearchBox testId="gclient-search" value={q} onChange={setQ} placeholder="Buscar por nome, telefone ou CPF/CNPJ…" />
-      <ClientFilters value={flt} onChange={setFlt} count={items.length} />
+      <ClientFilters value={flt} onChange={setFlt} count={items.length} onCharge={() => setBulk(true)} />
+      <BulkChargeDialog open={bulk} onOpenChange={setBulk} filters={{ q, status, ...flt }} />
       <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {items.map((c) => (
           <div key={c.id} data-testid={`gclient-card-${c.id}`} className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4 hover:border-white/[0.14] transition-colors">

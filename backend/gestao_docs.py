@@ -156,3 +156,52 @@ async def due_by_client(kind: str) -> dict[str, list[dict]]:
 
 
 __all__ = ["build_pdf", "reminder_text", "due_by_client", "get_gsettings", "brl", "kind_of"]
+
+
+def build_payment_pdf(rec: dict, client: dict, company: str, next_due: str | None) -> bytes:
+    """Receipt for one paid installment / monthly charge."""
+    pdf = FPDF(format="A4")
+    pdf.add_page()
+    pdf.set_fill_color(16, 185, 129)
+    pdf.rect(0, 0, 210, 28, "F")
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 18)
+    pdf.set_xy(12, 8)
+    pdf.cell(120, 12, _t(company))
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.set_xy(100, 8)
+    pdf.cell(98, 12, _t("RECIBO DE PAGAMENTO"), align="R")
+    pdf.set_text_color(30, 30, 30)
+    pdf.set_xy(12, 36)
+    plan = client.get("plan") or {}
+    what = (f"Mensalidade - {rec.get('plan_label') or plan.get('plan') or 'Plano'}" if rec.get("plan_client_id")
+            else f"Parcela {rec['number']}/{rec['of']}" if rec.get("of") else f"Mensalidade {rec['number']}")
+    rows = [("Cliente", client.get("name", "")), ("CPF/CNPJ", client.get("document")), ("Telefone", client.get("phone")),
+            ("Referente a", what), ("Servidor", plan.get("server") if rec.get("plan_client_id") else None),
+            ("Vencimento", br_date(rec["due_date"])), ("Pago em", br_date(rec.get("paid_date"))),
+            ("Forma de pagamento", rec.get("paid_method_label") or rec.get("method_label")), ("Próximo vencimento", br_date(next_due) if next_due else None)]
+    for k, v in rows:
+        if v:
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.cell(48, 8, _t(k + ":"))
+            pdf.set_font("Helvetica", "", 10)
+            pdf.cell(0, 8, _t(str(v)), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+    pdf.set_fill_color(240, 244, 242)
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.cell(0, 14, _t(f"VALOR PAGO: {brl(rec.get('paid_amount_cents') or rec['amount_cents'])}"), fill=True, align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(8)
+    pdf.set_font("Helvetica", "I", 9)
+    pdf.set_text_color(110, 110, 110)
+    pdf.cell(0, 6, _t("Obrigado pela preferência!"), align="C")
+    return bytes(pdf.output())
+
+
+def charge_text(template: str, client: dict, amount_cents: int | None, company: str) -> str:
+    plan = client.get("plan") or {}
+    values = {"nome": client["name"].split()[0], "valor": brl(amount_cents or 0), "vencimento": br_date(plan.get("due_date")),
+              "plano": plan.get("plan") or "", "servidor": plan.get("server") or "", "pix": plan.get("pix") or "", "empresa": company}
+    out = template
+    for k, v in values.items():
+        out = out.replace("{" + k + "}", v)
+    return out
