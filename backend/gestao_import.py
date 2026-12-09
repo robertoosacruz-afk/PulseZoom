@@ -148,7 +148,7 @@ async def find_client(row: dict) -> dict | None:
     keys = client_keys(row.get("document"), row.get("phone"))
     for field in ("doc_key", "phone_key"):
         if keys[field]:
-            c = await db.gestao_clients.find_one({field: keys[field]})
+            c = await db.gestao_clients.find_one({"$or": [{field: keys[field]}, {"phone2_key": keys[field]}]} if field == "phone_key" else {field: keys[field]})
             if c:
                 return c
     name = (row.get("client") or row.get("name") or "").strip()
@@ -174,6 +174,7 @@ async def client_for(row: dict, batch: str, stats: dict) -> dict | None:
 
 # ---------------- Row importers ----------------
 async def imp_client(r: dict, batch: str, stats: dict) -> str:
+    from gestao_plan import sync_plan_charge
     name = (r.get("name") or "").strip()
     if not name:
         return "Sem nome"
@@ -181,21 +182,46 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
               "birth_date": to_date(r.get("birth_date")), "notes": r.get("notes", "")[:2000]}
     addr = {k: r.get(k, "")[:160] for k in ("street", "number", "district", "city", "state", "zip")}
     addr["state"] = addr["state"].upper()[:2]
+    fields["phone2"] = r.get("phone2", "")[:30]
+    screens = digits(r.get("screens", ""))[:3]
+    plan = {"server": r.get("server", "")[:60], "plan": r.get("plan", "")[:60], "value_cents": money(r.get("value")),
+            "payment_method": r.get("payment_method", "")[:40], "screens": int(screens) if screens else None,
+            "total_cost_cents": money(r.get("total_cost")), "credits": r.get("credits", "")[:30], "pix": r.get("pix", "")[:500],
+            "due_date": to_date(r.get("due_date"))}
+    info = {"source": r.get("source", "")[:60], "referred_by": r.get("referred_by", "")[:120], "device": r.get("device", "")[:80],
+            "app": r.get("app", "")[:60], "app_due": to_date(r.get("app_due")), "mac": r.get("mac", "")[:40],
+            "device_key": r.get("device_key", "")[:80], "m3u": r.get("m3u", "")[:1000]}
+    for key, val in (("servers", plan["server"]), ("plans", plan["plan"]), ("devices", info["device"]), ("apps", info["app"]),
+                     ("sources", info["source"]), ("payment_methods", plan["payment_method"])):
+        if val:
+            stats.setdefault("lists", {}).setdefault(key, set()).add(val)
     existing = await find_client({"document": r.get("document"), "phone": r.get("phone")})
     if existing:
         existing = await db.gestao_clients.find_one({"_id": existing["_id"]})
     same_doc = existing and client_keys(r.get("document"), "")["doc_key"] and existing.get("doc_key") == client_keys(r.get("document"), "")["doc_key"]
     if existing and not same_doc and norm(existing.get("name", "")) != norm(name):
-        existing = None  # same phone, different person (family sharing a number): keep both
+        # same phone, different person (family sharing a number): match the one with this name, or keep both
+        pk = client_keys("", r.get("phone"))["phone_key"]
+        existing = next((c for c in await db.gestao_clients.find({"$or": [{"phone_key": pk}, {"phone2_key": pk}]}).to_list(20)
+                         if norm(c.get("name", "")) == norm(name)), None) if pk else None
     if existing:  # user's choice: the backup updates existing clients (empty cells don't erase data)
         patch = {k: v for k, v in fields.items() if v}
         patch.update({f"address.{k}": v for k, v in addr.items() if v})
+        patch.update({f"plan.{k}": v for k, v in plan.items() if v not in (None, "")})
+        patch.update({f"info.{k}": v for k, v in info.items() if v not in (None, "")})
+        if plan["value_cents"] and plan["due_date"]:
+            patch["plan.billing"] = True
         merged = {**existing, **patch}
         patch.update(client_keys(merged.get("document"), merged.get("phone")))
+        patch["phone2_key"] = client_keys("", merged.get("phone2"))["phone_key"]
         await db.gestao_clients.update_one({"_id": existing["_id"]}, {"$set": {**patch, "updated_at": now_iso()}})
+        await sync_plan_charge(existing["_id"], allow_past=False)
         return "updated"
-    await db.gestao_clients.insert_one({"_id": new_id(), **fields, "address": addr, "created_at": now_iso(), "import_id": batch,
-                                       **client_keys(fields["document"], fields["phone"])})
+    cid = new_id()
+    await db.gestao_clients.insert_one({"_id": cid, **fields, "address": addr, "plan": {**plan, "billing": bool(plan["value_cents"] and plan["due_date"])},
+                                       "info": info, "created_at": now_iso(), "import_id": batch,
+                                       **client_keys(fields["document"], fields["phone"]), "phone2_key": client_keys("", fields["phone2"])["phone_key"]})
+    await sync_plan_charge(cid, allow_past=False)  # overdue dates from the old system don't become charges
     return "created"
 
 
@@ -330,6 +356,15 @@ def router(approved_user) -> APIRouter:
                 updated += 1
             else:
                 errors.append({"row": row.get("_line") or i + 1, "reason": res})
+        for key, vals in stats.get("lists", {}).items():  # new servers/plans/devices… found in the sheet join the lists
+            from gestao_extra import PAYMENT_METHODS, list_setting
+            from gestao_plan import LIST_DEFAULTS
+            setting = key if key == "payment_methods" else f"list_{key}"
+            cur = await list_setting(setting, PAYMENT_METHODS if key == "payment_methods" else LIST_DEFAULTS[key])
+            have = {norm(x) for x in cur}
+            extra = sorted({v for v in vals if norm(v) not in have}, key=str.lower)
+            if extra:
+                await db.settings.update_one({"_id": "gestao"}, {"$set": {setting: cur + extra}}, upsert=True)
         await db.gestao_imports.update_one({"_id": batch}, {
             "$inc": {"created": created, "updated": updated, "error_count": len(errors), "clients_created": stats.get("clients_created", 0)},
             "$push": {"errors": {"$each": errors[:200], "$slice": 500}},
@@ -352,6 +387,8 @@ def router(approved_user) -> APIRouter:
             if col == "gestao_clients":  # keep clients that got real sales after the import
                 used = await db.gestao_sales.distinct("client_id", {"import_id": {"$ne": batch_id}, "status": "active"})
                 q["_id"] = {"$nin": used}
+                gone = await db.gestao_clients.distinct("_id", q)
+                await db.gestao_receivables.update_many({"plan_client_id": {"$in": gone}, "status": "open"}, {"$set": {"status": "cancelled"}})
             removed += (await db[col].delete_many(q)).deleted_count
         await db.gestao_imports.update_one({"_id": batch_id}, {"$set": {"status": "undone", "undone_at": now_iso(), "removed": removed}})
         return {"removed": removed}

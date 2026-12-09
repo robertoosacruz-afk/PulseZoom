@@ -1,0 +1,73 @@
+"""Client plan billing: a client with a plan + due date has one open monthly charge in Financeiro; paying it creates the next."""
+from pymongo.errors import DuplicateKeyError
+
+from core import db, new_id, now_iso
+from gestao import add_months, today
+from gestao_import import norm
+
+LIST_KEYS = ("servers", "plans", "devices", "apps", "sources")
+LIST_DEFAULTS = {
+    "servers": ["Uniplay", "Fast Play", "Blade", "BabuTV", "UniTV", "Azonix", "Wplay", "Aura"],
+    "plans": ["Mensal", "Mensal + Celular", "Mensal + Ativação Ibo", "Mensal + Parcelamento", "Mensal + Reagendamento", "Trimestral", "Semestral", "Anual"],
+    "devices": ["TV Box", "Tv Smart Samsung", "Tv Smart LG", "TV Smart AOC ROKU", "TV Smart TCL/TOSHIBA Android", "TV Smart Philco ROKU",
+                "Fire Stick", "Celular Android", "Iphone", "Computador Windows"],
+    "apps": ["IBO Player", "Xcloud", "Smarters", "XCIPTV"],
+    "sources": ["Indicação", "Instagram", "Facebook", "WhatsApp", "Google"],
+}
+_indexed = False
+
+
+def period_months(plan: str) -> int:
+    n = norm(plan or "")
+    return 12 if "anual" in n else 6 if "semestr" in n else 3 if "trimestr" in n else 2 if "bimestr" in n else 1
+
+
+async def _index() -> None:
+    global _indexed
+    if not _indexed:  # at most one open plan charge per client, even with simultaneous saves
+        await db.gestao_receivables.create_index("plan_client_id", unique=True, name="one_open_plan_charge",
+                                                 partialFilterExpression={"status": "open", "plan_client_id": {"$type": "string"}})
+        _indexed = True
+
+
+async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
+    """Keeps the client's open plan charge in line with the ficha (value, due date, method); cancels it when billing is off."""
+    await _index()
+    c = await db.gestao_clients.find_one({"_id": cid})
+    p = (c or {}).get("plan") or {}
+    cur = await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "open"})
+    if not (c and c.get("status") != "cancelled" and p.get("billing") and p.get("value_cents") and p.get("due_date")):
+        if cur:
+            await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        return
+    fields = {"amount_cents": p["value_cents"], "due_date": p["due_date"], "method_label": p.get("payment_method") or "",
+              "client_name": c["name"], "plan_label": p.get("plan") or "Plano"}
+    if cur:
+        await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": fields})
+        return
+    if not allow_past and p["due_date"] < today():
+        return
+    if await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "paid", "due_date": p["due_date"]}, {"_id": 1}):
+        return  # this due date was already paid
+    n = await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": {"$ne": "cancelled"}}) + 1
+    try:
+        await db.gestao_receivables.insert_one({"_id": new_id(), "sale_id": None, "plan_client_id": cid, "client_id": cid, "number": n, "of": 0,
+                                                "status": "open", "created_at": now_iso(), **fields})
+    except DuplicateKeyError:
+        pass
+
+
+async def on_charge_paid(rec: dict) -> None:
+    """Paying a plan charge moves the client's due date forward by the plan period and opens the next charge."""
+    cid = rec.get("plan_client_id")
+    if not cid:
+        return
+    c = await db.gestao_clients.find_one({"_id": cid}, {"plan": 1})
+    nxt = add_months(rec["due_date"], period_months(((c or {}).get("plan") or {}).get("plan")))
+    await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt}})
+    await sync_plan_charge(cid)
+
+
+async def provision_plan_charges() -> None:
+    async for c in db.gestao_clients.find({"plan.billing": True, "status": {"$ne": "cancelled"}}, {"_id": 1}):
+        await sync_plan_charge(c["_id"], allow_past=False)

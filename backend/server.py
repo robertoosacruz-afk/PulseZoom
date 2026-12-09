@@ -2069,6 +2069,8 @@ async def gestao_remind_all(user=Depends(approved_user)):
 async def _cron_gestao_reminders() -> None:
     """Runs every 15 min: each reminder kind fires once a day, at or after the time chosen for it."""
     await gestao.provision_subscriptions()
+    from gestao_plan import provision_plan_charges
+    await provision_plan_charges()
     rem = await get_gsettings()
     now = datetime.now(gestao.TZ).strftime("%H:%M")
     t = gestao.today()

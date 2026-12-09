@@ -14,6 +14,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
     return () => { live = false; };
   }, [clientId]);
   const a = c?.address || {};
+  const p = c?.plan || {}, inf = c?.info || {};
   const addr = [a.street && `${a.street}${a.number ? `, ${a.number}` : ""}`, a.district, a.city && `${a.city}${a.state ? `/${a.state}` : ""}`, a.zip].filter(Boolean).join(" · ");
   return (
     <Sheet open={!!clientId} onOpenChange={onOpenChange}>
@@ -22,9 +23,28 @@ export function ClientDetail({ clientId, onOpenChange }) {
         {c && !c.missing && (
           <div className="mt-4 space-y-5">
             <div className="space-y-1">
-              <Row k="Telefone" v={c.phone} /><Row k="CPF/CNPJ" v={c.document} /><Row k="E-mail" v={c.email} />
+              <Row k="Telefone" v={c.phone} /><Row k="Telefone 2" v={c.phone2} /><Row k="CPF/CNPJ" v={c.document} /><Row k="E-mail" v={c.email} />
               <Row k="Nascimento" v={fmtDate(c.birth_date)} /><Row k="Endereço" v={addr} /><Row k="Obs." v={c.notes} />
             </div>
+            {(p.plan || p.server || p.value_cents) && (
+              <div data-testid="gclient-plan" className="rounded-xl border border-white/[0.07] p-3 space-y-1">
+                <p className="text-sm font-semibold mb-1">Plano</p>
+                <Row k="Servidor" v={p.server} /><Row k="Plano" v={p.plan} /><Row k="Valor" v={p.value_cents != null && brl(p.value_cents)} />
+                <Row k="Pagamento" v={p.payment_method} /><Row k="Vencimento" v={fmtDate(p.due_date)} /><Row k="Telas" v={p.screens} />
+                <Row k="Custo total" v={p.total_cost_cents != null && brl(p.total_cost_cents)} /><Row k="Créditos" v={p.credits} /><Row k="Pix" v={p.pix} />
+                <p data-testid="gclient-billing-status" className={`text-[11px] ${p.billing ? "text-emerald-300" : "text-slate-500"}`}>
+                  {p.billing ? (c.plan_charge ? `Cobrança em aberto: ${brl(c.plan_charge.amount_cents)} vence ${fmtDate(c.plan_charge.due_date)}` : "Cobrança mensal ligada") : "Sem cobrança automática"}
+                </p>
+              </div>
+            )}
+            {Object.values(inf).some(Boolean) && (
+              <div data-testid="gclient-info" className="rounded-xl border border-white/[0.07] p-3 space-y-1">
+                <p className="text-sm font-semibold mb-1">Info</p>
+                <Row k="Captação" v={inf.source} /><Row k="Indicado por" v={inf.referred_by} /><Row k="Dispositivo" v={inf.device} />
+                <Row k="Aplicativo" v={inf.app} /><Row k="Venc. aplicativo" v={fmtDate(inf.app_due)} /><Row k="Mac" v={inf.mac} />
+                <Row k="Device key" v={inf.device_key} /><Row k="m3u" v={inf.m3u} />
+              </div>
+            )}
             <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.06] p-3">
               <p className="text-xs text-slate-400">Falta pagar</p>
               <p data-testid="gclient-owed" className="text-xl font-bold text-amber-300 tabular-nums">{brl(c.owed_cents)}</p>

@@ -63,12 +63,12 @@ class GSettingsIn(BaseModel):
 
 
 class NameIn(BaseModel):
-    name: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=60)
 
 
 class RenameIn(BaseModel):
-    old: str = Field(min_length=1, max_length=40)
-    new: str = Field(min_length=1, max_length=40)
+    old: str = Field(min_length=1, max_length=60)
+    new: str = Field(min_length=1, max_length=60)
 
 
 async def get_gsettings() -> dict:
@@ -206,6 +206,25 @@ def router(approved_user) -> APIRouter:
         return {"month": month, "revenue_cents": revenue, "cost_cents": cost, "gross_cents": revenue - cost, "expenses_cents": expenses,
                 "net_cents": revenue - cost - expenses, "missing_cost": sum(1 for s in sales if s["cost_missing"]),
                 "sales": [{k: s.get(k) for k in ("client_name", "sale_date", "total_cents", "cost_cents", "profit_cents", "cost_missing", "items")} | {"id": s["_id"]} for s in sales]}
+
+    from gestao_plan import LIST_DEFAULTS
+    ListKey = Literal["servers", "plans", "devices", "apps", "sources"]
+
+    @r.get("/lists")
+    async def all_lists():
+        return {k: await list_setting(f"list_{k}", v) for k, v in LIST_DEFAULTS.items()}
+
+    @r.post("/lists/{key}")
+    async def add_list_item(key: ListKey, body: NameIn):
+        return await add_to_list(f"list_{key}", LIST_DEFAULTS[key], body.name)
+
+    @r.put("/lists/{key}")
+    async def rename_list_item(key: ListKey, body: RenameIn):
+        return await rename_in_list(f"list_{key}", LIST_DEFAULTS[key], body.old, body.new)
+
+    @r.delete("/lists/{key}/{name}")
+    async def remove_list_item(key: ListKey, name: str):
+        return await remove_from_list(f"list_{key}", LIST_DEFAULTS[key], name)
 
     CATS = list(EXPENSE_CATEGORIES)
 

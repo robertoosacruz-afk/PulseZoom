@@ -62,9 +62,36 @@ class Address(BaseModel):
     zip: str = Field("", max_length=10)
 
 
+class ClientPlan(BaseModel):
+    server: str = Field("", max_length=60)
+    plan: str = Field("", max_length=60)
+    value_cents: int | None = Field(None, ge=0, le=10**9)
+    payment_method: str = Field("", max_length=40)
+    screens: int | None = Field(None, ge=0, le=100)
+    total_cost_cents: int | None = Field(None, ge=0, le=10**9)
+    credits: str = Field("", max_length=30)
+    pix: str = Field("", max_length=500)
+    due_date: str | None = Field(None, pattern=DATE_RE)
+    billing: bool = False
+
+
+class ClientInfo(BaseModel):
+    source: str = Field("", max_length=60)
+    referred_by: str = Field("", max_length=120)
+    device: str = Field("", max_length=80)
+    app: str = Field("", max_length=60)
+    app_due: str | None = Field(None, pattern=DATE_RE)
+    mac: str = Field("", max_length=40)
+    device_key: str = Field("", max_length=80)
+    m3u: str = Field("", max_length=1000)
+
+
 class ClientIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     phone: str = Field("", max_length=30)
+    phone2: str = Field("", max_length=30)
+    plan: ClientPlan = Field(default_factory=ClientPlan)
+    info: ClientInfo = Field(default_factory=ClientInfo)
     document: str = Field("", max_length=20)
     email: str = Field("", max_length=120)
     address: Address = Field(default_factory=Address)
@@ -215,7 +242,7 @@ def router(approved_user) -> APIRouter:
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active"):
         st = {} if status == "all" else {"status": "cancelled"} if status == "cancelled" else {"status": {"$ne": "cancelled"}}
-        docs = await db.gestao_clients.find({**search_q(q, ("name", "phone", "document", "email")), **st}).sort("name", 1).to_list(5000)
+        docs = await db.gestao_clients.find({**search_q(q, ("name", "phone", "phone2", "document", "email")), **st}).sort("name", 1).to_list(5000)
         return [out(d) for d in docs]
 
     @r.post("/clients/{cid}/cancel")
@@ -223,28 +250,38 @@ def router(approved_user) -> APIRouter:
         """Cancels the registration without deleting it: history stays, it leaves the client count and the sale picker."""
         await _get(db.gestao_clients, cid, "Cliente")
         await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        from gestao_plan import sync_plan_charge
+        await sync_plan_charge(cid)
         return {"ok": True}
 
     @r.post("/clients/{cid}/reactivate")
     async def reactivate_client(cid: str):
         await _get(db.gestao_clients, cid, "Cliente")
         await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "active"}, "$unset": {"cancelled_at": ""}})
+        from gestao_plan import sync_plan_charge
+        await sync_plan_charge(cid)
         return {"ok": True}
 
     @r.post("/clients")
     async def create_client(body: ClientIn):
         from gestao_import import client_keys
-        doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), **client_keys(body.document, body.phone)}
+        from gestao_plan import sync_plan_charge
+        doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), **client_keys(body.document, body.phone),
+               "phone2_key": client_keys("", body.phone2)["phone_key"]}
         await db.gestao_clients.insert_one(doc)
+        await sync_plan_charge(doc["_id"])
         return out(doc)
 
     @r.put("/clients/{cid}")
     async def update_client(cid: str, body: ClientIn):
         await _get(db.gestao_clients, cid, "Cliente")
         from gestao_import import client_keys
-        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), "updated_at": now_iso(), **client_keys(body.document, body.phone)}})
+        from gestao_plan import sync_plan_charge
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), "updated_at": now_iso(), **client_keys(body.document, body.phone),
+                                                               "phone2_key": client_keys("", body.phone2)["phone_key"]}})
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
+        await sync_plan_charge(cid)
         return out(await db.gestao_clients.find_one({"_id": cid}))
 
     @r.get("/clients/{cid}")
@@ -252,12 +289,15 @@ def router(approved_user) -> APIRouter:
         c = await _get(db.gestao_clients, cid, "Cliente")
         sales = await db.gestao_sales.find({"client_id": cid}).sort("created_at", -1).to_list(500)
         owed = await db.gestao_receivables.find({"client_id": cid, "status": "open"}).to_list(2000)
-        return {**out(c), "sales": [out(s) for s in sales], "owed_cents": sum(x["amount_cents"] for x in owed)}
+        charge = next((x for x in owed if x.get("plan_client_id") == cid), None)
+        return {**out(c), "sales": [out(s) for s in sales], "owed_cents": sum(x["amount_cents"] for x in owed),
+                "plan_charge": out(charge) if charge else None}
 
     @r.delete("/clients/{cid}")
     async def delete_client(cid: str):
         if await db.gestao_sales.count_documents({"client_id": cid, "status": "active"}):
             raise HTTPException(409, "Este cliente tem vendas. Cancele as vendas antes de excluir.")
+        await db.gestao_receivables.update_many({"plan_client_id": cid, "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
         await db.gestao_clients.delete_one({"_id": cid})
         return {"ok": True}
 
@@ -295,7 +335,7 @@ def router(approved_user) -> APIRouter:
         """Gestão summary for the chat: matches the conversation's number with a Gestão client."""
         from gestao_import import client_keys
         key = client_keys("", phone)["phone_key"]
-        c = await db.gestao_clients.find_one({"phone_key": key}) if key else None
+        c = await db.gestao_clients.find_one({"$or": [{"phone_key": key}, {"phone2_key": key}]}) if key else None
         if not c:
             return None
         t = today()
@@ -399,7 +439,10 @@ def router(approved_user) -> APIRouter:
             "paid_method_label": body.method, "paid_at": now_iso()}})
         if not res.modified_count:
             raise HTTPException(404, "Parcela não encontrada ou já paga")
-        return out(await db.gestao_receivables.find_one({"_id": rid}))
+        rec = await db.gestao_receivables.find_one({"_id": rid})
+        from gestao_plan import on_charge_paid
+        await on_charge_paid(rec)
+        return out(rec)
 
     # ---------------- Summary ----------------
     @r.get("/summary")

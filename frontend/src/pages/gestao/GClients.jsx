@@ -4,7 +4,7 @@ import { Plus, Pencil, Trash2, Phone, UserX, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { GPage, SearchBox, Confirm, Empty } from "@/components/gestao/shared";
+import { GPage, SearchBox, Confirm, Empty, brl, fmtDate, todayISO } from "@/components/gestao/shared";
 import { ClientForm } from "@/components/gestao/ClientForm";
 import { ClientDetail } from "@/components/gestao/ClientDetail";
 
@@ -49,6 +49,7 @@ export default function GClients() {
             <button type="button" data-testid={`gclient-open-${c.id}`} onClick={() => setView(c.id)} className="text-left w-full">
               <p className="font-semibold truncate">{c.name}{c.status === "cancelled" && <span data-testid={`gclient-cancelled-${c.id}`} className="ml-2 text-[10px] uppercase tracking-wider text-rose-300 border border-rose-400/30 rounded px-1.5 py-0.5">cancelado</span>}</p>
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">{c.phone && <><Phone className="h-3 w-3" />{c.phone}</>}{c.document && <span className="text-slate-500">· {c.document}</span>}</p>
+              {(c.plan?.plan || c.plan?.server) && <p data-testid={`gclient-plan-line-${c.id}`} className="text-[11px] text-slate-400 mt-0.5 truncate">{[c.plan.plan, c.plan.server, c.plan.value_cents != null && brl(c.plan.value_cents)].filter(Boolean).join(" · ")}{c.plan.due_date && <span className={c.plan.due_date < todayISO() ? "text-rose-300" : "text-emerald-300/90"}> · vence {fmtDate(c.plan.due_date)}</span>}</p>}
               {c.address?.city && <p className="text-[11px] text-slate-500 mt-0.5">{c.address.city}{c.address.state ? `/${c.address.state}` : ""}</p>}
             </button>
             <div className="flex justify-end gap-1 mt-2">
