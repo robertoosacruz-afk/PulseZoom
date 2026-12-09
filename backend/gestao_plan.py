@@ -27,6 +27,11 @@ def period_months(plan: str) -> int:
 async def _index() -> None:
     global _indexed
     if not _indexed:  # at most one open plan charge per client, even with simultaneous saves
+        dups = await db.gestao_receivables.aggregate([{"$match": {"status": "open", "plan_client_id": {"$type": "string"}}},
+                                                      {"$group": {"_id": "$plan_client_id", "ids": {"$push": "$_id"}, "n": {"$sum": 1}}},
+                                                      {"$match": {"n": {"$gt": 1}}}]).to_list(1000)
+        for d in dups:  # keep one, cancel the extra copies so the index can be built
+            await db.gestao_receivables.update_many({"_id": {"$in": d["ids"][1:]}}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
         await db.gestao_receivables.create_index("plan_client_id", unique=True, name="one_open_plan_charge",
                                                  partialFilterExpression={"status": "open", "plan_client_id": {"$type": "string"}})
         _indexed = True

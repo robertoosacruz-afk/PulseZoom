@@ -323,7 +323,8 @@ def router(approved_user) -> APIRouter:
     async def delete_client(cid: str):
         if await db.gestao_sales.count_documents({"client_id": cid, "status": "active"}):
             raise HTTPException(409, "Este cliente tem vendas. Cancele as vendas antes de excluir.")
-        await db.gestao_receivables.update_many({"plan_client_id": cid, "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        # plan charges and imported installments (no active sale) would otherwise stay "a receber" forever
+        await db.gestao_receivables.update_many({"client_id": cid, "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
         await db.gestao_clients.delete_one({"_id": cid})
         return {"ok": True}
 
@@ -494,8 +495,10 @@ def router(approved_user) -> APIRouter:
         exp = await db.gestao_expenses.aggregate([
             {"$match": {"date": {"$regex": f"^{month}"}}}, {"$group": {"_id": None, "t": {"$sum": "$amount_cents"}}}]).to_list(1)
         expenses = exp[0]["t"] if exp else 0
+        month_sales = await with_profit(await db.gestao_sales.find({"status": "active", "sale_date": {"$regex": f"^{month}"}}, {"items": 1, "total_cents": 1}).to_list(5000))
+        cogs = sum(x["cost_cents"] for x in month_sales)  # same "lucro real" as the Despesas e lucro page
         return {
-            "expenses_month_cents": expenses, "profit_month_cents": by_month.get(month, 0) - expenses,
+            "expenses_month_cents": expenses, "profit_month_cents": by_month.get(month, 0) - cogs - expenses,
             "quotes_open": await db.gestao_quotes.count_documents({"status": "open"}),
             "cash_open": bool(await db.gestao_cash.find_one({"status": "open"}, {"_id": 1})),
             "month": month, "month_total_cents": by_month.get(month, 0),

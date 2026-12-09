@@ -358,3 +358,9 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Na tela de Clientes, o BulkProgressBanner mostra a barra, as contagens e o botão Parar, atualizando a cada 3 segundos. Depois de recarregar a página, o banner continua lá.
 - Envio concluído ou interrompido: o aviso fica até ser fechado (o id fechado fica salvo no navegador).
 - Se já houver um envio rodando, o diálogo de cobrança abre direto no andamento.
+
+## 2026-12-09: Correções da revisão de código
+- O "lucro" no início da Gestão agora é vendido − custo dos produtos − despesas, o mesmo da tela Despesas e lucro.
+- Excluir cliente cancela todas as parcelas em aberto dele (do plano e importadas).
+- O índice único de mensalidade em aberto cancela as cópias duplicadas antes de ser criado, para não dar erro 500.
+- Mantido de propósito: o aviso de vencidas sai todo dia até pagar (escolha do usuário).
