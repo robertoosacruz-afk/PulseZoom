@@ -7,7 +7,7 @@ import { brl, fmtDate, todayISO, payLabel } from "@/components/gestao/shared";
 import { ChatPlanBox } from "@/components/gestao/ChatPlanBox";
 
 // Chat header button: shows the Gestão record of this customer (purchases and what is still owed).
-export function GestaoChatCard({ phone }) {
+export function GestaoChatCard({ phone, conversationId }) {
   const [d, setD] = useState(null);
   const [pick, setPick] = useState("");
   const [tick, setTick] = useState(0);
@@ -47,7 +47,7 @@ export function GestaoChatCard({ phone }) {
           <div className="rounded-lg bg-white/[0.03] p-2"><p className="text-sm font-bold tabular-nums">{d.sales_count}</p><p className="text-[10px] text-slate-500">compras</p></div>
         </div>
         <div data-testid="chat-gestao-body" className={switching ? "pointer-events-none opacity-40" : ""}>
-        <ChatPlanBox client={d.client} charge={d.plan_charge} onPaid={() => setTick((n) => n + 1)} />
+        <ChatPlanBox key={d.client.id} conversationId={conversationId} client={d.client} charge={d.plan_charge} onPaid={() => setTick((n) => n + 1)} />
         <div className="grid grid-cols-2 gap-2 mt-3">
           <button type="button" data-testid="chat-gestao-open-client" onClick={() => navigate(`/gestao/clientes?abrir=${d.client.id}`)}
             className="h-9 rounded-lg border border-white/[0.1] text-xs flex items-center justify-center gap-1.5 hover:border-emerald-500/50 hover:text-emerald-300"><UserRound className="h-3.5 w-3.5" /> Abrir ficha</button>

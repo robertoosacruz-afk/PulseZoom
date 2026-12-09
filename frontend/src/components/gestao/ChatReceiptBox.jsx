@@ -11,7 +11,7 @@ export function ChatReceiptBox({ paid, onClose }) {
   const send = async () => {
     setBusy(true);
     try {
-      const r = await api.post(`/gestao/receivables/${paid.id}/send-receipt`, { message: text });
+      const r = await api.post(`/gestao/receivables/${paid.id}/send-receipt`, { message: text, conversation_id: paid.conversationId || "" });
       if (r.data.delivery === "failed") toast.error("Recibo gerado, mas o WhatsApp não enviou. Confira a conexão.");
       else toast.success("Recibo enviado no chat");
       onClose();

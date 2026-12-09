@@ -8,7 +8,7 @@ import { ChatReceiptBox } from "@/components/gestao/ChatReceiptBox";
 const PERIOD = (plan = "") => { const n = plan.toLowerCase(); return n.includes("anual") ? 12 : n.includes("semestr") ? 6 : n.includes("trimestr") ? 3 : n.includes("bimestr") ? 2 : 1; };
 
 // Plan + due date inside the chat's Gestão card, with a one-tap "dar baixa" on the open monthly charge.
-export function ChatPlanBox({ client, charge, onPaid }) {
+export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
   const p = client.plan || {};
   const [methods, setMethods] = useState([]);
   const [method, setMethod] = useState("");
@@ -26,7 +26,7 @@ export function ChatPlanBox({ client, charge, onPaid }) {
       const [y, mo] = addMonths(charge.due_date, PERIOD(p.plan)).split("-").map(Number);
       const day = Math.min(p.due_day || Number(charge.due_date.slice(8)), new Date(y, mo, 0).getDate());
       const next = fmtDate(`${y}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
-      setPaid({ id: charge.id, message: `Olá, ${client.name.split(" ")[0]}! Recebemos seu pagamento de ${brl(charge.amount_cents)}${p.plan ? ` referente ao plano ${p.plan}` : ""}. Obrigado!\nPróximo vencimento: ${next}.\nSegue o recibo.` });
+      setPaid({ id: charge.id, conversationId, message: `Olá, ${client.name.split(" ")[0]}! Recebemos seu pagamento de ${brl(charge.amount_cents)}${p.plan ? ` referente ao plano ${p.plan}` : ""}. Obrigado!\nPróximo vencimento: ${next}.\nSegue o recibo.` });
       onPaid();
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível dar baixa"); }
     finally { setBusy(false); }

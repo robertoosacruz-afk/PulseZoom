@@ -337,3 +337,18 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - salvar uma ficha aberta antes de uma baixa não volta o vencimento para uma data já paga;
   - ao trocar o cliente num número compartilhado, os botões ficam bloqueados até os dados carregarem e o nome completo aparece;
   - reimportar a mesma data mantém o dia fixo.
+
+## 2026-12-09: Dia fixo na assinatura, cobrança pelo filtro, recibo da baixa
+- Assinatura: subscription.due_day guarda o dia de vencimento. Nas vendas antigas vale o dia da 1ª parcela. As renovações mantêm esse dia.
+- Cobrar pelo filtro (BulkChargeDialog):
+  - POST /gestao/charge-bulk/preview e /gestao/charge-bulk, GET /gestao/charge-bulk/{id} e POST .../stop;
+  - envia em segundo plano, uma mensagem a cada 4–8 segundos, e cada cliente recebe no máximo uma por dia (bulk_charged_on);
+  - se o envio falhar, o cliente pode ser cobrado de novo no mesmo dia;
+  - quem pagou durante o envio fica de fora (o vencimento mudou);
+  - variáveis da mensagem: {nome} {valor} {vencimento} {plano} {servidor} {pix} {empresa}.
+- Recibo da baixa: POST /gestao/receivables/{rid}/send-receipt {message, conversation_id} gera o PDF do pagamento (build_payment_pdf) e envia na conversa aberta. No chat, depois de "Dar baixa", aparece a mensagem para editar antes de enviar.
+- Pendências apontadas pelo teste:
+  - o envio em massa conta mensagens enfileiradas como enviadas;
+  - parar o envio não cancela as mensagens já enfileiradas;
+  - o andamento do envio se perde ao recarregar a página;
+  - clientes só com o telefone secundário ficam fora do envio em massa.

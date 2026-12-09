@@ -1997,6 +1997,7 @@ async def gestao_send_quote(qid: str, user=Depends(approved_user)):
 
 class GMessageIn(BaseModel):
     message: str = Field("", max_length=2000)
+    conversation_id: str = Field("", max_length=64)
 
 
 @api.post("/gestao/receivables/{rid}/send-receipt")
@@ -2008,7 +2009,8 @@ async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(a
     client = await db.gestao_clients.find_one({"_id": rec["client_id"]}) or {"name": rec.get("client_name", "Cliente")}
     nxt = await db.gestao_receivables.find_one({"client_id": rec["client_id"], "status": "open", **(
         {"plan_client_id": rec["plan_client_id"]} if rec.get("plan_client_id") else {"sale_id": rec.get("sale_id")})}, sort=[("due_date", 1)])
-    conv = await _gestao_conv(client, user)
+    # from the chat: answer in the conversation where the payment was registered
+    conv = (await db.conversations.find_one({"_id": body.conversation_id}) if body.conversation_id else None) or await _gestao_conv(client, user)
     data = await run_in_threadpool(gestao_docs.build_payment_pdf, rec, client, _company(), (nxt or {}).get("due_date"))
     att = await save_file(data, f"recibo-pagamento-{rec.get('paid_date', '')}.pdf", "application/pdf", uploaded_by=str(user["_id"]))
     caption = body.message.strip() or f"Olá, {client['name'].split()[0]}! Recebemos seu pagamento de {gestao_docs.brl(rec['amount_cents'])}. Segue o recibo."
@@ -2048,19 +2050,23 @@ async def gestao_bulk_preview(body: GBulkIn, user=Depends(approved_user)):
             "sample": sample and {"client": sample["name"], "text": gestao_docs.charge_text(body.message, sample, _amount(sample, charges), _company())}}
 
 
-async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], message: str, user: dict) -> None:
+async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], message: str, user: dict, dues: dict[str, str | None]) -> None:
     t = gestao.today()
     for cid in ids:
         if (await db.gestao_bulk.find_one({"_id": job_id}, {"status": 1}) or {}).get("status") == "stopped":
             return
         # each client gets at most one bulk charge a day, even if the button is pressed twice
-        c = await db.gestao_clients.find_one_and_update({"_id": cid, "bulk_charged_on": {"$ne": t}}, {"$set": {"bulk_charged_on": t}})
+        # skipped if the client paid/changed since the send started (due date moved) or was cancelled
+        c = await db.gestao_clients.find_one_and_update({"_id": cid, "bulk_charged_on": {"$ne": t}, "status": {"$ne": "cancelled"},
+                                                         "plan.due_date": dues.get(cid)}, {"$set": {"bulk_charged_on": t}})
         key = "skipped"
         if c:
             try:
                 conv = await _gestao_conv(c, user)
                 msg = await _deliver_text(conv, user, gestao_docs.charge_text(message, c, _amount(c, charges), _company()), {}, {})
                 key = "failed" if msg["delivery"] == "failed" else "sent"
+                if key == "failed":  # allow another try today once WhatsApp is back
+                    await db.gestao_clients.update_one({"_id": cid}, {"$unset": {"bulk_charged_on": ""}})
             except Exception:
                 log.exception("bulk charge %s", cid)
                 await db.gestao_clients.update_one({"_id": cid}, {"$unset": {"bulk_charged_on": ""}})
@@ -2080,12 +2086,13 @@ async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
     targets, charges, no_phone = await _bulk_targets(body)
     t = gestao.today()
     ids = [c["_id"] for c in targets if c.get("bulk_charged_on") != t]
+    dues = {c["_id"]: (c.get("plan") or {}).get("due_date") for c in targets}
     if not ids:
         raise HTTPException(400, "Nenhum cliente para cobrar neste filtro (sem telefone ou já cobrados hoje)")
     job = {"_id": new_id(), "status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0,
            "no_phone": no_phone, "created_at": now_iso(), "by": str(user["_id"])}
     await db.gestao_bulk.insert_one(job)
-    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user))
+    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user, dues))
     BULK_TASKS.add(task)
     task.add_done_callback(BULK_TASKS.discard)
     return {"id": job["_id"], "total": len(ids), "no_phone": no_phone}
