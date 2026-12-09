@@ -26,7 +26,8 @@ def _cell(v) -> str:
         return v.isoformat()
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
-    return str(v).strip()
+    s = str(v).strip()
+    return s[1:].strip() if s.startswith("'") else s  # Excel's "keep as text" apostrophe
 
 
 def _table(rows: list[list]) -> dict:
@@ -183,6 +184,9 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
     existing = await find_client({"document": r.get("document"), "phone": r.get("phone")})
     if existing:
         existing = await db.gestao_clients.find_one({"_id": existing["_id"]})
+    same_doc = existing and client_keys(r.get("document"), "")["doc_key"] and existing.get("doc_key") == client_keys(r.get("document"), "")["doc_key"]
+    if existing and not same_doc and norm(existing.get("name", "")) != norm(name):
+        existing = None  # same phone, different person (family sharing a number): keep both
     if existing:  # user's choice: the backup updates existing clients (empty cells don't erase data)
         patch = {k: v for k, v in fields.items() if v}
         patch.update({f"address.{k}": v for k, v in addr.items() if v})

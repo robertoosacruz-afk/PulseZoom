@@ -309,3 +309,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Novo GET /api/gestao/profit?month=YYYY-MM com vendido, custo, lucro bruto, despesas, lucro real e lucro por venda.
 - Na tela "Despesas e lucro" há 5 cartões e a lista "Lucro por venda" (com %). Há aviso quando algum produto está sem custo.
 - Em Vendas, cada venda mostra o lucro. Em Produtos, a margem aparece com uma casa decimal.
+
+## 2026-12-08: Importação da planilha de clientes do usuário (1.445 linhas)
+- Testada no preview: 1.443 clientes criados e 2 mesclados (eram a mesma pessoa repetida).
+- Correção: quando o telefone é o mesmo mas o nome é diferente (família no mesmo número) e não há CPF igual, o cliente entra como novo em vez de sobrescrever o outro.
+- Correção: o apóstrofo do Excel ("'+55…") é removido das células.
