@@ -211,6 +211,8 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
         patch = {k: v for k, v in fields.items() if v}
         patch.update({f"address.{k}": v for k, v in addr.items() if v})
         patch.update({f"plan.{k}": v for k, v in plan.items() if v not in (None, "")})
+        if plan["due_date"] and plan["due_date"] == (existing.get("plan") or {}).get("due_date"):
+            patch.pop("plan.due_day", None)  # same date again: keep the fixed billing day already stored
         patch.update({f"info.{k}": v for k, v in info.items() if v not in (None, "")})
         if plan["value_cents"] and plan["due_date"] and "billing" not in (existing.get("plan") or {}):
             patch["plan.billing"] = True  # never re-enables billing the owner switched off

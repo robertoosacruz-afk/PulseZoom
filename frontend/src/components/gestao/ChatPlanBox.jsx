@@ -11,7 +11,7 @@ export function ChatPlanBox({ client, charge, onPaid }) {
   const [method, setMethod] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.get("/gestao/payment-methods").then((r) => setMethods(r.data)).catch(() => {}); }, []);
-  useEffect(() => { setMethod(p.payment_method || "PIX"); }, [p.payment_method, charge?.id]);
+  useEffect(() => { setMethod(["Assinatura", "Parcelamento"].includes(p.payment_method) ? "PIX" : p.payment_method || "PIX"); }, [p.payment_method, charge?.id]);
   if (!p.plan && !p.server && !charge) return null;
   const late = charge && charge.due_date < todayISO();
   const pay = async () => {
@@ -31,7 +31,7 @@ export function ChatPlanBox({ client, charge, onPaid }) {
         <div className="mt-2 flex items-center gap-1.5">
           <select data-testid="chat-gestao-pay-method" value={method} onChange={(e) => setMethod(e.target.value)}
             className="h-8 flex-1 min-w-0 rounded-md bg-[#0B0E14] border border-white/[0.08] px-1.5 text-[11px]">
-            {[...new Set([method, ...methods])].filter(Boolean).map((m) => <option key={m} value={m}>{m}</option>)}
+            {[...new Set([method, ...methods])].filter((m) => m && !["Assinatura", "Parcelamento"].includes(m)).map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
           <button type="button" data-testid="chat-gestao-pay" disabled={busy} onClick={pay}
             className={`h-8 shrink-0 rounded-md px-2.5 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 ${late ? "bg-rose-500 text-white hover:bg-rose-400" : "bg-emerald-500 text-emerald-950 hover:bg-emerald-400"}`}>

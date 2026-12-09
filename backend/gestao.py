@@ -289,6 +289,9 @@ def router(approved_user) -> APIRouter:
         from gestao_import import client_keys
         from gestao_plan import sync_plan_charge
         old = c.get("plan") or {}
+        if body.plan.due_date and old.get("due_date") and body.plan.due_date != old["due_date"] and await db.gestao_receivables.find_one(
+                {"plan_client_id": cid, "status": "paid", "due_date": body.plan.due_date}, {"_id": 1}):
+            body.plan.due_date = old["due_date"]  # form opened before a payment moved the due date: keep the newer one
         # the billing day only changes when the owner picks a new due date
         body.plan.due_day = (old.get("due_day") if body.plan.due_date == old.get("due_date") and old.get("due_day") else None) or (
             int(body.plan.due_date[8:]) if body.plan.due_date else None)

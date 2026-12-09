@@ -11,10 +11,11 @@ export function GestaoChatCard({ phone }) {
   const [d, setD] = useState(null);
   const [pick, setPick] = useState("");
   const [tick, setTick] = useState(0);
+  const [switching, setSwitching] = useState(false);
   const navigate = useNavigate();
   useEffect(() => {
     let live = true;
-    if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => live && setD(r.data)).catch(() => {});
+    if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => { if (live) { setD(r.data); setSwitching(false); } }).catch(() => {});
     return () => { live = false; };
   }, [phone, pick, tick]);
   useEffect(() => { setD(null); setPick(""); }, [phone]);
@@ -34,8 +35,8 @@ export function GestaoChatCard({ phone }) {
           <div data-testid="chat-gestao-matches" className="mt-1.5 flex flex-wrap gap-1">
             <span className="text-[10px] text-slate-500 w-full">Este número é de {d.matches.length} clientes:</span>
             {d.matches.map((m) => (
-              <button key={m.id} type="button" data-testid={`chat-gestao-match-${m.id}`} onClick={() => setPick(m.id)}
-                className={`rounded-full border px-2 py-0.5 text-[10px] ${m.id === d.client.id ? "border-emerald-500 text-emerald-300" : "border-white/[0.1] text-slate-400 hover:text-slate-200"}`}>{m.name.split(" ")[0]}</button>
+              <button key={m.id} type="button" data-testid={`chat-gestao-match-${m.id}`} onClick={() => { if (m.id !== d.client.id) { setSwitching(true); setPick(m.id); } }}
+                className={`rounded-full border px-2 py-0.5 text-[10px] ${m.id === d.client.id ? "border-emerald-500 text-emerald-300" : "border-white/[0.1] text-slate-400 hover:text-slate-200"}`}>{m.name}</button>
             ))}
           </div>
         )}
@@ -45,6 +46,7 @@ export function GestaoChatCard({ phone }) {
           <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-overdue" className="text-sm font-bold text-rose-300 tabular-nums">{brl(d.overdue_cents)}</p><p className="text-[10px] text-slate-500">vencido</p></div>
           <div className="rounded-lg bg-white/[0.03] p-2"><p className="text-sm font-bold tabular-nums">{d.sales_count}</p><p className="text-[10px] text-slate-500">compras</p></div>
         </div>
+        <div data-testid="chat-gestao-body" className={switching ? "pointer-events-none opacity-40" : ""}>
         <ChatPlanBox client={d.client} charge={d.plan_charge} onPaid={() => setTick((n) => n + 1)} />
         <div className="grid grid-cols-2 gap-2 mt-3">
           <button type="button" data-testid="chat-gestao-open-client" onClick={() => navigate(`/gestao/clientes?abrir=${d.client.id}`)}
@@ -72,6 +74,7 @@ export function GestaoChatCard({ phone }) {
             ))}
           </div>
         )}
+        </div>
       </PopoverContent>
     </Popover>
   );

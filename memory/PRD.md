@@ -327,3 +327,13 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Desligar a cobrança, cancelar ou excluir o cliente cancela a mensalidade em aberto.
   - A importação só cria cobrança para vencimentos de hoje em diante e nunca religa uma cobrança que o dono desligou.
 - by-phone procura também no phone2_key. Quando várias pessoas dividem o número, o cartão do chat permite escolher o cliente (matches).
+
+## 2026-12-09: Filtros, renovação no chat, vencimento fixo, aviso de aplicativo
+- GET /gestao/clients?plan=&server=&due=today|week|overdue, usado pelo ClientFilters.
+- Cartão do chat (ChatPlanBox): mostra plano e vencimento e tem "Dar baixa" na mensalidade em aberto (sem as formas Assinatura e Parcelamento).
+- plan.due_day guarda o dia de vencimento; add_months(iso, n, day) mantém esse dia (31 → 28/02 → 31/03). O backfill preenche o due_day dos clientes que já existiam.
+- GET /gestao/app-alerts: aplicativos que vencem em até 3 dias ou venceram nos últimos 30. Aparece como painel "Aplicativos vencendo" no início da Gestão e é visto só pela loja.
+- Correções:
+  - salvar uma ficha aberta antes de uma baixa não volta o vencimento para uma data já paga;
+  - ao trocar o cliente num número compartilhado, os botões ficam bloqueados até os dados carregarem e o nome completo aparece;
+  - reimportar a mesma data mantém o dia fixo.
