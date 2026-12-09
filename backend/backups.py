@@ -2,10 +2,10 @@
 import asyncio
 import gzip
 import hmac
-import io
 import json
 import logging
 import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
@@ -32,30 +32,28 @@ def backup_out(d: dict) -> dict:
     return out
 
 
-def _dump(docs_by_col: dict) -> bytes:
-    buf = io.BytesIO()
-    with gzip.GzipFile(fileobj=buf, mode="wb") as gz:
-        gz.write((json.dumps({"type": "header", "app": "pulsezoom", "version": 1, "created_at": now_iso()}) + "\n").encode())
-        for col, docs in docs_by_col.items():
-            for d in docs:
-                gz.write((json.dumps({"c": col, "d": d}, default=str, ensure_ascii=False) + "\n").encode())
-    return buf.getvalue()
-
-
 async def run_backup(backup_id: str) -> None:
     try:
-        docs = {c: await db[c].find({}).to_list(None) for c in COLLECTIONS}
-        data = await asyncio.to_thread(_dump, docs)
+        counts: dict[str, int] = {}
+        with tempfile.TemporaryFile() as tmp:  # streamed to a compressed temp file so big collections don't fill memory
+            with gzip.GzipFile(fileobj=tmp, mode="wb") as gz:
+                gz.write((json.dumps({"type": "header", "app": "pulsezoom", "version": 1, "created_at": now_iso()}) + "\n").encode())
+                for c in COLLECTIONS:
+                    counts[c] = 0
+                    async for d in db[c].find({}):
+                        gz.write((json.dumps({"c": c, "d": d}, default=str, ensure_ascii=False) + "\n").encode())
+                        counts[c] += 1
+            tmp.seek(0)
+            data = tmp.read()
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
         path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
         await asyncio.to_thread(_put, path, data, "application/gzip")
-        counts = {c: len(v) for c, v in docs.items()}
         await db.backups.update_one({"_id": backup_id}, {"$set": {
             "status": "done", "path": path, "size": len(data), "counts": counts, "finished_at": now_iso()}})
         log.info("conversation backup %s done: %s", backup_id, counts)
-        old = await db.backups.find({"kind": "auto", "status": "done"}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
-        if old:
-            await db.backups.delete_many({"_id": {"$in": [o["_id"] for o in old]}})
+        old = await db.backups.find({"kind": "auto", "status": "done", "retired": {"$ne": True}}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
+        if old:  # older automatic backups leave the list (soft-retired)
+            await db.backups.update_many({"_id": {"$in": [o["_id"] for o in old]}}, {"$set": {"retired": True, "retired_at": now_iso()}})
     except Exception as e:
         log.exception("conversation backup failed")
         await db.backups.update_one({"_id": backup_id}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
@@ -103,7 +101,7 @@ async def restore(docs_by_col: dict) -> dict:
 
 @router.get("")
 async def list_backups():
-    docs = await db.backups.find({}).sort("created_at", -1).to_list(100)
+    docs = await db.backups.find({"retired": {"$ne": True}}).sort("created_at", -1).to_list(100)
     return [backup_out(d) for d in docs]
 
 

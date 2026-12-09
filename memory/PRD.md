@@ -364,3 +364,12 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Excluir cliente cancela todas as parcelas em aberto dele (do plano e importadas).
 - O índice único de mensalidade em aberto cancela as cópias duplicadas antes de ser criado, para não dar erro 500.
 - Mantido de propósito: o aviso de vencidas sai todo dia até pagar (escolha do usuário).
+
+## 2026-12-09: Verificação de prontidão para deploy (sem bloqueios)
+- Conversas duplicadas não são mais apagadas. core.retire_conversation as aposenta (merged_into, sem jid nem phone_key, resolvida) e _list_query e as métricas filtram merged_into None.
+- Backups automáticos antigos são aposentados (retired) em vez de apagados.
+- wa_outbox e wa_commands sem TTL: o índice antigo finished_ttl é removido na inicialização.
+- Backup diário: grava em streaming num arquivo gzip temporário, sem carregar tudo na memória.
+- /metrics/overview: tempo da primeira resposta calculado numa única agregação.
+- CORS: aceita também https://*.emergent.host.
+- .gitignore: tiradas as linhas de .env (test_credentials continua ignorado). O valor de WA_SESSION_DB foi posto entre aspas.

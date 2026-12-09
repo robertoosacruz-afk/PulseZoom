@@ -29,7 +29,7 @@ from neonize.utils.enum import MediaType
 
 from automation import Inbound, apply_remote_change, apply_remote_reaction, save_caller_contact, get_settings, ingest_customer_message, store_system_message, release_outage_claim
 from contacts import import_entries
-from core import db, now_iso, phone_key
+from core import db, now_iso, phone_key, retire_conversation
 from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
 
@@ -457,7 +457,7 @@ class WhatsAppBridge:
         if other:  # the customer already had a chat under the real number: fold this one into it
             await db.messages.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"]}})
             await db.wa_outbox.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"], "jid": jid}})
-            await db.conversations.delete_one({"_id": conv["_id"]})
+            await retire_conversation(conv["_id"], other["_id"])
             job["conversation_id"] = other["_id"]
             await notify(conv["_id"])
         else:

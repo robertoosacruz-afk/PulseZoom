@@ -31,3 +31,9 @@ def phone_key(raw: str | None) -> str | None:
     if digits.startswith("55") and len(digits) == 13 and digits[4] == "9":
         digits = digits[:4] + digits[5:]
     return digits
+
+
+async def retire_conversation(conv_id: str, into: str) -> None:
+    """Soft-delete a conversation folded into another: kept for history, hidden from lists and JID/phone lookups."""
+    await db.conversations.update_one({"_id": conv_id}, {"$set": {
+        "merged_into": into, "merged_at": now_iso(), "customer_jid": None, "phone_key": None, "status": "resolved", "assigned_to": None, "unread": 0}})

@@ -28,7 +28,7 @@ from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from zoneinfo import ZoneInfo
 
-from core import client, db, now_iso, new_id, phone_key
+from core import client, db, now_iso, new_id, phone_key, retire_conversation
 from contacts import router as contacts_router
 from servers import router as servers_router
 from links import router as links_router
@@ -521,7 +521,7 @@ def msg_out(doc: dict) -> dict:
 
 
 def _list_query(status: Optional[str], assigned: Optional[str], search: Optional[str], user: dict) -> dict:
-    q: dict = {}
+    q: dict = {"merged_into": None}
     if status and status != "all":
         q["status"] = status
     q["is_group"] = True if assigned == "groups" else {"$ne": True}
@@ -1671,17 +1671,22 @@ def _pending_by_agent(convs: list[dict]) -> list[dict]:
     return sorted(rows.values(), key=lambda r: -r["count"])
 
 
-async def _first_response_seconds(conv_id: str) -> float | None:
-    ms = await db.messages.find({"conversation_id": conv_id}).sort("created_at", 1).to_list(50)
-    first_cust = next((m for m in ms if m["author"] == "customer"), None)
-    first_att = next((m for m in ms if m["author"] == "attendant"), None)
-    if not (first_cust and first_att):
-        return None
-    try:
-        secs = (datetime.fromisoformat(first_att["created_at"]) - datetime.fromisoformat(first_cust["created_at"])).total_seconds()
-    except (TypeError, ValueError):
-        return None
-    return secs if secs > 0 else None
+async def _first_response_all(conv_ids: list[str]) -> list[float]:
+    """First attendant reply delay per conversation, in one aggregation instead of one query per conversation."""
+    first: dict[str, dict[str, str]] = {}
+    async for r in db.messages.aggregate([
+            {"$match": {"conversation_id": {"$in": conv_ids}, "author": {"$in": ["customer", "attendant"]}}},
+            {"$group": {"_id": {"c": "$conversation_id", "a": "$author"}, "t": {"$min": "$created_at"}}}]):
+        first.setdefault(r["_id"]["c"], {})[r["_id"]["a"]] = r["t"]
+    out = []
+    for f in first.values():
+        try:
+            secs = (datetime.fromisoformat(f["attendant"]) - datetime.fromisoformat(f["customer"])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if secs > 0:
+            out.append(secs)
+    return out
 
 
 def _peak_hours(convs: list[dict]) -> list[dict]:
@@ -1696,8 +1701,8 @@ def _peak_hours(convs: list[dict]) -> list[dict]:
 
 @api.get("/metrics/overview")
 async def metrics(user=Depends(approved_user)):
-    convs = await db.conversations.find({"is_group": {"$ne": True}}).to_list(1000)
-    firsts = [s for s in [await _first_response_seconds(c["_id"]) for c in convs] if s]
+    convs = await db.conversations.find({"is_group": {"$ne": True}, "merged_into": None}).to_list(1000)
+    firsts = await _first_response_all([c["_id"] for c in convs])
     by_agent = Counter(c.get("assigned_to_name") or "Não atribuído" for c in convs)
     return {
         **_status_counts(convs),
@@ -1802,9 +1807,8 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("name", ASCENDING)], name="name"),
         IndexModel([("client_type", ASCENDING)], name="client_type"),
     ],
-    # finished queue items are removed after 7 days (TTL on a BSON date field)
-    "wa_outbox": [IndexModel([("finished_at", ASCENDING)], name="finished_ttl", expireAfterSeconds=7 * 86400)],
-    "wa_commands": [IndexModel([("finished_at", ASCENDING)], name="finished_ttl", expireAfterSeconds=7 * 86400)],
+    "wa_outbox": [IndexModel([("finished_at", ASCENDING)], name="finished_at")],
+    "wa_commands": [IndexModel([("finished_at", ASCENDING)], name="finished_at")],
 }
 
 
@@ -1836,7 +1840,8 @@ async def merge_duplicate_conversations():
             "assigned_to": keep.get("assigned_to") or next((c["assigned_to"] for c in rest if c.get("assigned_to")), None),
             "assigned_to_name": keep.get("assigned_to_name") or next((c.get("assigned_to_name") for c in rest if c.get("assigned_to")), None),
         }})
-        await db.conversations.delete_many({"_id": {"$in": ids}})
+        for i in ids:
+            await retire_conversation(i, keep["_id"])
         log.info("merged %d duplicate conversations for %s", len(ids), g["_id"])
 
 
@@ -1853,7 +1858,7 @@ async def repair_misbuilt_jids():
         if other:
             await db.messages.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"]}})
             await db.wa_outbox.update_many({"conversation_id": conv["_id"]}, {"$set": {"conversation_id": other["_id"], "jid": jid}})
-            await db.conversations.delete_one({"_id": conv["_id"]})
+            await retire_conversation(conv["_id"], other["_id"])
         else:
             await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"customer_jid": jid}})
         log.info("repaired customer_jid %s -> %s", conv["customer_jid"], jid)
@@ -1868,6 +1873,12 @@ async def ensure_indexes():
             await db.conversations.drop_index("customer_jid")
     except Exception as e:
         log.error("conversation dedupe: %s", e)
+    for col in ("wa_outbox", "wa_commands"):  # finished queue items are now kept (the old index auto-expired them)
+        try:
+            if "finished_ttl" in await db[col].index_information():
+                await db[col].drop_index("finished_ttl")
+        except Exception as e:
+            log.error("index %s.finished_ttl: %s", col, e)
     for col, models in INDEXES.items():
         for m in models:
             try:
@@ -2266,6 +2277,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=[o.strip() for o in [FRONTEND_URL, *os.environ.get("CORS_ORIGINS", "").split(",")] if o.strip() and o.strip() != "*"],
+    allow_origin_regex=r"https://.*\.emergent\.host",
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["*"],
