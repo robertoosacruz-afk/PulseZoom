@@ -30,6 +30,7 @@ const nav = [
 
 import { WaReconnectBanner } from "@/components/WaReconnectBanner";
 import { OutageBanner } from "@/components/OutageBanner";
+import { WaitAlertWatcher } from "@/components/WaitAlertWatcher";
 
 export default function AppShell({ children }) {
   const { canInstall, install } = useInstallPrompt();
@@ -115,6 +116,7 @@ export default function AppShell({ children }) {
         </div>
       </aside>
       <SignatureDialog open={sigOpen} onOpenChange={setSigOpen} />
+      <WaitAlertWatcher />
       {mode === "local" && <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />}
       {mode === "local" && user?.role === "admin" && <WhatsNew />}
 

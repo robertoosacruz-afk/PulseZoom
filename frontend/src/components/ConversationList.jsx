@@ -62,6 +62,15 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
   const [sound, setSound] = useState(() => localStorage.getItem("pz-sound") !== "off");
   const toggleSound = () => { const v = !sound; setSound(v); localStorage.setItem("pz-sound", v ? "on" : "off"); if (v) playNewMessageSound(); };
   const debounce = useRef(null);
+  const [wait, setWait] = useState({ enabled: false, minutes: 5 });
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const on = (e) => { setWait(e.detail); setNow(Date.now()); };
+    window.addEventListener("pz-waiting", on);
+    const t = setInterval(() => setNow(Date.now()), 15000);
+    return () => { window.removeEventListener("pz-waiting", on); clearInterval(t); };
+  }, []);
+  const lateMin = (c) => (wait.enabled && c.waiting_since && c.status !== "resolved" && !c.is_group ? Math.floor((now - new Date(c.waiting_since)) / 60000) : -1);
   useLiveEvents((ev) => {
     if (ev.kind === "presence") return;
     if (ev.kind === "message" && ev.author === "customer" && sound) playNewMessageSound();
@@ -144,9 +153,9 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
             {due ? "Nenhum cliente nesse filtro de vencimento." : "Nenhuma conversa neste filtro."}
           </div>
         )}
-        {convs.map((c) => (
-          <button key={c.id} data-testid={`conv-item-${c.id}`} onClick={() => onSelect(c.id)}
-            className={`w-full text-left px-4 py-3 border-b border-white/[0.04] transition flex gap-3 ${activeId === c.id ? "bg-emerald-500/10 border-l-2 border-l-emerald-500" : "hover:bg-white/[0.03]"}`}>
+        {convs.map((c) => { const late = lateMin(c) >= wait.minutes; return (
+          <button key={c.id} data-testid={`conv-item-${c.id}`} data-late={late ? "true" : "false"} onClick={() => onSelect(c.id)}
+            className={`w-full text-left px-4 py-3 border-b border-white/[0.04] transition flex gap-3 ${late ? "bg-rose-500/[0.12] border-l-2 border-l-rose-500" : ""} ${activeId === c.id ? "bg-emerald-500/10 border-l-2 border-l-emerald-500" : late ? "" : "hover:bg-white/[0.03]"}`}>
             <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={avatarSrc(c.customer_avatar)} className="object-cover" />
               <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{initials(c.customer_name)}</AvatarFallback>
@@ -162,12 +171,13 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
                 <Badge variant="outline" className={`text-[10px] py-0 px-1.5 h-4 rounded ${STATUS_STYLES[c.status]}`}>{STATUS_LABELS[c.status]}</Badge>
                 <DueDateBadge billing={c.billing} compact testId={`conv-due-${c.id}`} />
                 {c.assigned_to_name && <span className="text-[10px] text-slate-500">· {c.assigned_to_name}</span>}
-                {c.status !== "resolved" && c.status !== "pending" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
+                {late ? <span data-testid={`conv-late-${c.id}`} className="text-[10px] font-semibold text-rose-300 animate-pulse">· esperando há {lateMin(c)} min</span>
+                  : c.status !== "resolved" && c.status !== "pending" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
                 {c.unread > 0 && c.status !== "resolved" && <span className="ml-auto text-[10px] bg-emerald-500 text-emerald-950 font-bold rounded-full h-4 min-w-4 px-1 grid place-items-center">{c.unread}</span>}
               </div>
             </div>
           </button>
-        ))}
+        ); })}
       </div>
     </div>
   );

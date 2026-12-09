@@ -43,6 +43,7 @@ import gestao
 import gestao_extra
 import gestao_import
 import gestao_docs
+from response_time import end_wait, response_report
 import hmac
 from fastapi import BackgroundTasks
 from gestao_docs import build_pdf, due_by_client, get_gsettings, kind_of, reminder_text
@@ -867,6 +868,8 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
             update["assigned_to"] = str(user["_id"])
             update["assigned_to_name"] = user.get("name") or user.get("email")
     await db.conversations.update_one({"_id": conv["_id"]}, {"$set": update})
+    if author == "attendant" and not conv.get("is_group"):
+        await end_wait(conv["_id"], str(user["_id"]), user.get("name") or user.get("email"))
     await notify(conv["_id"], "message", author)
     return msg_out(doc)
 
@@ -1467,7 +1470,19 @@ async def send_back_notices(started_at: str, text: str) -> None:
             at += timedelta(seconds=random.uniform(2, 4))
 
 
+class GreetingSettings(BaseModel):
+    enabled: bool = False
+    message: str = Field("Oi! Já vamos te atender.", max_length=1000)
+
+
+class WaitAlertSettings(BaseModel):
+    enabled: bool = True
+    minutes: int = Field(5, ge=1, le=240)
+
+
 class SettingsIn(BaseModel):
+    greeting: GreetingSettings = Field(default_factory=GreetingSettings)
+    wait_alert: WaitAlertSettings = Field(default_factory=WaitAlertSettings)
     distribution: DistributionSettings
     business_hours: BusinessHours
     calls: CallSettings
@@ -1699,6 +1714,25 @@ def _peak_hours(convs: list[dict]) -> list[dict]:
     return [{"hour": f"{h:02d}h", "count": n} for h, n in enumerate(buckets)]
 
 
+@api.get("/inbox/waiting")
+async def waiting_conversations(user=Depends(approved_user)):
+    """Chats whose customer has waited longer than the alert limit (red + sound for the team)."""
+    wa = (await get_settings())["wait_alert"]
+    if not wa.get("enabled"):
+        return {"minutes": wa.get("minutes", 5), "enabled": False, "items": []}
+    limit = (datetime.now(timezone.utc) - timedelta(minutes=wa["minutes"])).isoformat()
+    docs = await db.conversations.find({"waiting_since": {"$ne": None, "$lte": limit}, "status": {"$ne": "resolved"}, "merged_into": None,
+                                        "is_group": {"$ne": True}}, {"customer_name": 1, "waiting_since": 1, "assigned_to_name": 1}).sort("waiting_since", 1).to_list(200)
+    return {"minutes": wa["minutes"], "enabled": True, "items": [{"id": d["_id"], "name": d.get("customer_name"), "waiting_since": d["waiting_since"],
+                                                                   "assigned_to_name": d.get("assigned_to_name")} for d in docs]}
+
+
+@api.get("/metrics/response")
+async def metrics_response(period: Literal["today", "week", "month"] = "today", user=Depends(approved_user)):
+    s = await get_settings()
+    return await response_report(period, ZoneInfo(s["business_hours"].get("timezone") or "America/Sao_Paulo"), s["wait_alert"]["minutes"])
+
+
 @api.get("/metrics/overview")
 async def metrics(user=Depends(approved_user)):
     convs = await db.conversations.find({"is_group": {"$ne": True}, "merged_into": None}).to_list(1000)
@@ -1807,6 +1841,7 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("name", ASCENDING)], name="name"),
         IndexModel([("client_type", ASCENDING)], name="client_type"),
     ],
+    "response_waits": [IndexModel([("conversation_id", ASCENDING), ("responded_at", ASCENDING)]), IndexModel([("started_at", DESCENDING)])],
     "wa_outbox": [IndexModel([("finished_at", ASCENDING)], name="finished_at")],
     "wa_commands": [IndexModel([("finished_at", ASCENDING)], name="finished_at")],
 }
@@ -1903,7 +1938,10 @@ async def autostart_whatsapp():
 @app.on_event("startup")
 async def startup():
     await gestao_import.backfill_keys()
-    await db.gestao_bulk.update_many({"status": "running"}, {"$set": {"status": "interrupted"}})  # a restart stops bulk sends
+    await db.gestao_bulk.update_many({"status": "running"}, {"$set": {"status": "interrupted"}})
+    # chats already waiting before response tracking existed start their timer from the last customer message
+    await db.conversations.update_many({"waiting_since": {"$exists": False}, "last_from": "customer", "status": {"$ne": "resolved"}, "is_group": {"$ne": True}},
+                                       [{"$set": {"waiting_since": "$last_message_at"}}])  # a restart stops bulk sends
     asyncio.create_task(ensure_indexes())
     asyncio.create_task(init_storage_bg())
     await branding.load_brand()

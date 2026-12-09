@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { BarChart2, Clock, CheckCircle2, Inbox, TrendingUp, ClipboardList, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import { ResponseTimeCard } from "@/components/ResponseTimeCard";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
 export default function Metrics() {
@@ -11,7 +12,7 @@ export default function Metrics() {
 
   const cards = [
     { label: "Total de Atendimentos", value: data.total, icon: Inbox, color: "text-cyan-400" },
-    { label: "Tempo Médio 1ª Resposta", value: `${data.avg_first_response_min} min`, icon: Clock, color: "text-amber-400" },
+    { label: "1ª Resposta (histórico)", value: `${data.avg_first_response_min} min`, icon: Clock, color: "text-amber-400" },
     { label: "Em Atendimento", value: data.in_progress, icon: TrendingUp, color: "text-fuchsia-400" },
     { label: "Pendências", value: data.pending, icon: ClipboardList, color: "text-orange-400" },
     { label: "Taxa de Resolução", value: `${data.resolution_rate}%`, icon: CheckCircle2, color: "text-emerald-400" },
@@ -35,6 +36,8 @@ export default function Metrics() {
             </div>
           ))}
         </div>
+
+        <ResponseTimeCard />
 
         <div className="mt-8 grid lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 bg-[#111622]/90 border border-white/[0.08] rounded-xl p-6">

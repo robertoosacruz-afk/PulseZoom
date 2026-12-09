@@ -74,3 +74,23 @@ export function playNewMessageSound() {
     });
   } catch {}
 }
+
+// Louder 3-beep alarm for customers waiting too long (different from the new-message chime).
+export function playWaitAlertSound() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t = audioCtx.currentTime;
+    [660, 660, 990].forEach((freq, i) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = "square";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t + i * 0.22);
+      g.gain.exponentialRampToValueAtTime(0.12, t + i * 0.22 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.22 + 0.18);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t + i * 0.22);
+      o.stop(t + i * 0.22 + 0.2);
+    });
+  } catch {}
+}

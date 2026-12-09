@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from response_time import end_wait, is_fresh_contact, start_wait
 from core import db, new_id, now_iso, phone_key
 from realtime import notify
 
@@ -34,6 +35,8 @@ DEFAULT_SETTINGS = {
             {"name": "Feriado", "message": "Olá! Hoje é feriado e a equipe está com atendimento reduzido. Sua mensagem foi recebida e responderemos assim que possível."},
         ],
     },
+    "greeting": {"enabled": False, "message": "Oi! Já vamos te atender."},
+    "wait_alert": {"enabled": True, "minutes": 5},
     "calls": {
         "block": True,
         "message": "Olá! Não atendemos ligações por aqui. Por favor, envie sua dúvida por mensagem que respondemos em instantes.",
@@ -231,7 +234,7 @@ async def _reply_ref(conv_id: str, msg: Inbound) -> dict | None:
     return {"id": None, "text": msg.quoted_text or "Mensagem", "author_name": None, "author": None}
 
 
-async def _store_message(conv: dict, msg: Inbound) -> None:
+async def _store_message(conv: dict, msg: Inbound) -> bool:
     created = now_iso()
     if msg.from_me:  # typed straight on the WhatsApp phone/app, outside Pulse Zoom
         author, author_name, extra = "attendant", "WhatsApp (celular)", {"delivery": "sent"}
@@ -248,6 +251,12 @@ async def _store_message(conv: dict, msg: Inbound) -> None:
     })
     await db.conversations.update_one(
         {"_id": conv["_id"]}, {"$set": {**patch, "last_message": _preview(msg), "last_message_at": created}, **inc})
+    if msg.is_group:
+        return False
+    if msg.from_me:
+        await end_wait(conv["_id"], None, "WhatsApp (celular)")
+        return False
+    return await start_wait(conv, created)
 
 
 async def _outage_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:
@@ -264,11 +273,14 @@ async def _outage_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | N
     return out["message"]
 
 
-async def _auto_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:
+async def _auto_reply_for(conv: dict, msg: Inbound, settings: dict, greet: bool = False) -> str | None:
     if settings["outage"].get("enabled"):
         return await _outage_reply_for(conv, msg, settings)
     bh = settings["business_hours"]
     if not (msg.allow_auto_reply and bh.get("enabled") and not is_open_now(bh)):
+        g = settings["greeting"]  # instant "we'll be right with you" on a fresh contact, during opening hours
+        if greet and msg.allow_auto_reply and g.get("enabled") and (g.get("message") or "").strip():
+            return g["message"].strip()
         return None
     last = conv.get("last_auto_reply_at")
     if last and datetime.fromisoformat(last) >= datetime.now(timezone.utc) - AUTO_REPLY_COOLDOWN:
@@ -283,13 +295,14 @@ async def ingest_customer_message(msg: Inbound) -> tuple[str, str | None]:
     if msg.wa_id and await db.messages.find_one({"wa_id": msg.wa_id}):
         return "", None
     conv = await _conversation_for(msg)
-    await _store_message(conv, msg)
+    fresh = is_fresh_contact(conv)
+    new_wait = await _store_message(conv, msg)
     auto_reply = None
     if not (msg.is_group or msg.from_me):
         settings = await get_settings()
         if not conv.get("assigned_to"):
             await auto_assign(conv["_id"], settings)
-        auto_reply = await _auto_reply_for(conv, msg, settings)
+        auto_reply = await _auto_reply_for(conv, msg, settings, greet=new_wait and fresh)
     await notify(conv["_id"], "message", "attendant" if msg.from_me else "customer")
     return conv["_id"], auto_reply
 

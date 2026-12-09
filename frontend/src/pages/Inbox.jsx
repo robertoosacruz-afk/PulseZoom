@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import ConversationList from "@/components/ConversationList";
 import ChatWorkspace from "@/components/ChatWorkspace";
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 export default function Inbox() {
   const location = useLocation();
   const [activeId, setActiveId] = useState(() => location.state?.open || null);
+  useEffect(() => { if (location.state?.open) setActiveId(location.state.open); }, [location.state]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [simOpen, setSimOpen] = useState(false);
   const [sim, setSim] = useState({ customer_name: "", customer_phone: "", text: "" });

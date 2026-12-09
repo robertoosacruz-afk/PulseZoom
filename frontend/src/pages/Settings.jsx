@@ -13,6 +13,7 @@ import { BackupCard } from "@/components/BackupCard";
 import { BrandCard } from "@/components/BrandCard";
 import { VersionCard } from "@/components/VersionCard";
 import { OutageReport } from "@/components/OutageReport";
+import { GreetingCard, WaitAlertCard } from "@/components/AttendSpeedCards";
 import { useAuth } from "@/context/AuthContext";
 
 const DAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -192,6 +193,7 @@ export default function Settings() {
   };
 
   const save = async () => {
+    if (s.greeting.enabled && !s.greeting.message.trim()) return toast.error("Escreva a mensagem da saudação.");
     if (!s.business_hours.message.trim() || !s.calls.message.trim() || !s.outage.message.trim() || !s.outage.back_message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
     if (s.business_hours.days.some((d) => d.open && d.start >= d.end)) return toast.error("O horário de início precisa ser antes do fim.");
     setSaving(true);
@@ -230,6 +232,8 @@ export default function Settings() {
         </div>
         <div className="mt-8 space-y-6">
           <OutageCard value={s.outage} onChange={(outage) => setS({ ...s, outage })} onToggle={toggleOutage} onPersist={persistOutage} />
+          <GreetingCard value={s.greeting} onChange={(greeting) => setS({ ...s, greeting })} />
+          <WaitAlertCard value={s.wait_alert} onChange={(wait_alert) => setS({ ...s, wait_alert })} />
           <DistributionCard value={s.distribution} onChange={(distribution) => setS({ ...s, distribution })} />
           <HoursCard value={s.business_hours} onChange={(business_hours) => setS({ ...s, business_hours })} />
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />
