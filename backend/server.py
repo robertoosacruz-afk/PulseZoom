@@ -868,7 +868,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
             update["assigned_to"] = str(user["_id"])
             update["assigned_to_name"] = user.get("name") or user.get("email")
     await db.conversations.update_one({"_id": conv["_id"]}, {"$set": update})
-    if author == "attendant" and not conv.get("is_group"):
+    if author == "attendant" and not conv.get("is_group") and doc.get("delivery") != "failed":  # a reply WhatsApp refused doesn't end the wait
         await end_wait(conv["_id"], str(user["_id"]), user.get("name") or user.get("email"))
     await notify(conv["_id"], "message", author)
     return msg_out(doc)
@@ -1827,6 +1827,7 @@ INDEXES: dict[str, list[IndexModel]] = {
                          partialFilterExpression={"clerk_id": {"$type": "string"}})],
     "conversations": [
         IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc"),
+        IndexModel([("waiting_since", ASCENDING)], name="waiting_since"),
         IndexModel([("customer_jid", ASCENDING)], name="customer_jid_unique", unique=True,
                    partialFilterExpression={"customer_jid": {"$type": "string"}}),
         IndexModel([("phone_key", ASCENDING)], name="phone_key"),

@@ -373,3 +373,16 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - /metrics/overview: tempo da primeira resposta calculado numa única agregação.
 - CORS: aceita também https://*.emergent.host.
 - .gitignore: tiradas as linhas de .env (test_credentials continua ignorado). O valor de WA_SESSION_DB foi posto entre aspas.
+
+## 2026-12-09: Velocidade de atendimento
+- Alerta de espera:
+  - conversations.waiting_since é preenchido na mensagem do cliente e limpo quando uma pessoa responde (end_wait no _deliver, menos quando a entrega falha, ou resposta pelo celular);
+  - GET /inbox/waiting devolve as conversas esperando além do limite;
+  - o WaitAlertWatcher (no AppShell) consulta a cada 20 segundos e toca o alarme com aviso "Abrir", e a conversa fica vermelha na lista;
+  - configurável em Configurações (wait_alert: enabled, minutes=5).
+- Saudação imediata: settings.greeting {enabled false, message}, enviada como mensagem automática no início de um contato (conversa nova, resolvida ou parada há 2 horas ou mais). Fora do horário vale a mensagem de horário. Não conta como atendimento.
+- Métrica por contato: coleção response_waits (uma por espera) e GET /metrics/response?period=today|week|month (semana desde segunda, mês desde o dia 1).
+  - Mostra média, quantidade, acima do limite, esperando agora e os números por atendente.
+  - O card aparece em Métricas.
+- O alarme destrava o áudio na primeira interação com a página.
+- Em aberto, apontado pelo teste: conversas que já tinham respostas antes desta versão não entram no histórico; o backup não inclui response_waits.

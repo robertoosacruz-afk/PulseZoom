@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Timer } from "lucide-react";
 import { api } from "@/lib/api";
 
-const PERIODS = [["today", "Hoje"], ["week", "7 dias"], ["month", "30 dias"]];
+const PERIODS = [["today", "Hoje"], ["week", "Semana"], ["month", "Mês"]];
 
 // Response time per customer contact, split by the attendant who answered.
 export function ResponseTimeCard() {

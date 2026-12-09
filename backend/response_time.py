@@ -44,11 +44,13 @@ async def end_wait(conv_id: str, responder_id: str | None, responder_name: str) 
     await db.response_waits.update_one({"_id": w["_id"]}, {"$set": {"seconds": secs}})
 
 
-PERIODS = {"today": 0, "week": 6, "month": 29}
-
-
 def period_start(period: str, tz) -> str:
-    local = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=PERIODS[period])
+    """Calendar periods in the shop's timezone: today, this week (from Monday), this month (from the 1st)."""
+    local = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "week":
+        local -= timedelta(days=local.weekday())
+    elif period == "month":
+        local = local.replace(day=1)
     return local.astimezone(timezone.utc).isoformat()
 
 
@@ -56,7 +58,8 @@ async def response_report(period: str, tz, alert_minutes: int) -> dict:
     since = period_start(period, tz)
     rows = await db.response_waits.find({"started_at": {"$gte": since}, "seconds": {"$ne": None}},
                                         {"seconds": 1, "responder_id": 1, "responder_name": 1}).to_list(50000)
-    waiting = await db.response_waits.count_documents({"started_at": {"$gte": since}, "responded_at": None})
+    waiting = await db.conversations.count_documents({"waiting_since": {"$ne": None}, "status": {"$ne": "resolved"},
+                                                      "merged_into": None, "is_group": {"$ne": True}})
     limit = alert_minutes * 60
     agents: dict[str, dict] = {}
     for r in rows:

@@ -76,9 +76,19 @@ export function playNewMessageSound() {
 }
 
 // Louder 3-beep alarm for customers waiting too long (different from the new-message chime).
+// Browsers keep audio locked until the user interacts with the page: unlock on the first click/tap/key.
+if (typeof window !== "undefined") {
+  const unlock = () => {
+    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {}
+    ["pointerdown", "keydown", "touchstart"].forEach((e) => window.removeEventListener(e, unlock));
+  };
+  ["pointerdown", "keydown", "touchstart"].forEach((e) => window.addEventListener(e, unlock));
+}
+
 export function playWaitAlertSound() {
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
     const t = audioCtx.currentTime;
     [660, 660, 990].forEach((freq, i) => {
       const o = audioCtx.createOscillator();
