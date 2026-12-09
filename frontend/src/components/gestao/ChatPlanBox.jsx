@@ -1,0 +1,44 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { CheckCircle2 } from "lucide-react";
+import { api } from "@/lib/api";
+import { brl, fmtDate, todayISO } from "@/components/gestao/shared";
+
+// Plan + due date inside the chat's Gestão card, with a one-tap "dar baixa" on the open monthly charge.
+export function ChatPlanBox({ client, charge, onPaid }) {
+  const p = client.plan || {};
+  const [methods, setMethods] = useState([]);
+  const [method, setMethod] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get("/gestao/payment-methods").then((r) => setMethods(r.data)).catch(() => {}); }, []);
+  useEffect(() => { setMethod(p.payment_method || "PIX"); }, [p.payment_method, charge?.id]);
+  if (!p.plan && !p.server && !charge) return null;
+  const late = charge && charge.due_date < todayISO();
+  const pay = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/gestao/receivables/${charge.id}/pay`, { paid_date: todayISO(), method });
+      toast.success("Baixa registrada. O próximo vencimento já foi criado.");
+      onPaid();
+    } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível dar baixa"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div data-testid="chat-gestao-plan" className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.02] p-2.5">
+      <p className="text-xs"><span className="font-semibold">{p.plan || "Plano"}</span>{p.server && <span className="text-slate-400"> · {p.server}</span>}{p.value_cents != null && <span className="text-slate-400"> · {brl(p.value_cents)}</span>}</p>
+      {p.due_date && <p data-testid="chat-gestao-plan-due" className={`text-[11px] mt-0.5 ${p.due_date < todayISO() ? "text-rose-300" : "text-emerald-300/90"}`}>Vencimento {fmtDate(p.due_date)}</p>}
+      {charge ? (
+        <div className="mt-2 flex items-center gap-1.5">
+          <select data-testid="chat-gestao-pay-method" value={method} onChange={(e) => setMethod(e.target.value)}
+            className="h-8 flex-1 min-w-0 rounded-md bg-[#0B0E14] border border-white/[0.08] px-1.5 text-[11px]">
+            {[...new Set([method, ...methods])].filter(Boolean).map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <button type="button" data-testid="chat-gestao-pay" disabled={busy} onClick={pay}
+            className={`h-8 shrink-0 rounded-md px-2.5 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 ${late ? "bg-rose-500 text-white hover:bg-rose-400" : "bg-emerald-500 text-emerald-950 hover:bg-emerald-400"}`}>
+            <CheckCircle2 className="h-3.5 w-3.5" /> Dar baixa {brl(charge.amount_cents)}
+          </button>
+        </div>
+      ) : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
+    </div>
+  );
+}

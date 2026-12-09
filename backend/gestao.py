@@ -25,11 +25,12 @@ def add_days(iso: str, n: int) -> str:
     return (date.fromisoformat(iso) + timedelta(days=n)).isoformat()
 
 
-def add_months(iso: str, n: int) -> str:
+def add_months(iso: str, n: int, day: int | None = None) -> str:
+    """Moves n months keeping `day` (or the date's own day), clamped to the month's last day."""
     d = date.fromisoformat(iso)
     y, m = divmod(d.month - 1 + n, 12)
     y, m = d.year + y, m + 1
-    return date(y, m, min(d.day, calendar.monthrange(y, m)[1])).isoformat()
+    return date(y, m, min(day or d.day, calendar.monthrange(y, m)[1])).isoformat()
 
 
 def method_code(label: str) -> str:
@@ -72,6 +73,7 @@ class ClientPlan(BaseModel):
     credits: str = Field("", max_length=30)
     pix: str = Field("", max_length=500)
     due_date: str | None = Field(None, pattern=DATE_RE)
+    due_day: int | None = Field(None, ge=1, le=31)
     billing: bool = False
 
 
@@ -240,9 +242,16 @@ def router(approved_user) -> APIRouter:
 
     # ---------------- Clients ----------------
     @r.get("/clients")
-    async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active"):
+    async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",
+                           due: Literal["", "week", "today", "overdue"] = ""):
         st = {} if status == "all" else {"status": "cancelled"} if status == "cancelled" else {"status": {"$ne": "cancelled"}}
-        docs = await db.gestao_clients.find({**search_q(q, ("name", "phone", "phone2", "document", "email")), **st}).sort("name", 1).to_list(5000)
+        t = today()
+        f = {**({"plan.plan": plan} if plan else {}), **({"plan.server": server} if server else {})}
+        if due:
+            f["plan.due_date"] = {"week": {"$gte": t, "$lte": (date.fromisoformat(t) + timedelta(days=6)).isoformat()},
+                                  "today": t, "overdue": {"$lt": t, "$ne": None}}[due]
+        docs = await db.gestao_clients.find({**search_q(q, ("name", "phone", "phone2", "document", "email")), **st, **f}).sort(
+            [("plan.due_date", 1), ("name", 1)] if due else [("name", 1)]).to_list(5000)
         return [out(d) for d in docs]
 
     @r.post("/clients/{cid}/cancel")
@@ -266,6 +275,8 @@ def router(approved_user) -> APIRouter:
     async def create_client(body: ClientIn):
         from gestao_import import client_keys
         from gestao_plan import sync_plan_charge
+        if body.plan.due_date:
+            body.plan.due_day = int(body.plan.due_date[8:])
         doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), **client_keys(body.document, body.phone),
                "phone2_key": client_keys("", body.phone2)["phone_key"]}
         await db.gestao_clients.insert_one(doc)
@@ -274,9 +285,13 @@ def router(approved_user) -> APIRouter:
 
     @r.put("/clients/{cid}")
     async def update_client(cid: str, body: ClientIn):
-        await _get(db.gestao_clients, cid, "Cliente")
+        c = await _get(db.gestao_clients, cid, "Cliente")
         from gestao_import import client_keys
         from gestao_plan import sync_plan_charge
+        old = c.get("plan") or {}
+        # the billing day only changes when the owner picks a new due date
+        body.plan.due_day = (old.get("due_day") if body.plan.due_date == old.get("due_date") and old.get("due_day") else None) or (
+            int(body.plan.due_date[8:]) if body.plan.due_date else None)
         await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), "updated_at": now_iso(), **client_keys(body.document, body.phone),
                                                                "phone2_key": client_keys("", body.phone2)["phone_key"]}})
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
@@ -341,11 +356,12 @@ def router(approved_user) -> APIRouter:
         c = next((x for x in found if x["_id"] == client_id), found[0])
         t = today()
         open_recs = await db.gestao_receivables.find({"client_id": c["_id"], "status": "open"}).sort("due_date", 1).to_list(500)
+        charge = next((x for x in open_recs if x.get("plan_client_id") == c["_id"]), None)
         sales = await db.gestao_sales.find({"client_id": c["_id"]}).sort("sale_date", -1).to_list(5)
         return {"client": out(c), "owed_cents": sum(x["amount_cents"] for x in open_recs),
                 "overdue_cents": sum(x["amount_cents"] for x in open_recs if x["due_date"] < t),
                 "open": [out(x) for x in open_recs[:6]], "open_count": len(open_recs),
-                "matches": [{"id": x["_id"], "name": x["name"]} for x in found],
+                "matches": [{"id": x["_id"], "name": x["name"]} for x in found], "plan_charge": out(charge) if charge else None,
                 "sales": [out(x) for x in sales], "sales_count": await db.gestao_sales.count_documents({"client_id": c["_id"], "status": "active"})}
 
     @r.delete("/products/{pid}")

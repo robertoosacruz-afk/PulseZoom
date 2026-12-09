@@ -210,6 +210,11 @@ def router(approved_user) -> APIRouter:
     from gestao_plan import LIST_DEFAULTS
     ListKey = Literal["servers", "plans", "devices", "apps", "sources"]
 
+    @r.get("/app-alerts")
+    async def get_app_alerts():
+        from gestao_plan import app_alerts
+        return await app_alerts(3)
+
     @r.get("/lists")
     async def all_lists():
         return {k: await list_setting(f"list_{k}", v) for k, v in LIST_DEFAULTS.items()}

@@ -140,6 +140,8 @@ def client_keys(document: str, phone: str) -> dict:
 
 
 async def backfill_keys() -> None:
+    await db.gestao_clients.update_many({"plan.due_date": {"$type": "string"}, "plan.due_day": None},
+                                        [{"$set": {"plan.due_day": {"$toInt": {"$substrCP": ["$plan.due_date", 8, 2]}}}}])
     async for c in db.gestao_clients.find({"keys_v": {"$ne": 3}}, {"document": 1, "phone": 1}):
         await db.gestao_clients.update_one({"_id": c["_id"]}, {"$set": client_keys(c.get("document"), c.get("phone"))})
 
@@ -188,6 +190,7 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
             "payment_method": r.get("payment_method", "")[:40], "screens": int(screens) if screens else None,
             "total_cost_cents": money(r.get("total_cost")), "credits": r.get("credits", "")[:30], "pix": r.get("pix", "")[:500],
             "due_date": to_date(r.get("due_date"))}
+    plan["due_day"] = int(plan["due_date"][8:]) if plan["due_date"] else None
     info = {"source": r.get("source", "")[:60], "referred_by": r.get("referred_by", "")[:120], "device": r.get("device", "")[:80],
             "app": r.get("app", "")[:60], "app_due": to_date(r.get("app_due")), "mac": r.get("mac", "")[:40],
             "device_key": r.get("device_key", "")[:80], "m3u": r.get("m3u", "")[:1000]}

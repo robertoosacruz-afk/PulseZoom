@@ -4,17 +4,19 @@ import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { brl, fmtDate, todayISO, payLabel } from "@/components/gestao/shared";
+import { ChatPlanBox } from "@/components/gestao/ChatPlanBox";
 
 // Chat header button: shows the Gestão record of this customer (purchases and what is still owed).
 export function GestaoChatCard({ phone }) {
   const [d, setD] = useState(null);
   const [pick, setPick] = useState("");
+  const [tick, setTick] = useState(0);
   const navigate = useNavigate();
   useEffect(() => {
     let live = true;
     if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => live && setD(r.data)).catch(() => {});
     return () => { live = false; };
-  }, [phone, pick]);
+  }, [phone, pick, tick]);
   useEffect(() => { setD(null); setPick(""); }, [phone]);
   if (!d) return null;
   const t = todayISO();
@@ -43,6 +45,7 @@ export function GestaoChatCard({ phone }) {
           <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-overdue" className="text-sm font-bold text-rose-300 tabular-nums">{brl(d.overdue_cents)}</p><p className="text-[10px] text-slate-500">vencido</p></div>
           <div className="rounded-lg bg-white/[0.03] p-2"><p className="text-sm font-bold tabular-nums">{d.sales_count}</p><p className="text-[10px] text-slate-500">compras</p></div>
         </div>
+        <ChatPlanBox client={d.client} charge={d.plan_charge} onPaid={() => setTick((n) => n + 1)} />
         <div className="grid grid-cols-2 gap-2 mt-3">
           <button type="button" data-testid="chat-gestao-open-client" onClick={() => navigate(`/gestao/clientes?abrir=${d.client.id}`)}
             className="h-9 rounded-lg border border-white/[0.1] text-xs flex items-center justify-center gap-1.5 hover:border-emerald-500/50 hover:text-emerald-300"><UserRound className="h-3.5 w-3.5" /> Abrir ficha</button>

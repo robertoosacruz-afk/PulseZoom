@@ -1,4 +1,6 @@
 """Client plan billing: a client with a plan + due date has one open monthly charge in Financeiro; paying it creates the next."""
+from datetime import date, timedelta
+
 from pymongo.errors import DuplicateKeyError
 
 from core import db, new_id, now_iso
@@ -49,7 +51,7 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
         return
     if await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "paid", "due_date": p["due_date"]}, {"_id": 1}):
         # already paid but the due date was not moved forward (e.g. a failure right after the payment): advance now
-        nxt = add_months(p["due_date"], period_months(p.get("plan")))
+        nxt = add_months(p["due_date"], period_months(p.get("plan")), p.get("due_day"))
         if (await db.gestao_clients.update_one({"_id": cid, "plan.due_date": p["due_date"]}, {"$set": {"plan.due_date": nxt}})).modified_count:
             await sync_plan_charge(cid, allow_past)
         return
@@ -66,10 +68,20 @@ async def on_charge_paid(rec: dict) -> None:
     cid = rec.get("plan_client_id")
     if not cid:
         return
-    c = await db.gestao_clients.find_one({"_id": cid}, {"plan": 1})
-    nxt = add_months(rec["due_date"], period_months(((c or {}).get("plan") or {}).get("plan")))
+    p = ((await db.gestao_clients.find_one({"_id": cid}, {"plan": 1})) or {}).get("plan") or {}
+    nxt = add_months(rec["due_date"], period_months(p.get("plan")), p.get("due_day"))
     await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt}})
     await sync_plan_charge(cid)
+
+
+async def app_alerts(days: int = 3) -> list[dict]:
+    """Active clients whose app expires within `days` (or expired in the last 30 days) — shown to the shop only."""
+    t = date.fromisoformat(today())
+    docs = await db.gestao_clients.find({"status": {"$ne": "cancelled"}, "info.app_due": {"$gte": (t - timedelta(days=30)).isoformat(),
+                                                                                         "$lte": (t + timedelta(days=days)).isoformat()}},
+                                        {"name": 1, "phone": 1, "info": 1}).sort("info.app_due", 1).to_list(500)
+    return [{"id": d["_id"], "name": d["name"], "phone": d.get("phone", ""), "app": d["info"].get("app", ""), "device": d["info"].get("device", ""),
+             "app_due": d["info"]["app_due"], "days": (date.fromisoformat(d["info"]["app_due"]) - t).days} for d in docs]
 
 
 async def provision_plan_charges() -> None:

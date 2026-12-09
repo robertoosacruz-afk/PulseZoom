@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { GPage, SearchBox, Confirm, Empty, brl, fmtDate, todayISO } from "@/components/gestao/shared";
 import { ClientForm } from "@/components/gestao/ClientForm";
 import { ClientDetail } from "@/components/gestao/ClientDetail";
+import { ClientFilters } from "@/components/gestao/ClientFilters";
 
 export default function GClients() {
   const [items, setItems] = useState([]);
@@ -18,8 +19,9 @@ export default function GClients() {
   useEffect(() => { if (params.get("abrir")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
-  const load = () => api.get("/gestao/clients", { params: { q, status } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));
-  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [flt, setFlt] = useState({ plan: "", server: "", due: "" });
+  const load = () => api.get("/gestao/clients", { params: { q, status, ...flt } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, status, flt]); // eslint-disable-line react-hooks/exhaustive-deps
   const doCancel = async () => {
     try { await api.post(`/gestao/clients/${cancel.id}/cancel`); toast("Cadastro cancelado. Ele fica em \"Cancelados\" e sai da contagem."); load(); }
     catch { toast.error("Não foi possível cancelar"); }
@@ -43,6 +45,7 @@ export default function GClients() {
         ))}
       </div>
       <SearchBox testId="gclient-search" value={q} onChange={setQ} placeholder="Buscar por nome, telefone ou CPF/CNPJ…" />
+      <ClientFilters value={flt} onChange={setFlt} count={items.length} />
       <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {items.map((c) => (
           <div key={c.id} data-testid={`gclient-card-${c.id}`} className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4 hover:border-white/[0.14] transition-colors">
