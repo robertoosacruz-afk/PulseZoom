@@ -195,7 +195,7 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
                      ("sources", info["source"]), ("payment_methods", plan["payment_method"])):
         if val:
             stats.setdefault("lists", {}).setdefault(key, set()).add(val)
-    existing = await find_client({"document": r.get("document"), "phone": r.get("phone")})
+    existing = await find_client({"document": r.get("document"), "phone": r.get("phone") or r.get("phone2")})
     if existing:
         existing = await db.gestao_clients.find_one({"_id": existing["_id"]})
     same_doc = existing and client_keys(r.get("document"), "")["doc_key"] and existing.get("doc_key") == client_keys(r.get("document"), "")["doc_key"]
@@ -209,8 +209,8 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
         patch.update({f"address.{k}": v for k, v in addr.items() if v})
         patch.update({f"plan.{k}": v for k, v in plan.items() if v not in (None, "")})
         patch.update({f"info.{k}": v for k, v in info.items() if v not in (None, "")})
-        if plan["value_cents"] and plan["due_date"]:
-            patch["plan.billing"] = True
+        if plan["value_cents"] and plan["due_date"] and "billing" not in (existing.get("plan") or {}):
+            patch["plan.billing"] = True  # never re-enables billing the owner switched off
         merged = {**existing, **patch}
         patch.update(client_keys(merged.get("document"), merged.get("phone")))
         patch["phone2_key"] = client_keys("", merged.get("phone2"))["phone_key"]

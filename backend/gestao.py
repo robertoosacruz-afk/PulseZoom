@@ -331,19 +331,21 @@ def router(approved_user) -> APIRouter:
         return {"file_id": att["file_id"], "filename": att["filename"], "content_type": att["content_type"]}
 
     @r.get("/by-phone")
-    async def by_phone(phone: str):
-        """Gestão summary for the chat: matches the conversation's number with a Gestão client."""
+    async def by_phone(phone: str, client_id: str = ""):
+        """Gestão summary for the chat: matches the conversation's number with a Gestão client (several may share a number)."""
         from gestao_import import client_keys
         key = client_keys("", phone)["phone_key"]
-        c = await db.gestao_clients.find_one({"$or": [{"phone_key": key}, {"phone2_key": key}]}) if key else None
-        if not c:
+        found = await db.gestao_clients.find({"$or": [{"phone_key": key}, {"phone2_key": key}]}).sort("name", 1).to_list(10) if key else []
+        if not found:
             return None
+        c = next((x for x in found if x["_id"] == client_id), found[0])
         t = today()
         open_recs = await db.gestao_receivables.find({"client_id": c["_id"], "status": "open"}).sort("due_date", 1).to_list(500)
         sales = await db.gestao_sales.find({"client_id": c["_id"]}).sort("sale_date", -1).to_list(5)
         return {"client": out(c), "owed_cents": sum(x["amount_cents"] for x in open_recs),
                 "overdue_cents": sum(x["amount_cents"] for x in open_recs if x["due_date"] < t),
                 "open": [out(x) for x in open_recs[:6]], "open_count": len(open_recs),
+                "matches": [{"id": x["_id"], "name": x["name"]} for x in found],
                 "sales": [out(x) for x in sales], "sales_count": await db.gestao_sales.count_documents({"client_id": c["_id"], "status": "active"})}
 
     @r.delete("/products/{pid}")

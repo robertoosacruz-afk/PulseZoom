@@ -8,11 +8,14 @@ import { brl, fmtDate, todayISO, payLabel } from "@/components/gestao/shared";
 // Chat header button: shows the Gestão record of this customer (purchases and what is still owed).
 export function GestaoChatCard({ phone }) {
   const [d, setD] = useState(null);
+  const [pick, setPick] = useState("");
   const navigate = useNavigate();
   useEffect(() => {
-    setD(null);
-    if (phone) api.get("/gestao/by-phone", { params: { phone } }).then((r) => setD(r.data)).catch(() => {});
-  }, [phone]);
+    let live = true;
+    if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => live && setD(r.data)).catch(() => {});
+    return () => { live = false; };
+  }, [phone, pick]);
+  useEffect(() => { setD(null); setPick(""); }, [phone]);
   if (!d) return null;
   const t = todayISO();
   return (
@@ -25,6 +28,15 @@ export function GestaoChatCard({ phone }) {
       </PopoverTrigger>
       <PopoverContent data-testid="chat-gestao-card" align="end" className="w-80 bg-[#111622] border-white/[0.08] text-slate-100 p-4">
         <p className="font-semibold truncate">{d.client.name}</p>
+        {d.matches?.length > 1 && (
+          <div data-testid="chat-gestao-matches" className="mt-1.5 flex flex-wrap gap-1">
+            <span className="text-[10px] text-slate-500 w-full">Este número é de {d.matches.length} clientes:</span>
+            {d.matches.map((m) => (
+              <button key={m.id} type="button" data-testid={`chat-gestao-match-${m.id}`} onClick={() => setPick(m.id)}
+                className={`rounded-full border px-2 py-0.5 text-[10px] ${m.id === d.client.id ? "border-emerald-500 text-emerald-300" : "border-white/[0.1] text-slate-400 hover:text-slate-200"}`}>{m.name.split(" ")[0]}</button>
+            ))}
+          </div>
+        )}
         <p className="text-[11px] text-slate-400">{[d.client.document, d.client.address?.city].filter(Boolean).join(" · ") || "Cliente da Gestão"}{d.client.status === "cancelled" ? " · cadastro cancelado" : ""}</p>
         <div className="grid grid-cols-3 gap-2 mt-3 text-center">
           <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-owed" className="text-sm font-bold text-amber-300 tabular-nums">{brl(d.owed_cents)}</p><p className="text-[10px] text-slate-500">a pagar</p></div>

@@ -48,7 +48,11 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
     if not allow_past and p["due_date"] < today():
         return
     if await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "paid", "due_date": p["due_date"]}, {"_id": 1}):
-        return  # this due date was already paid
+        # already paid but the due date was not moved forward (e.g. a failure right after the payment): advance now
+        nxt = add_months(p["due_date"], period_months(p.get("plan")))
+        if (await db.gestao_clients.update_one({"_id": cid, "plan.due_date": p["due_date"]}, {"$set": {"plan.due_date": nxt}})).modified_count:
+            await sync_plan_charge(cid, allow_past)
+        return
     n = await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": {"$ne": "cancelled"}}) + 1
     try:
         await db.gestao_receivables.insert_one({"_id": new_id(), "sale_id": None, "plan_client_id": cid, "client_id": cid, "number": n, "of": 0,

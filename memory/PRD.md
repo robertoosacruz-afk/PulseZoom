@@ -314,3 +314,16 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Testada no preview: 1.443 clientes criados e 2 mesclados (eram a mesma pessoa repetida).
 - Correção: quando o telefone é o mesmo mas o nome é diferente (família no mesmo número) e não há CPF igual, o cliente entra como novo em vez de sobrescrever o outro.
 - Correção: o apóstrofo do Excel ("'+55…") é removido das células.
+
+## 2026-12-09: Ficha com plano e segundo telefone
+- Ficha do cliente com as abas Dados, Pagamento e Info:
+  - Pagamento: servidor, plano, valor, forma de pagamento, vencimento, telas, custo total, créditos e pix;
+  - Info: captação, indicado por, dispositivo, aplicativo, vencimento do aplicativo, mac, device key e m3u;
+  - Dados: telefone secundário.
+- Listas editáveis (servers, plans, devices, apps, sources) em /api/gestao/lists/{key}. A importação acrescenta valores novos às listas, inclusive formas de pagamento.
+- Cobrança do plano (gestao_plan.py): no máximo uma mensalidade em aberto por cliente (plan_client_id, of=0).
+  - Dar baixa avança o vencimento conforme o período do plano (1, 3, 6 ou 12 meses) e cria a próxima.
+  - A cron também se recupera quando o pagamento foi registrado mas o vencimento não avançou.
+  - Desligar a cobrança, cancelar ou excluir o cliente cancela a mensalidade em aberto.
+  - A importação só cria cobrança para vencimentos de hoje em diante e nunca religa uma cobrança que o dono desligou.
+- by-phone procura também no phone2_key. Quando várias pessoas dividem o número, o cartão do chat permite escolher o cliente (matches).
