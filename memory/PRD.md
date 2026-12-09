@@ -352,3 +352,9 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - parar o envio não cancela as mensagens já enfileiradas;
   - o andamento do envio se perde ao recarregar a página;
   - clientes só com o telefone secundário ficam fora do envio em massa.
+
+## 2026-12-09: Progresso salvo da cobrança em massa
+- GET /gestao/charge-bulk/latest devolve o envio em andamento ou o último das 12 horas anteriores.
+- Na tela de Clientes, o BulkProgressBanner mostra a barra, as contagens e o botão Parar, atualizando a cada 3 segundos. Depois de recarregar a página, o banner continua lá.
+- Envio concluído ou interrompido: o aviso fica até ser fechado (o id fechado fica salvo no navegador).
+- Se já houver um envio rodando, o diálogo de cobrança abre direto no andamento.

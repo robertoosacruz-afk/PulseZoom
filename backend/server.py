@@ -2098,6 +2098,14 @@ async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
     return {"id": job["_id"], "total": len(ids), "no_phone": no_phone}
 
 
+@api.get("/gestao/charge-bulk/latest")
+async def gestao_bulk_latest(user=Depends(approved_user)):
+    """The running bulk charge (or the last one from the past 12h) so progress survives a page reload."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat()
+    j = await db.gestao_bulk.find_one({"status": "running"}) or await db.gestao_bulk.find_one({"created_at": {"$gte": since}}, sort=[("created_at", -1)])
+    return j and {"id": j["_id"], **{k: j.get(k) for k in ("status", "total", "done", "sent", "failed", "skipped", "no_phone", "created_at")}}
+
+
 @api.get("/gestao/charge-bulk/{job_id}")
 async def gestao_bulk_status(job_id: str, user=Depends(approved_user)):
     j = await db.gestao_bulk.find_one({"_id": job_id})

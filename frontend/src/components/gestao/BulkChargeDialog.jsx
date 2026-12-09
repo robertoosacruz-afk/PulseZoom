@@ -16,6 +16,9 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   const [pv, setPv] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {  // a send already running (e.g. after a reload) opens straight on its progress
+    if (open && !job) api.get("/gestao/charge-bulk/latest").then((r) => r.data?.status === "running" && setJob(r.data)).catch(() => {});
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open || job) return;
     const t = setTimeout(() => api.post("/gestao/charge-bulk/preview", { ...filters, message: msg }).then((r) => setPv(r.data)).catch(() => setPv(null)), 400);
