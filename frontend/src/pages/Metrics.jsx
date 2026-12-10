@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { BarChart2, Clock, CheckCircle2, Inbox, TrendingUp, ClipboardList, ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ResponseTimeCard } from "@/components/ResponseTimeCard";
+import { GoalTeamCard } from "@/components/GoalTeamCard";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
 export default function Metrics() {
@@ -38,6 +39,7 @@ export default function Metrics() {
         </div>
 
         <ResponseTimeCard />
+        <GoalTeamCard />
 
         <div className="mt-8 grid lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 bg-[#111622]/90 border border-white/[0.08] rounded-xl p-6">

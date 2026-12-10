@@ -2,7 +2,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Hand, AlarmClock } from "lucide-react";
+import { Hand, AlarmClock, Target } from "lucide-react";
 
 const Box = ({ testId, icon: Icon, title, desc, toggle, children }) => (
   <section data-testid={testId} className="bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-4 sm:p-6">
@@ -39,6 +39,28 @@ export function WaitAlertCard({ value, onChange }) {
           onChange={(e) => onChange({ ...value, minutes: Math.max(1, Math.min(240, Number(e.target.value) || 1)) })} className="h-9 w-20 bg-[#1A2130] border-white/[0.08]" />
         <span className="text-slate-400">minutos sem resposta</span>
       </div>
+    </Box>
+  );
+}
+
+export function GoalsCard({ value, onChange, limit }) {
+  const set = (k, patch) => onChange({ ...value, [k]: { ...value[k], ...patch } });
+  const num = (k, f, min, max, step = 1) => (
+    <Input data-testid={`goal-${k}-value`} type="number" min={min} max={max} step={step} value={value[k][f]}
+      onChange={(e) => set(k, { [f]: Math.max(min, Math.min(max, Number(e.target.value) || min)) })} className="h-9 w-20 bg-[#1A2130] border-white/[0.08]" />
+  );
+  const row = (k, children) => (
+    <label className="flex items-center gap-3 text-sm py-1.5">
+      <Switch data-testid={`goal-${k}-toggle`} checked={!!value[k].enabled} onCheckedChange={(v) => set(k, { enabled: v })} />
+      <span className={`flex flex-wrap items-center gap-2 ${value[k].enabled ? "" : "opacity-50"}`}>{children}</span>
+    </label>
+  );
+  return (
+    <Box testId="settings-goals" icon={Target} title="Meta do dia"
+      desc="A mesma meta para todos os atendentes. Cada um vê a sua no menu lateral e ganha o selo quando bate todas as metas ligadas.">
+      {row("fast", <>{num("fast", "pct", 1, 100)}<span className="text-slate-400">% dos contatos respondidos em até {limit} min (o limite do alerta de espera)</span></>)}
+      {row("avg", <><span className="text-slate-400">Tempo médio de resposta até</span>{num("avg", "minutes", 1, 240)}<span className="text-slate-400">min</span></>)}
+      {row("count", <><span className="text-slate-400">Pelo menos</span>{num("count", "n", 1, 1000)}<span className="text-slate-400">atendimentos no dia</span></>)}
     </Box>
   );
 }

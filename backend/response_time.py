@@ -63,14 +63,40 @@ async def response_report(period: str, tz, alert_minutes: int) -> dict:
     limit = alert_minutes * 60
     agents: dict[str, dict] = {}
     for r in rows:
-        a = agents.setdefault(r.get("responder_id") or r.get("responder_name") or "?", {"name": r.get("responder_name") or "—", "n": 0, "total": 0.0, "slow": 0, "max": 0.0})
+        a = agents.setdefault(r.get("responder_id") or r.get("responder_name") or "?",
+                              {"id": r.get("responder_id"), "name": r.get("responder_name") or "—", "n": 0, "total": 0.0, "slow": 0, "max": 0.0})
         a["n"] += 1
         a["total"] += r["seconds"]
         a["max"] = max(a["max"], r["seconds"])
         a["slow"] += r["seconds"] > limit
     total = sum(r["seconds"] for r in rows)
-    out = [{"name": a["name"], "responses": a["n"], "avg_min": round(a["total"] / a["n"] / 60, 1), "max_min": round(a["max"] / 60, 1),
+    out = [{"id": a["id"], "name": a["name"], "responses": a["n"], "fast_pct": round((a["n"] - a["slow"]) * 100 / a["n"]), "avg_min": round(a["total"] / a["n"] / 60, 1), "max_min": round(a["max"] / 60, 1),
             "slow": a["slow"]} for a in agents.values()]
     return {"period": period, "responses": len(rows), "avg_min": round(total / len(rows) / 60, 1) if rows else 0.0,
             "slow": sum(1 for r in rows if r["seconds"] > limit), "waiting": waiting, "alert_minutes": alert_minutes,
             "by_agent": sorted(out, key=lambda x: -x["avg_min"])}
+
+
+def goal_status(stats: dict, goals: dict) -> dict:
+    """Checks the day's numbers against the team goals; `met` only when every enabled goal is reached."""
+    checks = []
+    if goals["fast"]["enabled"]:
+        checks.append({"key": "fast", "label": f"{goals['fast']['pct']}% em até {stats['limit_min']} min", "value": f"{stats['fast_pct']}%",
+                       "ok": stats["responses"] > 0 and stats["fast_pct"] >= goals["fast"]["pct"], "progress": min(1, stats["fast_pct"] / max(1, goals["fast"]["pct"]))})
+    if goals["avg"]["enabled"]:
+        checks.append({"key": "avg", "label": f"Média até {goals['avg']['minutes']:g} min", "value": f"{stats['avg_min']} min",
+                       "ok": stats["responses"] > 0 and stats["avg_min"] <= goals["avg"]["minutes"],
+                       "progress": 1 if stats["responses"] and stats["avg_min"] <= goals["avg"]["minutes"] else (goals["avg"]["minutes"] / stats["avg_min"] if stats["avg_min"] else 0)})
+    if goals["count"]["enabled"]:
+        checks.append({"key": "count", "label": f"{goals['count']['n']} atendimento(s)", "value": str(stats["responses"]),
+                       "ok": stats["responses"] >= goals["count"]["n"], "progress": min(1, stats["responses"] / max(1, goals["count"]["n"]))})
+    return {"checks": checks, "met": bool(checks) and all(c["ok"] for c in checks)}
+
+
+async def day_stats(tz, limit_min: int, responder_id: str | None = None) -> dict:
+    q = {"started_at": {"$gte": period_start("today", tz)}, "seconds": {"$ne": None}, **({"responder_id": responder_id} if responder_id else {})}
+    rows = await db.response_waits.find(q, {"seconds": 1}).to_list(50000)
+    n = len(rows)
+    fast = sum(1 for r in rows if r["seconds"] <= limit_min * 60)
+    return {"responses": n, "fast_pct": round(fast * 100 / n) if n else 0, "avg_min": round(sum(r["seconds"] for r in rows) / n / 60, 1) if n else 0.0,
+            "limit_min": limit_min}

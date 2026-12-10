@@ -13,7 +13,7 @@ import { BackupCard } from "@/components/BackupCard";
 import { BrandCard } from "@/components/BrandCard";
 import { VersionCard } from "@/components/VersionCard";
 import { OutageReport } from "@/components/OutageReport";
-import { GreetingCard, WaitAlertCard } from "@/components/AttendSpeedCards";
+import { GreetingCard, WaitAlertCard, GoalsCard } from "@/components/AttendSpeedCards";
 import { useAuth } from "@/context/AuthContext";
 
 const DAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -234,6 +234,7 @@ export default function Settings() {
           <OutageCard value={s.outage} onChange={(outage) => setS({ ...s, outage })} onToggle={toggleOutage} onPersist={persistOutage} />
           <GreetingCard value={s.greeting} onChange={(greeting) => setS({ ...s, greeting })} />
           <WaitAlertCard value={s.wait_alert} onChange={(wait_alert) => setS({ ...s, wait_alert })} />
+          <GoalsCard value={s.goals} limit={s.wait_alert.minutes} onChange={(goals) => setS({ ...s, goals })} />
           <DistributionCard value={s.distribution} onChange={(distribution) => setS({ ...s, distribution })} />
           <HoursCard value={s.business_hours} onChange={(business_hours) => setS({ ...s, business_hours })} />
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />

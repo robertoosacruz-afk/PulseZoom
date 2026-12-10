@@ -43,7 +43,7 @@ import gestao
 import gestao_extra
 import gestao_import
 import gestao_docs
-from response_time import end_wait, response_report
+from response_time import day_stats, end_wait, goal_status, response_report
 import hmac
 from fastapi import BackgroundTasks
 from gestao_docs import build_pdf, due_by_client, get_gsettings, kind_of, reminder_text
@@ -1480,7 +1480,29 @@ class WaitAlertSettings(BaseModel):
     minutes: int = Field(5, ge=1, le=240)
 
 
+class GoalFast(BaseModel):
+    enabled: bool = True
+    pct: int = Field(90, ge=1, le=100)
+
+
+class GoalAvg(BaseModel):
+    enabled: bool = True
+    minutes: float = Field(5, gt=0, le=240)
+
+
+class GoalCount(BaseModel):
+    enabled: bool = True
+    n: int = Field(30, ge=1, le=1000)
+
+
+class GoalSettings(BaseModel):
+    fast: GoalFast = Field(default_factory=GoalFast)
+    avg: GoalAvg = Field(default_factory=GoalAvg)
+    count: GoalCount = Field(default_factory=GoalCount)
+
+
 class SettingsIn(BaseModel):
+    goals: GoalSettings = Field(default_factory=GoalSettings)
     greeting: GreetingSettings = Field(default_factory=GreetingSettings)
     wait_alert: WaitAlertSettings = Field(default_factory=WaitAlertSettings)
     distribution: DistributionSettings
@@ -1731,6 +1753,21 @@ async def waiting_conversations(user=Depends(approved_user)):
 async def metrics_response(period: Literal["today", "week", "month"] = "today", user=Depends(approved_user)):
     s = await get_settings()
     return await response_report(period, ZoneInfo(s["business_hours"].get("timezone") or "America/Sao_Paulo"), s["wait_alert"]["minutes"])
+
+
+@api.get("/metrics/goals")
+async def metrics_goals(user=Depends(approved_user)):
+    """Today's goal for the signed-in attendant, plus the whole team's status."""
+    s = await get_settings()
+    tz = ZoneInfo(s["business_hours"].get("timezone") or "America/Sao_Paulo")
+    limit = s["wait_alert"]["minutes"]
+    me = await day_stats(tz, limit, str(user["_id"]))
+    team = []
+    for a in (await response_report("today", tz, limit))["by_agent"]:
+        if a.get("id"):
+            st = await day_stats(tz, limit, a["id"])
+            team.append({"name": a["name"], **goal_status(st, s["goals"]), **st})
+    return {"me": {**me, **goal_status(me, s["goals"])}, "team": team}
 
 
 @api.get("/metrics/overview")

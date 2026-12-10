@@ -386,3 +386,12 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - O card aparece em Métricas.
 - O alarme destrava o áudio na primeira interação com a página.
 - Em aberto, apontado pelo teste: conversas que já tinham respostas antes desta versão não entram no histórico; o backup não inclui response_waits.
+
+## 2026-12-10: Meta do dia
+- settings.goals, igual para toda a equipe, com três metas que podem ser ligadas e desligadas:
+  - fast: % de respostas dentro do limite do alerta de espera (90%);
+  - avg: tempo médio até 5 minutos;
+  - count: 30 atendimentos.
+- GET /metrics/goals devolve a meta do usuário logado (day_stats e goal_status) e a da equipe.
+- GoalBadge na barra lateral: mostra o progresso, vira selo dourado "Meta batida!" e avisa com uma comemoração uma vez por dia.
+- Em Métricas, o quadro GoalTeamCard mostra a meta da equipe. Em Configurações, o GoalsCard edita as metas.

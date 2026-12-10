@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     },
     "greeting": {"enabled": False, "message": "Oi! Já vamos te atender."},
     "wait_alert": {"enabled": True, "minutes": 5},
+    "goals": {"fast": {"enabled": True, "pct": 90}, "avg": {"enabled": True, "minutes": 5}, "count": {"enabled": True, "n": 30}},
     "calls": {
         "block": True,
         "message": "Olá! Não atendemos ligações por aqui. Por favor, envie sua dúvida por mensagem que respondemos em instantes.",
