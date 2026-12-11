@@ -231,6 +231,7 @@
 - 2026-12-03: Atualização automática dos clientes self-hosted: o app hospedado (pulsezoom.online) publica o pacote em backend/release/ (zip + version.json + token.sha256) via GET /api/releases/latest e /api/releases/download (Bearer token = installer/update-token.txt, NÃO trocar ou os clientes param de atualizar). Servidor do cliente: systemd timer 4h (America/Sao_Paulo, ±30min) roda auto-atualizar.sh (confere versão, baixa, valida sha256, troca arquivos mantendo .env/volumes, backup do banco, docker compose up --build).
 
 ## REGRA PARA TODO AGENTE (obrigatório)
+Atualize o tutorial em /app/frontend/src/lib/tutorialContent.js a cada recurso novo ou alterado: edite ou crie a seção, coloque a data em `updated` e mude também TUTORIAL_UPDATED.
 Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacote.sh` antes de finalizar, para que backend/release tenha a versão nova. Ao publicar (Deploy), os clientes recebem às 4h.
 - 2026-12-03: Versão no painel (system.py: VERSION + atualizacao.conf no backend do pacote; Configurações > Versão do sistema; aviso "Sistema atualizado" para admins, 1x por versão), Notas da versão e Lista de instalações (página /versoes "Versões e clientes", só no app hospedado para admin; clientes fazem check-in a cada 6h em POST /api/releases/heartbeat), Nome/ícone no celular (manifest dinâmico /api/branding/manifest.json + ícones gerados da logo /api/branding/icon/{id}/{192|512|180}.png).
 - 2026-12-03: Foto do cliente (wa_bridge.refresh_avatar: foto de perfil do WhatsApp salva no storage, 1x/dia, ao receber mensagem/ligação e ao abrir o chat; clique amplia), botão Ligar pelo WhatsApp (wa.me no topo do chat e no menu Mais), aviso Completar cadastro (contatos source=call sem reviewed: faixa amarela no chat + selo/filtro em Clientes; salvar marca reviewed). Self-hosted: cookie pz_session para imagens/áudio.
@@ -395,3 +396,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - GET /metrics/goals devolve a meta do usuário logado (day_stats e goal_status) e a da equipe.
 - GoalBadge na barra lateral: mostra o progresso, vira selo dourado "Meta batida!" e avisa com uma comemoração uma vez por dia.
 - Em Métricas, o quadro GoalTeamCard mostra a meta da equipe. Em Configurações, o GoalsCard edita as metas.
+
+## 2026-12-10: Tutorial do sistema
+- Novo item no menu "Tutorial" (/tutorial): pages/Tutorial.jsx com o conteúdo em lib/tutorialContent.js.
+- São 9 capítulos e 30 seções, com passos numerados e dicas.
+- Tem busca sem acento, índice lateral, "Marcar como lido" com progresso (guardado no navegador) e selo NOVO nas seções atualizadas nos últimos 15 dias.

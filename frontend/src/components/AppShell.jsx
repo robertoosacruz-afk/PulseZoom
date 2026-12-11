@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine, Link2, Download, GraduationCap, ImageIcon } from "lucide-react";
+import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine, Link2, Download, GraduationCap, BookOpen, ImageIcon } from "lucide-react";
 import { useInstallPrompt } from "@/lib/useInstallPrompt";
 import { SignatureDialog } from "@/components/SignatureDialog";
 import { PasswordDialog } from "@/components/PasswordDialog";
@@ -25,6 +25,7 @@ const nav = [
   { to: "/servidores", label: "Servidores", icon: Server, testId: "nav-servidores" },
   { to: "/links", label: "Links úteis", icon: Link2, testId: "nav-links" },
   { to: "/treinamentos", label: "Treinamentos", icon: GraduationCap, testId: "nav-lessons" },
+  { to: "/tutorial", label: "Tutorial", icon: BookOpen, testId: "nav-tutorial" },
   { to: "/banners", label: "Banners", icon: ImageIcon, testId: "nav-banners" },
 ];
 

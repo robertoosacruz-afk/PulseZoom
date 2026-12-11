@@ -15,6 +15,7 @@ import Servers from "@/pages/Servers";
 import Links from "@/pages/Links";
 import Lessons from "@/pages/Lessons";
 import Banners from "@/pages/Banners";
+import Tutorial from "@/pages/Tutorial";
 import Gestao from "./pages/Gestao";
 import GClients from "./pages/gestao/GClients";
 import GProducts from "./pages/gestao/GProducts";
@@ -75,6 +76,7 @@ export default function App() {
           <Route path="/links" element={<Protected><Links /></Protected>} />
           <Route path="/treinamentos" element={<Protected><Lessons /></Protected>} />
           <Route path="/banners" element={<Protected><Banners /></Protected>} />
+          <Route path="/tutorial" element={<Protected><Tutorial /></Protected>} />
           <Route path="/gestao" element={<Protected><Gestao /></Protected>} />
           <Route path="/gestao/clientes" element={<Protected><GClients /></Protected>} />
           <Route path="/gestao/produtos" element={<Protected><GProducts /></Protected>} />
