@@ -537,3 +537,10 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - UI: DeleteCompanyButton em /empresas, com diálogo onde é preciso digitar o nome.
 - 2026-12-12: excluir empresa agora também apaga os arquivos dela (fotos, vídeos, documentos, backups e cópia da sessão do WhatsApp) com storage.erase_object. No disco local o arquivo é removido; na nuvem, que não tem API de exclusão, é sobrescrito com 0 bytes. Caminhos usados por outra empresa nunca são tocados.
 - Backup independente por empresa já existia (o manual em /admin/backups e o diário, com escopo pela empresa). Testado: a empresa B faz o próprio backup só com os dados dela, e a Empresa 1 não vê esse backup.
+- 2026-12-12: a importação de clientes aceita mais três colunas, conferidas com a planilha clientes_2026-12-12.xlsx do usuário:
+  - data_cadastro, que vira info.signup_date;
+  - receber_mensagem Sim/Não, que vira info.no_messages;
+  - nao_receber_mensagem_ate, que vira info.no_messages_until.
+- Os lembretes automáticos (due_by_client) pulam clientes com no_messages ou com no_messages_until >= hoje.
+- A importação tira o apóstrofo inicial dos telefones.
+- A ficha do cliente (InfoTab) e o ClientDetail mostram e editam esses três campos.

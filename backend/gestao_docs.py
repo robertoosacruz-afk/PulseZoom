@@ -153,6 +153,10 @@ async def due_by_client(kind: str) -> dict[str, list[dict]]:
     groups: dict[str, list[dict]] = {}
     for r in await db.gestao_receivables.find(q).sort("due_date", 1).to_list(10000):
         groups.setdefault(r["client_id"], []).append(r)
+    muted = await db.gestao_clients.find({"_id": {"$in": list(groups)}, "$or": [{"info.no_messages": True}, {"info.no_messages_until": {"$gte": t}}]},
+                                         {"_id": 1}).to_list(10000)
+    for c in muted:  # clients who asked not to receive messages (for good or until a date)
+        groups.pop(c["_id"], None)
     return groups
 
 

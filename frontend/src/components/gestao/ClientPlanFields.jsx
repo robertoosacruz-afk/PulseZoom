@@ -79,6 +79,14 @@ export function InfoTab({ info, setInfo, lists, setLists }) {
       <F label="Vencimento do aplicativo" className="col-span-6 sm:col-span-3">{inp("app_due", { type: "date" })}</F>
       <F label="Mac" className="col-span-6 sm:col-span-3">{inp("mac", { placeholder: "00:00:00:00:00:00 (opcional)" })}</F>
       <F label="Device key ou OTP code" className="col-span-6 sm:col-span-3">{inp("device_key", { placeholder: "Opcional" })}</F>
+      <F label="Data de cadastro" className="col-span-6 sm:col-span-2">{inp("signup_date", { type: "date" })}</F>
+      <F label="Receber mensagens automáticas" className="col-span-6 sm:col-span-2">
+        <label className="h-9 flex items-center gap-2 text-sm text-slate-300">
+          <input type="checkbox" data-testid="gclient-receive-messages" checked={!info.no_messages} onChange={(e) => set("no_messages", !e.target.checked)} className="accent-emerald-500 h-4 w-4" />
+          {info.no_messages ? "Não recebe" : "Recebe"}
+        </label>
+      </F>
+      <F label="Não receber mensagem até" className="col-span-6 sm:col-span-2">{inp("no_messages_until", { type: "date" })}</F>
     </div>
   );
 }

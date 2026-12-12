@@ -180,6 +180,8 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
     name = (r.get("name") or "").strip()
     if not name:
         return "Sem nome"
+    for k in ("phone", "phone2"):  # spreadsheets often keep numbers as text with a leading apostrophe
+        r[k] = (r.get(k) or "").strip().lstrip("'").strip()
     fields = {"name": name[:120], "phone": r.get("phone", "")[:30], "document": r.get("document", "")[:20], "email": r.get("email", "")[:120],
               "birth_date": to_date(r.get("birth_date")), "notes": r.get("notes", "")[:2000]}
     addr = {k: r.get(k, "")[:160] for k in ("street", "number", "district", "city", "state", "zip")}
@@ -193,7 +195,10 @@ async def imp_client(r: dict, batch: str, stats: dict) -> str:
     plan["due_day"] = int(plan["due_date"][8:]) if plan["due_date"] else None
     info = {"source": r.get("source", "")[:60], "referred_by": r.get("referred_by", "")[:120], "device": r.get("device", "")[:80],
             "app": r.get("app", "")[:60], "app_due": to_date(r.get("app_due")), "mac": r.get("mac", "")[:40],
-            "device_key": r.get("device_key", "")[:80], "m3u": r.get("m3u", "")[:1000]}
+            "device_key": r.get("device_key", "")[:80], "m3u": r.get("m3u", "")[:1000], "signup_date": to_date(r.get("signup_date")),
+            "no_messages_until": to_date(r.get("no_messages_until"))}
+    if r.get("receive_messages", "").strip():
+        info["no_messages"] = norm(r["receive_messages"]) in ("nao", "n", "false", "0", "no")
     for key, val in (("servers", plan["server"]), ("plans", plan["plan"]), ("devices", info["device"]), ("apps", info["app"]),
                      ("sources", info["source"]), ("payment_methods", plan["payment_method"])):
         if val:

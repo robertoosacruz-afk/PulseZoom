@@ -86,6 +86,9 @@ class ClientInfo(BaseModel):
     mac: str = Field("", max_length=40)
     device_key: str = Field("", max_length=80)
     m3u: str = Field("", max_length=1000)
+    signup_date: str | None = Field(None, pattern=DATE_RE)
+    no_messages: bool = False  # client asked not to receive automatic messages
+    no_messages_until: str | None = Field(None, pattern=DATE_RE)  # ...or only until this date
 
 
 class ClientIn(BaseModel):

@@ -13,7 +13,7 @@ import { fieldCls, toCents, centsInput } from "@/components/gestao/shared";
 const EMPTY = { name: "", phone: "", phone2: "", document: "", email: "", birth_date: "", notes: "",
   address: { street: "", number: "", district: "", city: "", state: "", zip: "" } };
 const EMPTY_PLAN = { server: "", plan: "", value: "", payment_method: "", due_date: "", screens: "", total_cost: "", credits: "", pix: "", billing: true };
-const EMPTY_INFO = { source: "", referred_by: "", device: "", app: "", app_due: "", mac: "", device_key: "", m3u: "" };
+const EMPTY_INFO = { source: "", referred_by: "", device: "", app: "", app_due: "", mac: "", device_key: "", m3u: "", signup_date: "", no_messages: false, no_messages_until: "" };
 
 const planIn = (p = {}) => ({ ...EMPTY_PLAN, ...p, value: p.value_cents == null ? "" : centsInput(p.value_cents), due_date: p.due_date || "",
   total_cost: p.total_cost_cents == null ? "" : centsInput(p.total_cost_cents), screens: p.screens ?? "", billing: p.billing ?? !p.value_cents });
@@ -30,7 +30,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved }) {
     if (!open) return;
     setF(client ? { ...EMPTY, ...client, phone2: client.phone2 || "", birth_date: client.birth_date || "", address: { ...EMPTY.address, ...client.address } } : EMPTY);
     setPlan(planIn(client?.plan));
-    setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "" });
+    setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "", signup_date: client?.info?.signup_date || "", no_messages_until: client?.info?.no_messages_until || "" });
     Promise.all([api.get("/gestao/lists"), api.get("/gestao/payment-methods")])
       .then(([l, pm]) => setLists({ ...l.data, payment_methods: pm.data })).catch(() => {});
   }, [open, client]);
@@ -43,7 +43,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved }) {
     if (p.billing && (!p.value_cents || !p.due_date)) return toast.error("Para gerar cobrança, informe o valor e o vencimento na aba Pagamento");
     setBusy(true);
     const { id, sales, owed_cents, created_at, updated_at, plan_charge, ...rest } = f;
-    const body = { ...rest, birth_date: rest.birth_date || null, plan: p, info: { ...info, app_due: info.app_due || null } };
+    const body = { ...rest, birth_date: rest.birth_date || null, plan: p, info: { ...info, app_due: info.app_due || null, signup_date: info.signup_date || null, no_messages_until: info.no_messages_until || null } };
     try {
       const r = client ? await api.put(`/gestao/clients/${client.id}`, body) : await api.post("/gestao/clients", body);
       toast.success(client ? "Cliente atualizado" : "Cliente cadastrado");

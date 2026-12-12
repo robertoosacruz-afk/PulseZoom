@@ -38,6 +38,9 @@ export const KINDS = {
       C("app_due", "Vencimento do aplicativo", ["vencimento aplicativo", "vencimento app"]),
       C("mac", "Mac", ["mac"]),
       C("device_key", "Device key / OTP", ["device key or otp code", "device key", "otp"]),
+      C("signup_date", "Data de cadastro", ["data cadastro", "data de cadastro", "cadastro", "cliente desde"]),
+      C("receive_messages", "Receber mensagem (Sim/Não)", ["receber mensagem", "receber mensagens", "aceita mensagem"]),
+      C("no_messages_until", "Não receber mensagem até", ["nao receber mensagem ate", "nao receber ate", "pausar mensagens ate"]),
     ],
   },
   products: {
