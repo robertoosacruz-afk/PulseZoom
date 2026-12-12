@@ -28,7 +28,7 @@ from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from zoneinfo import ZoneInfo
 
-from core import client, db, now_iso, new_id, phone_key, retire_conversation
+from core import raw_db, client, db, now_iso, new_id, phone_key, retire_conversation
 from contacts import router as contacts_router
 from servers import router as servers_router
 from links import router as links_router
@@ -95,6 +95,7 @@ class UserOut(BaseModel):
     platform_owner: bool = False
     trial_ends_at: Optional[str] = None
     has_card: bool = False
+    company_logo_id: Optional[str] = None
 
 
 class Conversation(BaseModel):
@@ -327,7 +328,8 @@ async def me(user=Depends(current_user)):
 async def me_out(user: dict) -> UserOut:
     out, cid = user_public(user), company_of(user)
     c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1, "mp_status": 1}) or {}
-    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "trial_ends_at": c.get("trial_ends_at"),
+    logo = None if cid == DEFAULT_COMPANY else (await raw_db.settings.find_one({"_id": f"{cid}:company_logo"}, {"logo_file_id": 1}) or {}).get("logo_file_id")
+    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "trial_ends_at": c.get("trial_ends_at"), "company_logo_id": logo,
                                   "has_card": c.get("mp_status") == "authorized",
                                   "company_status": "expired" if saas.trial_over(c) else c.get("status") or "owner",
                                   "platform_owner": cid == DEFAULT_COMPANY})
@@ -533,6 +535,34 @@ async def check_whatsapp(body: PhoneCheckIn, user=Depends(approved_user)):
     if found is None:
         raise HTTPException(502, "Não foi possível verificar agora. Tente de novo.")
     return {"on_whatsapp": bool(found)}
+
+
+# --------------------------- Logotipo de cada empresa assinante --------------
+@api.post("/company/logo")
+async def company_logo(file: UploadFile = File(...), user=Depends(admin_user)):
+    """The subscriber's own logo, shown in its sidebar (the shared login page keeps the platform brand)."""
+    if company_of(user) == DEFAULT_COMPANY:
+        raise HTTPException(400, "Use \"Marca do sistema\" em Configurações para o logo da Empresa 1")
+    if file.content_type not in branding.PREVIEWABLE_IMAGES:
+        raise HTTPException(400, "Envie uma imagem PNG, JPG, WEBP ou GIF")
+    raw = await file.read(branding.MAX_LOGO + 1)
+    if len(raw) > branding.MAX_LOGO:
+        raise HTTPException(413, "Logo maior que 5 MB")
+    att = await save_file(raw, file.filename or "logo.png", file.content_type, uploaded_by=str(user["_id"]))
+    old = (await db.settings.find_one({"_id": "company_logo"}) or {}).get("logo_file_id")
+    await db.settings.update_one({"_id": "company_logo"}, {"$set": {"logo_file_id": att["file_id"], "updated_at": now_iso()}}, upsert=True)
+    if old:
+        await drop_file(old)
+    return {"logo_file_id": att["file_id"]}
+
+
+@api.delete("/company/logo")
+async def company_logo_remove(user=Depends(admin_user)):
+    old = (await db.settings.find_one({"_id": "company_logo"}) or {}).get("logo_file_id")
+    await db.settings.update_one({"_id": "company_logo"}, {"$unset": {"logo_file_id": ""}})
+    if old:
+        await drop_file(old)
+    return {"logo_file_id": None}
 
 
 # --------------------------- Primeiros passos (new subscribers) -------------

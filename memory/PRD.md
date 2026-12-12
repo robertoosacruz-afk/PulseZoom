@@ -554,3 +554,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - O ReminderMedia guarda cada envio na galeria e tem o botão "Galeria" (MediaGallery), para escolher de novo com um toque, nos lembretes, na cobrança em massa e no recibo.
   - drop_file não apaga um arquivo que está na galeria.
 - 2026-12-12 BUG (produção): excluir ou cancelar uma empresa dava erro quando a assinatura dela já estava cancelada no Mercado Pago (o MP responde 400 "You can not modify a cancelled preapproval"). Corrigido com _cancel_at_mp: consulta o status antes e, se já estiver cancelada, segue em frente; se o PUT falhar, consulta de novo. Usado na exclusão e na ação "cancel".
+- 2026-12-12: logotipo por empresa.
+  - POST/DELETE /api/company/logo (só admin; para a company_1 continua valendo a "Marca do sistema"). O arquivo fica em settings "<cid>:company_logo".
+  - /auth/me agora devolve company_logo_id.
+  - O AppShell mostra esse logo no menu lateral. Em Configurações, o assinante tem o CompanyLogoCard.
+  - A tela de login continua com a marca da plataforma, porque o endereço é o mesmo para todos.

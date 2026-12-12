@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { BackupCard } from "@/components/BackupCard";
 import { BrandCard } from "@/components/BrandCard";
+import { CompanyLogoCard } from "@/components/CompanyLogoCard";
 import { VersionCard } from "@/components/VersionCard";
 import { OutageReport } from "@/components/OutageReport";
 import { GreetingCard, WaitAlertCard, GoalsCard } from "@/components/AttendSpeedCards";
@@ -240,6 +241,7 @@ export default function Settings() {
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />
           {user?.role === "admin" && <VersionCard />}
           {user?.role === "admin" && user?.platform_owner !== false && <BrandCard />}
+          {user?.role === "admin" && user?.platform_owner === false && <CompanyLogoCard />}
           {user?.role === "admin" && <BackupCard />}
         </div>
       </div>

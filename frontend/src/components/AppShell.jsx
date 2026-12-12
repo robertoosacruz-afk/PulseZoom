@@ -12,7 +12,7 @@ import { WhatsNew } from "@/components/WhatsNew";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
-import { api } from "@/lib/api";
+import { api, API } from "@/lib/api";
 import { toast } from "sonner";
 
 const nav = [
@@ -59,8 +59,13 @@ export default function AppShell({ children }) {
       {/* Side nav */}
       <aside className="w-16 md:w-60 shrink-0 h-full border-r border-white/[0.06] bg-[#0A0D14] flex flex-col">
         <div className="h-16 md:h-auto px-3 md:p-4 flex items-center border-b border-white/[0.06]">
-          <img data-testid="sidebar-logo" src={brand.logo} alt={brand.name}
-            className={`h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg md:object-contain border border-white/[0.08] ${brand.custom ? "object-contain" : "object-cover object-[12%_50%]"}`} />
+          {user?.company_logo_id ? (
+            <img data-testid="sidebar-logo" src={`${API}/media/${user.company_logo_id}`} alt={user.company_name || brand.name}
+              className="h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg object-contain border border-white/[0.08] bg-black/20" />
+          ) : (
+            <img data-testid="sidebar-logo" src={brand.logo} alt={brand.name}
+              className={`h-10 w-10 md:h-auto md:w-full md:aspect-[1715/624] rounded-lg md:object-contain border border-white/[0.08] ${brand.custom ? "object-contain" : "object-cover object-[12%_50%]"}`} />
+          )}
         </div>
         <nav className="flex-1 min-h-0 overflow-y-auto py-3 px-2 space-y-1">
           {[...nav, ...(mode !== "local" && user?.role === "admin" && user?.platform_owner ? [{ to: "/versoes", label: "Versões e clientes", icon: PackageCheck, testId: "nav-versoes" }, { to: "/empresas", label: "Empresas assinantes", icon: Building2, testId: "nav-empresas" }] : [])].map((item) => (
