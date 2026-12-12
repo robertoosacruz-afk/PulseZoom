@@ -433,3 +433,26 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - assinatura cancelada não volta por um pagamento atrasado;
   - o webhook processa dentro da requisição e responde 500 se falhar, para o Mercado Pago tentar de novo.
 - PRÓXIMAS ETAPAS (SAAS_PLAN.md): 3) clientes, respostas, servidores, links, aulas, banners e figurinhas, além de media/files, billing, equipe (ações de admin e convites com company_id) e auto_assign por empresa; 4) Gestão; 5) configurações, crons e backups; 6) cadastro → espaço (usuário da empresa e bloqueio por status). Até a etapa 6 nenhum usuário novo entra fora da company_1, então não há vazamento em produção.
+
+## 2026-12-12: Fase 2, etapas 3, 4 e 6
+- core.py: `db` agora é um _ScopedDB.
+  - Toda coleção fora de GLOBAL é limitada à empresa da requisição (CURRENT_COMPANY): find, update, aggregate, insert, bulk e o resto.
+  - Settings e counters de outras empresas usam o _id "<empresa>:<id>".
+  - `raw_db` continua sem escopo.
+- Os índices únicos agora são por empresa: customer_jid, phone_key de contacts e caixa aberto.
+- Empresas que não são a Empresa 1 ainda não têm WhatsApp: start, logout, simulate e toda a outbox respondem 409 (fica para a Fase 3).
+- Rotas da plataforma (empresas, versões, sistema, marca) usam platform_admin, ou seja, só admin da company_1.
+- Etapa 6:
+  - o e-mail do dono de uma empresa em trial ou ativa entra como admin dela (no primeiro login, ou passando de pendente na company_1);
+  - empresa em outro status recebe 402 e vê a tela SubscriptionBlocked;
+  - um 402 em qualquer chamada recarrega /auth/me.
+- A suspensão feita pelo dono (admin_suspended) não é desfeita pelo sync do Mercado Pago.
+- Ao restaurar um backup, a empresa só recebe os próprios registros, e um arquivo só volta se o storage_path não for de outra empresa.
+- Os crons de provisão rodam por empresa; os lembretes por WhatsApp e o backup automático rodam só para a Empresa 1.
+- Teste: backend/tests/tenant_check.py (duas empresas), tudo passando.
+- PENDENTE:
+  - Fase 3 (WhatsApp por empresa);
+  - backup automático por empresa;
+  - o login local (VPS) não deve promover dono por e-mail;
+  - assinante cancelado que volta;
+  - dedupe de JID no startup por empresa.

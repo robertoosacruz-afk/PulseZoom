@@ -24,6 +24,7 @@ api.interceptors.request.use(async (config) => {
 // A login token can expire while a slow request is on the way: retry once with a brand-new token.
 api.interceptors.response.use(undefined, (error) => {
   const config = error.config;
+  if (error.response?.status === 402) window.dispatchEvent(new Event("pz-subscription-blocked"));
   if (error.response?.status === 401 && config && !config._freshToken && window.Clerk?.session) {
     config._freshToken = true;
     return api.request(config);

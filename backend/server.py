@@ -308,6 +308,10 @@ async def platform_admin(user: dict = Depends(admin_user)) -> dict:
 
 @api.get("/auth/me", response_model=UserOut)
 async def me(user=Depends(current_user)):
+    return await me_out(user)
+
+
+async def me_out(user: dict) -> UserOut:
     out, cid = user_public(user), company_of(user)
     c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1}) or {}
     return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "company_status": c.get("status") or "owner",
@@ -468,13 +472,13 @@ class AvailabilityBody(BaseModel):
 @api.post("/me/availability", response_model=UserOut)
 async def set_availability(body: AvailabilityBody, user=Depends(approved_user)):
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"available": body.available}})
-    return user_public(await db.users.find_one({"_id": user["_id"]}))
+    return await me_out(await db.users.find_one({"_id": user["_id"]}))
 
 
 @api.put("/me/signature", response_model=UserOut)
 async def set_signature(body: SignatureBody, user=Depends(approved_user)):
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"signature_name": " ".join(body.signature_name.split())}})
-    return user_public(await db.users.find_one({"_id": user["_id"]}))
+    return await me_out(await db.users.find_one({"_id": user["_id"]}))
 
 
 # --------------------------- WhatsApp Connection (real, via QR) --------------

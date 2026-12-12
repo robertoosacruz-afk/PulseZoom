@@ -93,7 +93,7 @@ try:
 finally:
     mdb.users.update_one({"_id": member["_id"]}, {"$set": orig})
     for col in ("quick_replies", "gestao_clients", "gestao_cash", "settings", "counters", "gestao_receivables"):
-        mdb[col].update_many({"company_id": CID}, {"$set": {"company_id": "qa_removed", "removed_at": "test"}})
+        mdb[col].update_many({"company_id": CID}, {"$set": {"company_id": "qa_removed_" + __import__("uuid").uuid4().hex[:6], "removed_at": "test"}})
     mdb.companies.update_one({"_id": CID}, {"$set": {"status": "checkout_error"}})
 print("FAILS:", fails)
 sys.exit(1 if fails else 0)

@@ -18,6 +18,11 @@ function useMe() {
       setError(true);
     }
   }, []);
+  // a 402 from any call means the company's subscription stopped: reload the session so the blocked screen shows
+  useEffect(() => {
+    window.addEventListener("pz-subscription-blocked", refresh);
+    return () => window.removeEventListener("pz-subscription-blocked", refresh);
+  }, [refresh]);
   return { user, setUser, error, setError, refresh };
 }
 

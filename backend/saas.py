@@ -93,6 +93,8 @@ async def sync_subscription(preapproval_id: str) -> None:
     status = STATUS_MAP.get(mp_status, c.get("status"))
     if status == "active" and c.get("trial_ends_at", "") > now_iso() and not c.get("last_payment_at"):
         status = "trial"
+    if c.get("admin_suspended") or c.get("status") == "cancelled":  # the owner's decision wins over the provider's status
+        status = c.get("status")
     await db.companies.update_one({"_id": cid}, {"$set": {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id,
                                                           "updated_at": now_iso()}})
     if status in ("trial", "active") and c.get("status") == "pending_payment":
@@ -111,7 +113,7 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         return
     st = p.get("status")
     patch = {"last_payment_status": st, "updated_at": now_iso()}
-    if c.get("status") == "cancelled":
+    if c.get("status") == "cancelled" or c.get("admin_suspended"):
         await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
         return
     if st in ("approved", "processed"):
@@ -228,7 +230,7 @@ def admin_router(admin_user) -> APIRouter:
         if body.action == "cancel" and c.get("mp_preapproval_id"):
             await mp_request("PUT", f"/preapproval/{c['mp_preapproval_id']}", json={"status": "cancelled"})
         status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
-        await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "updated_at": now_iso()}})
+        await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso()}})
         return _company_out(await db.companies.find_one({"_id": cid}))
 
     @r.post("/{cid}/sync")

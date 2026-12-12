@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pymongo import UpdateOne
 from pymongo.errors import DuplicateKeyError
 
-from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso
+from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso, raw_db
 from storage import APP_NAME, _put, open_stream
 
 log = logging.getLogger("zapflow.backup")
@@ -95,6 +95,11 @@ async def restore(docs_by_col: dict) -> dict:
     mine = CURRENT_COMPANY.get() or DEFAULT_COMPANY
     for col, docs in docs_by_col.items():
         docs = [d for d in docs if d.get("company_id") in (None, mine)]  # another company's records are never brought in
+        if col == "files" and docs:  # a file record may only point at storage no other company uses
+            taken = {f["storage_path"] async for f in raw_db.files.find(
+                {"storage_path": {"$in": [d.get("storage_path") for d in docs]}, "company_id": {"$nin": [mine] + ([None] if mine == DEFAULT_COMPANY else [])}},
+                {"storage_path": 1})}
+            docs = [d for d in docs if isinstance(d.get("storage_path"), str) and d["storage_path"] not in taken]
         n = 0
         for i in range(0, len(docs), 1000):
             ops = [UpdateOne({"_id": d["_id"]}, {"$setOnInsert": {k: v for k, v in d.items() if k != "_id"}}, upsert=True) for d in docs[i:i + 1000]]
