@@ -549,3 +549,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - GMessageIn.media: a mídia vai logo depois do PDF do recibo.
   - _media_ok só aceita arquivos que pertencem à empresa.
   - UI: ReminderMedia em BulkChargeDialog (id bulk) e em ChatReceiptBox (id receipt).
+- 2026-12-12: Galeria de Mídias.
+  - Coleção gestao_media (por empresa), com GET/POST /api/gestao/media e POST /api/gestao/media/{id}/hide.
+  - O ReminderMedia guarda cada envio na galeria e tem o botão "Galeria" (MediaGallery), para escolher de novo com um toque, nos lembretes, na cobrança em massa e no recibo.
+  - drop_file não apaga um arquivo que está na galeria.

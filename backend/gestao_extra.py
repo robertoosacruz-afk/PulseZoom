@@ -377,6 +377,27 @@ def router(approved_user) -> APIRouter:
     async def read_plan_costs():
         return (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
 
+    # ---------------- Galeria de mídias (fotos/vídeos reaproveitáveis nas cobranças) ----------------
+    @r.get("/media")
+    async def media_gallery():
+        docs = await db.gestao_media.find({"hidden": {"$ne": True}}).sort("last_used_at", -1).to_list(60)
+        return [{"id": d["_id"], **{k: d.get(k) for k in ("file_id", "kind", "filename", "content_type", "size")}} for d in docs]
+
+    @r.post("/media")
+    async def media_keep(body: ReminderMediaIn):
+        if not await db.files.find_one({"_id": body.file_id, "is_deleted": False}, {"_id": 1}):
+            raise HTTPException(404, "Arquivo não encontrado")
+        await db.gestao_media.update_one({"file_id": body.file_id}, {"$set": {**body.model_dump(), "hidden": False, "last_used_at": now_iso()},
+                                                                    "$setOnInsert": {"_id": new_id(), "created_at": now_iso()}}, upsert=True)
+        return {"ok": True}
+
+    @r.post("/media/{mid}/hide")
+    async def media_hide(mid: str):
+        res = await db.gestao_media.update_one({"_id": mid}, {"$set": {"hidden": True}})
+        if not res.matched_count:
+            raise HTTPException(404, "Mídia não encontrada")
+        return {"ok": True}
+
     @r.get("/plan-profit")
     async def plan_profit(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$")):
         """Per plan, in the month: what was received from plan charges, its cost (client's total cost, else the plan's cost) and the profit."""

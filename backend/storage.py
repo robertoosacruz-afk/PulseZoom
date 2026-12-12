@@ -168,6 +168,8 @@ async def drop_file(file_id: str | None) -> None:
                         (db.banners, "image.file_id"), (db.stickers, "file_id")):
         if await coll.find_one({field: file_id}, {"_id": 1}):
             return
+    if await db.gestao_media.find_one({"file_id": file_id, "hidden": {"$ne": True}}, {"_id": 1}):
+        return  # kept in the Gestão media gallery
     if await db.settings.find_one({"_id": "gestao", "$or": [{f"reminders.{k}.media.file_id": file_id} for k in ("before", "today", "overdue")]}, {"_id": 1}):
         return  # still the photo/video of a Gestão reminder
     await db.files.update_one({"_id": file_id}, {"$set": {"is_deleted": True}})
