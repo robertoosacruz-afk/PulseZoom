@@ -1,4 +1,5 @@
 import { PlanProfit } from "@/components/gestao/PlanProfit";
+import { DueOverview } from "@/components/gestao/DueOverview";
 import { useEffect, useState } from "react";
 import { CheckCircle2, BellRing } from "lucide-react";
 import { sendDoc } from "@/components/gestao/sendDoc";
@@ -69,6 +70,7 @@ export default function GFinance() {
         <Stat testId="gfin-open-total" label={sum ? `Em aberto (${sum.open_count})` : "Em aberto"} value={sum ? brl(sum.open_cents) : "…"} tone="text-amber-300" />
         <Stat testId="gfin-received-month" label="Recebido no mês" value={sum ? brl(sum.received_month_cents) : "…"} tone="text-emerald-300" />
       </div>
+      <div className="mt-3"><DueOverview /></div>
       <div className="mt-3"><PlanProfit /></div>
       <div className="mt-3"><ReminderSettings onRun={load} /></div>
       <div className="mt-4 flex gap-2 flex-wrap">

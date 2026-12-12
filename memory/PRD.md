@@ -597,3 +597,9 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Chat (popover do vencimento): "Não receber mensagem até" com data e hora, além de "Nunca receber" e "Voltar a receber", via POST /api/gestao/clients/{id}/mute.
   - CURRENT_USER_NAME (contextvar) guarda o nome do usuário logado em cada requisição.
   - Pendente: o usuário vai enviar o print do Financeiro do Rocket para copiar a opção.
+- 2026-12-12: painel "Vencimentos" no Financeiro (igual ao Rocket).
+  - GET /api/gestao/due-overview considera os clientes ativos com plan.due_date e devolve:
+    - Ativos (em dia) e Vencidos, que somados dão 100%;
+    - Ontem, Hoje, Amanhã e Em 2 dias;
+    - para cada grupo: quantidade e soma do valor do plano.
+  - Componente DueOverview mostra quantidade, % do total e valor; o olho esconde os valores e a escolha fica salva no navegador.

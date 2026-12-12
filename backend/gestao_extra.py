@@ -410,6 +410,21 @@ def router(approved_user) -> APIRouter:
             raise HTTPException(404, "Mídia não encontrada")
         return {"ok": True}
 
+    @r.get("/due-overview")
+    async def due_overview():
+        """Clients with a plan due date: on time vs overdue, and who is due yesterday / today / tomorrow / in 2 days (count and value)."""
+        from gestao import add_days
+        t = today()
+        days = {"yesterday": add_days(t, -1), "today": t, "tomorrow": add_days(t, 1), "in2": add_days(t, 2)}
+        res = {k: {"count": 0, "cents": 0} for k in ("active", "overdue", *days)}
+        async for c in db.gestao_clients.find({"status": {"$ne": "cancelled"}, "plan.due_date": {"$type": "string", "$ne": ""}}, {"plan.due_date": 1, "plan.value_cents": 1}):
+            due, v = c["plan"]["due_date"], c["plan"].get("value_cents") or 0
+            for k in ["overdue" if due < t else "active", *[k for k, d in days.items() if d == due]]:
+                res[k]["count"] += 1
+                res[k]["cents"] += v
+        res["total"] = res["active"]["count"] + res["overdue"]["count"]
+        return res
+
     @r.get("/plan-profit")
     async def plan_profit(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$")):
         """Per plan, in the month: what was received from plan charges, its cost (client's total cost, else the plan's cost) and the profit."""
