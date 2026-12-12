@@ -44,8 +44,26 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
     p = (c or {}).get("plan") or {}
     cur = await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "open"})
     if not (c and c.get("status") != "cancelled" and p.get("billing") and p.get("value_cents") and p.get("due_date")):
-        if cur:
+        if cur and cur.get("sale_id"):
+            await _release(cur)
+        elif cur:
             await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        return
+    if cur and cur.get("sale_id"):
+        if cur["due_date"] == p["due_date"] and cur["amount_cents"] == p["value_cents"]:
+            return
+        await _release(cur)
+        cur = None
+    # a sale installment of the same client, date and value IS this month's charge: no second charge for the same thing
+    inst = await db.gestao_receivables.find_one({"client_id": cid, "status": "open", "sale_id": {"$type": "string"}, "plan_client_id": None,
+                                                 "due_date": p["due_date"], "amount_cents": p["value_cents"]})
+    if inst:
+        if cur:
+            await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "merged_into": inst["_id"]}})
+        try:
+            await db.gestao_receivables.update_one({"_id": inst["_id"], "status": "open"}, {"$set": {"plan_client_id": cid, "plan_label": p.get("plan") or "Plano"}})
+        except DuplicateKeyError:
+            pass
         return
     fields = {"amount_cents": p["value_cents"], "due_date": p["due_date"], "method_label": p.get("payment_method") or "",
               "client_name": c["name"], "plan_label": p.get("plan") or "Plano"}
@@ -54,7 +72,8 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
         return
     if not allow_past and p["due_date"] < today():
         return
-    if await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "paid", "due_date": p["due_date"]}, {"_id": 1}):
+    if await db.gestao_receivables.find_one({"status": "paid", "due_date": p["due_date"], "$or": [
+            {"plan_client_id": cid}, {"client_id": cid, "sale_id": {"$type": "string"}, "amount_cents": p["value_cents"]}]}, {"_id": 1}):
         # already paid but the due date was not moved forward (e.g. a failure right after the payment): advance now
         nxt = add_months(p["due_date"], period_months(p.get("plan")), p.get("due_day"))
         if (await db.gestao_clients.update_one({"_id": cid, "plan.due_date": p["due_date"]}, {"$set": {"plan.due_date": nxt}})).modified_count:
@@ -66,6 +85,31 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
                                                 "status": "open", "created_at": now_iso(), **fields})
     except DuplicateKeyError:
         pass
+
+
+async def _release(rec: dict) -> None:
+    """A sale installment stops being the client's monthly charge (it stays in the sale as a normal installment)."""
+    await db.gestao_receivables.update_one({"_id": rec["_id"]}, {"$unset": {"plan_client_id": "", "plan_label": ""}})
+
+
+async def merge_paid_duplicates() -> int:
+    """Idempotent: a monthly charge paid on its own while the sale had an installment of the same client, date and value
+    becomes that installment paid (one record, no double count); then each client's open charge is re-linked."""
+    n, touched = 0, set()
+    async for pr in db.gestao_receivables.find({"status": "paid", "sale_id": None, "plan_client_id": {"$type": "string"}}):
+        inst = await db.gestao_receivables.find_one({"client_id": pr["plan_client_id"], "status": "open", "sale_id": {"$type": "string"},
+                                                     "due_date": pr["due_date"], "amount_cents": pr["amount_cents"]})
+        if not inst:
+            continue
+        paid = {k: v for k, v in pr.items() if k.startswith(("paid_", "receipt_"))}
+        await db.gestao_receivables.update_one({"_id": inst["_id"], "status": "open"}, {"$set": {
+            **paid, "status": "paid", "plan_client_id": pr["plan_client_id"], "plan_label": pr.get("plan_label") or "Plano", "merged_from": pr["_id"]}})
+        await db.gestao_receivables.update_one({"_id": pr["_id"]}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "merged_into": inst["_id"]}})
+        n += 1
+        touched.add(pr["plan_client_id"])
+    async for c in db.gestao_clients.find({"plan.billing": True, "plan.due_date": {"$type": "string"}}, {"_id": 1}):
+        await sync_plan_charge(c["_id"])
+    return n
 
 
 async def on_charge_paid(rec: dict) -> None:

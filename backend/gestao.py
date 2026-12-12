@@ -463,6 +463,8 @@ def router(approved_user) -> APIRouter:
             await db.gestao_quotes.update_one({"_id": body.quote_id}, {"$set": {"status": "approved", "sale_id": sid, "approved_at": now_iso()}})
         if recs:
             await db.gestao_receivables.insert_many(recs)
+        from gestao_plan import sync_plan_charge
+        await sync_plan_charge(sale["client_id"])
         return out(sale)
 
     @r.get("/sales/{sid}")
@@ -481,12 +483,15 @@ def router(approved_user) -> APIRouter:
         for x in recs:  # installments already paid keep their real payment date, method and receipt
             p = prev.pop(x["due_date"], None) if x["status"] == "paid" else None
             if p:
-                x.update({k: v for k, v in p.items() if k.startswith(("paid_", "receipt_")) or k in ("cash_id",)})
+                x.update({k: v for k, v in p.items() if k.startswith(("paid_", "receipt_")) or k in ("cash_id", "plan_client_id", "plan_label", "merged_from")})
         keep = {k: old[k] for k in ("created_by", "created_by_name", "created_at", "quote_id", "receipt_sent_at", "company_id") if k in old}
         await db.gestao_sales.replace_one({"_id": sid}, {**sale, **keep, "updated_at": now_iso(), "updated_by_name": user.get("name") or user.get("email")})
         await db.gestao_receivables.delete_many({"sale_id": sid})
         if recs:
             await db.gestao_receivables.insert_many(recs)
+        from gestao_plan import sync_plan_charge
+        for cid in {old["client_id"], sale["client_id"]}:
+            await sync_plan_charge(cid)
         return out(await db.gestao_sales.find_one({"_id": sid}))
 
     @r.delete("/sales/{sid}")
@@ -494,6 +499,8 @@ def router(approved_user) -> APIRouter:
         s = await _get(db.gestao_sales, sid, "Venda")
         await db.gestao_receivables.delete_many({"sale_id": sid})
         await db.gestao_sales.delete_one({"_id": sid})
+        from gestao_plan import sync_plan_charge
+        await sync_plan_charge(s["client_id"])
         if s.get("quote_id"):  # the quote can become a sale again
             await db.gestao_quotes.update_one({"_id": s["quote_id"], "sale_id": sid}, {"$set": {"status": "open"}, "$unset": {"sale_id": "", "approved_at": ""}})
         return {"ok": True}
@@ -506,6 +513,8 @@ def router(approved_user) -> APIRouter:
         await db.gestao_sales.update_one({"_id": sid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "subscription.active": False}
                                          if s.get("subscription") else {"status": "cancelled", "cancelled_at": now_iso()}})
         await db.gestao_receivables.update_many({"sale_id": sid, "status": "open"}, {"$set": {"status": "cancelled"}})
+        from gestao_plan import sync_plan_charge
+        await sync_plan_charge(s["client_id"])
         return {"ok": True}
 
     # ---------------- Receivables ----------------

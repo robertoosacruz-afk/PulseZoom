@@ -2169,6 +2169,8 @@ async def startup():
     await gestao_import.backfill_keys()
     await migrate_to_company_1()
     await gestao.copy_contact_types()
+    from gestao_plan import merge_paid_duplicates
+    await merge_paid_duplicates()
     await db.gestao_bulk.update_many({"status": "running"}, {"$set": {"status": "interrupted"}})
     # chats already waiting before response tracking existed start their timer from the last customer message
     await db.conversations.update_many({"waiting_since": {"$exists": False}, "last_from": "customer", "status": {"$ne": "resolved"}, "is_group": {"$ne": True}},

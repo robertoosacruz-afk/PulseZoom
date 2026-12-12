@@ -577,3 +577,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Alterar a data pelo chat grava na ficha e na cobrança em aberto.
   - "Dar baixa" na Gestão avança o vencimento e avisa o chat ao vivo.
   - Pelo chat, "Pago" e "Remover" ficam bloqueados para esses clientes; o reagendamento só vale enquanto for posterior ao vencimento da ficha.
+- 2026-12-12: mensalidade ligada às parcelas da venda.
+  - Se o cliente tem uma parcela de venda em aberto com a mesma data e o mesmo valor da mensalidade, essa parcela vira a cobrança do mês (recebe plan_client_id); não é criada uma segunda cobrança.
+  - "Dar baixa" quita a parcela e avança o vencimento.
+  - Ao criar, editar, cancelar ou excluir a venda, o vínculo é refeito (sync_plan_charge).
+  - Acerto na inicialização (merge_paid_duplicates, idempotente): uma mensalidade já paga que duplicava uma parcela em aberto passa o pagamento para a parcela e fica cancelada com merged_into, sem contar o valor duas vezes.
