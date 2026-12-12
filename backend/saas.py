@@ -327,6 +327,46 @@ def admin_router(admin_user) -> APIRouter:
         await sync_subscription(c["mp_preapproval_id"])
         return _company_out(await db.companies.find_one({"_id": cid}))
 
+    class DeleteIn(BaseModel):
+        confirm: str = Field(min_length=1, max_length=200)
+
+    @r.post("/{cid}/delete")
+    async def delete_company(cid: str, body: DeleteIn):
+        """Owner's explicit request: cancels the subscription, disconnects its WhatsApp and erases every record of THIS company."""
+        from core import GLOBAL, raw_db
+        import wa_bridge
+        c = await db.companies.find_one({"_id": cid})
+        if not c or cid in ("company_1", "") or not isinstance(cid, str):
+            raise HTTPException(404, "Empresa não encontrada")
+        if body.confirm.strip().lower() != (c.get("company") or "").strip().lower():
+            raise HTTPException(400, "Digite o nome da empresa exatamente como aparece para confirmar")
+        if c.get("mp_preapproval_id") and c.get("mp_status") not in ("cancelled", None):
+            try:
+                await mp_request("PUT", f"/preapproval/{c['mp_preapproval_id']}", json={"status": "cancelled"})
+            except HTTPException as e:
+                raise HTTPException(424, f"Não consegui cancelar a assinatura no Mercado Pago ({e.detail}). Nada foi apagado.")
+        b = wa_bridge.bridges.pop(cid, None)
+        if b:
+            try:
+                await b._in_company(b.stop, True)  # logout: the phone leaves the linked devices
+            except Exception:
+                log.exception("stop bridge %s", cid)
+        for path in (wa_bridge.session_path(cid), wa_bridge.session_path(cid) + ".snapshot"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        removed = {}
+        for name in await raw_db.list_collection_names():
+            if name in GLOBAL:
+                continue
+            n = (await raw_db[name].delete_many({"company_id": cid})).deleted_count  # strictly this company's documents
+            if n:
+                removed[name] = n
+        await raw_db.companies.delete_one({"_id": cid})
+        log.warning("company %s (%s) deleted by the owner: %s", cid, c.get("company"), removed)
+        return {"ok": True, "removed": removed}
+
     return r
 
 

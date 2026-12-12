@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Building2, RefreshCw, Copy } from "lucide-react";
 import { api } from "@/lib/api";
+import { DeleteCompanyButton } from "@/components/DeleteCompanyDialog";
 
 const ST = { trial: ["Em teste", "bg-sky-500/15 text-sky-300"], expired: ["Teste terminou", "bg-amber-400/15 text-amber-300"], active: ["Ativa", "bg-emerald-500/15 text-emerald-300"], pending_payment: ["Aguardando pagamento", "bg-amber-400/15 text-amber-300"],
   suspended: ["Suspensa", "bg-rose-500/15 text-rose-300"], cancelled: ["Cancelada", "bg-white/[0.06] text-slate-400"] };
@@ -65,6 +66,7 @@ export default function Companies() {
             {c.status === "suspended" ? <button type="button" data-testid={`company-reactivate-${c.id}`} onClick={() => act(c, "reactivate")} className="h-8 rounded-md border border-emerald-500/40 px-3 text-xs text-emerald-300">Reativar</button>
               : c.status !== "cancelled" && <button type="button" data-testid={`company-suspend-${c.id}`} onClick={() => act(c, "suspend")} className="h-8 rounded-md border border-amber-400/40 px-3 text-xs text-amber-300">Suspender</button>}
             {c.status !== "cancelled" && <button type="button" data-testid={`company-cancel-${c.id}`} onClick={() => window.confirm(`Cancelar a assinatura de ${c.company} no Mercado Pago? Não dá para desfazer.`) && act(c, "cancel")} className="h-8 rounded-md border border-rose-500/40 px-3 text-xs text-rose-300">Cancelar assinatura</button>}
+            <DeleteCompanyButton company={c} onDone={load} />
           </div>
         ); })}
       </div>

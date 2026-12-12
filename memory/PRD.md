@@ -525,3 +525,13 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 ## 2026-12-12: lucro por plano
 - GET /api/gestao/plan-profit?month=YYYY-MM devolve, por plano, as mensalidades pagas no mês (paid_date), o custo de cada uma (total_cost_cents do cliente ou, se vazio, plan_costs[plano]), o lucro, os clientes ativos e o valor dos planos.
 - No Financeiro, o cartão PlanProfit fica acima dos lembretes e tem navegação por mês.
+
+## 2026-12-12: excluir empresa (definitivo, pedido do dono)
+- POST /api/admin/companies/{cid}/delete {confirm: nome da empresa}. Só o platform admin pode, e nunca na company_1.
+- O que faz, nesta ordem:
+  - cancela o preapproval no Mercado Pago (se falhar, não apaga nada);
+  - desconecta o WhatsApp (logout) e remove o arquivo de sessão;
+  - apaga com delete_many({company_id: cid}) cada coleção que não está em GLOBAL;
+  - apaga o registro da empresa.
+- Os arquivos no object storage ficam órfãos.
+- UI: DeleteCompanyButton em /empresas, com diálogo onde é preciso digitar o nome.
