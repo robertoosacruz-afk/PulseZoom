@@ -173,7 +173,8 @@ COMPANY_NAME: ContextVar[str | None] = ContextVar("company_name", default=None)
 
 async def _owned_company(email: str) -> dict | None:
     """A subscriber's owner e-mail opens their own company's space as its administrator."""
-    return await db.companies.find_one({"email": email, "status": {"$in": list(ACTIVE_COMPANY)}, "_id": {"$ne": DEFAULT_COMPANY}},
+    # an expired trial also opens its space (on the "Assinar agora" screen)
+    return await db.companies.find_one({"email": email, "status": {"$in": [*ACTIVE_COMPANY, "expired"]}, "_id": {"$ne": DEFAULT_COMPANY}},
                                        sort=[("created_at", DESCENDING)])
 
 

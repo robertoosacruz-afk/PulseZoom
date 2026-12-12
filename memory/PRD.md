@@ -480,3 +480,18 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - WhatsApp: start e logout exigem admin_user. Só o admin recebe o qr_image; atendentes veem apenas o status e o aviso wa-admin-only-note.
 - Entrada do assinante: qualquer usuário da company_1 (pendente ou aprovado) que não esteja em ADMIN_EMAIL passa para a empresa ativa que tem o seu e-mail, como admin.
 - saas.send_welcome manda um único e-mail com 5 primeiros passos e o botão de entrar. Dispara quando o sync muda pending_payment para trial ou ativa (welcome_email_at).
+
+## 2026-12-12: teste sem cartão, painel do assinante, indique e ganhe
+- O cadastro cria a empresa direto em "trial" (15 dias, sem cartão) e manda para /assinatura. Lá o cliente pode cadastrar o cartão quando quiser (POST /signup/company/{id}/checkout, os dias de teste que faltam continuam grátis, arredondados para cima).
+- Fim do teste sem cartão: trial_over ou o cron marcam "expired". A API responde 402 e a tela SubscriptionBlocked mostra "Assinar agora".
+- Quem cancelou e volta ganha um espaço novo, mas já em "expired" (sem segundo teste grátis). Suspensos e expirados recebem 409 no cadastro.
+- Indique e Ganhe:
+  - o link é /assinar?ref=<cid>;
+  - o 1º pagamento aprovado da indicada dá referral_credits+1 a quem indicou (idempotente via referral_from);
+  - em /empresas, o botão "Mês grátis dado" desconta um crédito.
+- Painel: CompanySummary no topo de Métricas (GET /api/company/summary, só admin), com o cartão de indicação para assinantes.
+- PENDENTE (revisão iteration_14):
+  - corrida de checkout duplicado;
+  - botão de crédito sem trava;
+  - status "processed" de pagamento autorizado;
+  - suspenso sem cartão sem opção de cartão.

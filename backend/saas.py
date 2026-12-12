@@ -1,5 +1,6 @@
 """Pulse Zoom online (SaaS) — Fase 1: sales sign-up + Mercado Pago subscription (R$ 50/mês, 15 dias grátis)."""
 import hashlib
+import math
 import hmac
 import logging
 import os
@@ -60,7 +61,8 @@ def trial_over(c: dict) -> bool:
 
 async def _checkout(c: dict) -> str:
     """Mercado Pago subscription for the company; the remaining trial days stay free."""
-    left = (datetime.fromisoformat(c["trial_ends_at"]) - datetime.now(timezone.utc)).days if c.get("trial_ends_at") else 0
+    secs = (datetime.fromisoformat(c["trial_ends_at"]) - datetime.now(timezone.utc)).total_seconds() if c.get("trial_ends_at") else 0
+    left = math.ceil(secs / 86400) if secs > 0 else 0  # a partial last day still counts: never charge before the trial ends
     recurring = {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL"}
     if left >= 1:
         recurring["free_trial"] = {"frequency": left, "frequency_type": "days"}
@@ -110,7 +112,9 @@ def valid_signature(signature: str, request_id: str, data_id: str) -> bool:
 async def _apply(c: dict, patch: dict) -> None:
     """A status change only applies if nobody changed the company meanwhile (owner suspension or cancel always wins)."""
     if "status" in patch:
-        res = await db.companies.update_one({"_id": c["_id"], "status": c.get("status"), "admin_suspended": {"$ne": True}}, {"$set": patch})
+        # the trial-expiry job may have just marked it "expired": a confirmed card or payment still unlocks it
+        was = [c.get("status"), "expired"] if patch["status"] in ("trial", "active") else [c.get("status")]
+        res = await db.companies.update_one({"_id": c["_id"], "status": {"$in": was}, "admin_suspended": {"$ne": True}}, {"$set": patch})
         if res.matched_count:
             return
         patch = {k: v for k, v in patch.items() if k != "status"}
@@ -153,10 +157,10 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         return
     if st in ("approved", "processed"):
         patch.update(last_payment_at=now_iso(), status="active")
-        if c.get("referred_by") and (await db.companies.update_one({"_id": c["_id"], "referral_rewarded": {"$ne": True}},
-                                                                   {"$set": {"referral_rewarded": True}})).modified_count:
-            await db.companies.update_one({"_id": c["referred_by"]}, {"$inc": {"referral_credits": 1},
-                                                                      "$push": {"referrals": {"company": c.get("company"), "at": now_iso()}}})
+        if c.get("referred_by"):  # one credit per referred company, in a single idempotent write
+            await db.companies.update_one({"_id": c["referred_by"], "referral_from": {"$ne": c["_id"]}},
+                                          {"$inc": {"referral_credits": 1}, "$addToSet": {"referral_from": c["_id"]},
+                                           "$push": {"referrals": {"company": c.get("company"), "at": now_iso()}}})
     elif st in ("rejected", "cancelled", "refunded", "charged_back") and c.get("trial_ends_at", "") < now_iso():
         patch["status"] = "suspended"
     await _apply(c, patch)
@@ -186,20 +190,25 @@ def public_router() -> APIRouter:
     @r.post("/signup/company")
     async def signup(body: SignupIn):
         email = body.email.lower()
-        old = await db.companies.find_one({"email": email, "status": {"$in": ["trial", "active", "pending_payment", "expired"]}}, {"_id": 1, "status": 1})
+        old = await db.companies.find_one({"email": email, "status": {"$in": ["trial", "active", "pending_payment", "expired", "suspended"]}},
+                                         {"_id": 1, "status": 1})
+        # a returning cancelled subscriber gets a new space, but no second free trial
+        returning = bool(await db.companies.find_one({"email": email, "status": "cancelled"}, {"_id": 1}))
         if old:
-            msg = ("O teste grátis deste e-mail já foi usado. Assine pela página da sua assinatura para continuar." if old["status"] == "expired"
+            msg = ("O teste grátis deste e-mail já foi usado. Assine pela página da sua assinatura para continuar." if old["status"] in ("expired", "suspended")
                    else "Já existe uma empresa com este e-mail. Fale com o suporte se precisar de ajuda.")
             raise HTTPException(409, msg)
         cid = new_id()
         referrer = await db.companies.find_one({"_id": body.ref, "status": {"$in": ["trial", "active"]}}, {"company": 1}) if body.ref else None
-        trial_end = (datetime.now(timezone.utc) + timedelta(days=TRIAL_DAYS)).isoformat()
-        doc = {"_id": cid, **body.model_dump(exclude={"ref"}), "email": email, "phone": re.sub(r"\D", "", body.phone), "status": "trial",
+        trial_end = (datetime.now(timezone.utc) + timedelta(days=0 if returning else TRIAL_DAYS)).isoformat()
+        doc = {"_id": cid, **body.model_dump(exclude={"ref"}), "email": email, "phone": re.sub(r"\D", "", body.phone),
+               "status": "expired" if returning else "trial",
                "trial_ends_at": trial_end, "created_at": now_iso(), "trial_notice_at": None, "welcome_email_at": None,
                "referred_by": referrer["_id"] if referrer else None, "referred_by_name": referrer.get("company") if referrer else None}
         await db.companies.insert_one(doc)  # free trial starts now; the card is asked for later
-        await _alert(doc, "trial")
-        await send_welcome(doc)
+        if not returning:
+            await _alert(doc, "trial")
+            await send_welcome(doc)
         return {"id": cid}
 
     @r.post("/signup/company/{cid}/checkout")
