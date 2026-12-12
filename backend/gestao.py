@@ -74,7 +74,14 @@ class ClientPlan(BaseModel):
     pix: str = Field("", max_length=500)
     due_date: str | None = Field(None, pattern=DATE_RE)
     due_day: int | None = Field(None, ge=1, le=31)
+    period_days: int | None = Field(None, ge=1, le=1000)  # e.g. quarterly + 1 free month = 120 days
     billing: bool = False
+
+
+class MuteIn(BaseModel):
+    forever: bool = False
+    until: str | None = Field(None, pattern=DATE_RE)  # both empty = receive messages again
+    time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class ClientInfo(BaseModel):
@@ -91,6 +98,7 @@ class ClientInfo(BaseModel):
     has_cell_point: bool | None = None
     no_messages: bool = False  # client asked not to receive automatic messages
     no_messages_until: str | None = Field(None, pattern=DATE_RE)  # ...or only until this date
+    no_messages_until_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # ...and this time (empty = whole day)
 
 
 class ClientIn(BaseModel):
@@ -263,6 +271,67 @@ async def copy_contact_types() -> int:
     return n
 
 
+DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def now_hm() -> str:
+    return datetime.now(TZ).strftime("%H:%M")
+
+
+def muted(info: dict | None) -> bool:
+    """Client asked not to receive messages: for good, or until a date (and time)."""
+    i = info or {}
+    if i.get("no_messages"):
+        return True
+    until, t = i.get("no_messages_until"), today()
+    return bool(until) and (until > t or (until == t and (not i.get("no_messages_until_time") or now_hm() < i["no_messages_until_time"])))
+
+
+LABELS = {"name": "Nome", "phone": "Telefone", "phone2": "Telefone 2", "document": "CPF/CNPJ", "email": "E-mail", "birth_date": "Nascimento",
+          "notes": "Observações", "plan.server": "Servidor", "plan.plan": "Plano", "plan.value_cents": "Valor do plano",
+          "plan.payment_method": "Pagamento", "plan.screens": "Telas", "plan.total_cost_cents": "Custo", "plan.credits": "Créditos",
+          "plan.pix": "Pix", "plan.due_date": "Vencimento", "plan.period_days": "Dias do plano", "plan.billing": "Cobrança mensal",
+          "info.source": "Captação", "info.referred_by": "Indicado por", "info.device": "Dispositivo", "info.app": "Aplicativo",
+          "info.app_due": "Vencimento do app", "info.mac": "MAC", "info.device_key": "Device key", "info.client_type": "Tipo de cliente",
+          "info.has_cell_point": "Ponto celular", "info.no_messages": "Não receber mensagens", "info.no_messages_until": "Sem mensagens até",
+          "info.no_messages_until_time": "Sem mensagens até (hora)", "info.signup_date": "Data de cadastro"}
+SKIP = {"plan.due_day", "phone_key", "phone2_key", "document_key"}
+
+
+def _flat(d: dict, pre: str = "") -> dict:
+    out_: dict = {}
+    for k, v in (d or {}).items():
+        if isinstance(v, dict) and k in ("plan", "info", "address"):
+            out_.update(_flat(v, f"{k}."))
+        else:
+            out_[pre + k] = v
+    return out_
+
+
+def fmt_val(k: str, v) -> str:
+    if v in (None, "", []):
+        return "—"
+    if isinstance(v, bool):
+        return "Sim" if v else "Não"
+    if k.endswith("_cents") and isinstance(v, int):
+        return f"R$ {v / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    if isinstance(v, str) and DATE_ONLY.match(v):
+        return f"{v[8:10]}/{v[5:7]}/{v[:4]}"
+    return str(v)
+
+
+def diff_client(old: dict, new: dict) -> list[dict]:
+    a, b = _flat(old), _flat(new)
+    keys = [k for k in b if k not in SKIP and (k in LABELS or k.startswith("address."))]
+    return [{"field": LABELS.get(k, "Endereço · " + k.split(".", 1)[-1]), "old": fmt_val(k, a.get(k)), "new": fmt_val(k, b.get(k))}
+            for k in keys if fmt_val(k, a.get(k)) != fmt_val(k, b.get(k))]
+
+
+async def log_history(cid: str, by: str, action: str, changes: list[dict] | None = None) -> None:
+    await db.gestao_client_history.insert_one({"_id": new_id(), "client_id": cid, "at": now_iso(), "by_name": by,
+                                               "action": action, "changes": changes or []})
+
+
 def who(user: dict) -> str:
     return user.get("name") or user.get("email") or "Equipe"
 
@@ -293,6 +362,7 @@ def router(approved_user) -> APIRouter:
         """Cancels the registration without deleting it: history stays, it leaves the client count and the sale picker."""
         await _get(db.gestao_clients, cid, "Cliente")
         await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "cancelled_by_name": who(user), **edited(user)}})
+        await log_history(cid, who(user), "Cadastro cancelado")
         from gestao_plan import sync_plan_charge
         await sync_plan_charge(cid)
         return {"ok": True}
@@ -301,6 +371,7 @@ def router(approved_user) -> APIRouter:
     async def reactivate_client(cid: str, user=Depends(approved_user)):
         await _get(db.gestao_clients, cid, "Cliente")
         await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "active", **edited(user)}, "$unset": {"cancelled_at": "", "cancelled_by_name": ""}})
+        await log_history(cid, who(user), "Cadastro reativado")
         from gestao_plan import sync_plan_charge
         await sync_plan_charge(cid)
         return {"ok": True}
@@ -314,6 +385,7 @@ def router(approved_user) -> APIRouter:
         doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), "created_by_name": who(user), **client_keys(body.document, body.phone),
                "phone2_key": client_keys("", body.phone2)["phone_key"]}
         await db.gestao_clients.insert_one(doc)
+        await log_history(doc["_id"], who(user), "Cadastro criado")
         await sync_plan_charge(doc["_id"])
         return out(doc)
 
@@ -329,8 +401,11 @@ def router(approved_user) -> APIRouter:
         # the billing day only changes when the owner picks a new due date
         body.plan.due_day = (old.get("due_day") if body.plan.due_date == old.get("due_date") and old.get("due_day") else None) or (
             int(body.plan.due_date[8:]) if body.plan.due_date else None)
+        changes = diff_client(c, body.model_dump())
         await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), **edited(user), **client_keys(body.document, body.phone),
                                                                "phone2_key": client_keys("", body.phone2)["phone_key"]}})
+        if changes:
+            await log_history(cid, who(user), "Ficha editada", changes)
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await sync_plan_charge(cid)
@@ -344,8 +419,26 @@ def router(approved_user) -> APIRouter:
         sales = await db.gestao_sales.find({"client_id": cid}).sort("created_at", -1).to_list(500)
         owed = await db.gestao_receivables.find({"client_id": cid, "status": "open"}).to_list(2000)
         charge = next((x for x in owed if x.get("plan_client_id") == cid), None)
+        hist = await db.gestao_client_history.find({"client_id": cid}).sort("at", -1).to_list(100)
         return {**out(c), "sales": [out(s) for s in sales], "owed_cents": sum(x["amount_cents"] for x in owed),
-                "plan_charge": out(charge) if charge else None}
+                "plan_charge": out(charge) if charge else None, "history": [out(h) for h in hist]}
+
+    @r.post("/clients/{cid}/mute")
+    async def mute_client(cid: str, body: MuteIn, user=Depends(approved_user)):
+        """Stop / resume automatic messages (from the chat), same fields as the ficha's "não receber mensagens"."""
+        c = await _get(db.gestao_clients, cid, "Cliente")
+        if body.until and body.until < today():
+            raise HTTPException(400, "Escolha uma data a partir de hoje")
+        new = {"no_messages": body.forever, "no_messages_until": None if body.forever else body.until,
+               "no_messages_until_time": None if body.forever or not body.until else body.time}
+        info = {**(c.get("info") or {}), **new}
+        changes = diff_client({"info": c.get("info") or {}}, {"info": info})
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**{f"info.{k}": v for k, v in new.items()}, **edited(user)}})
+        if changes:
+            await log_history(cid, who(user), "Mensagens automáticas (pelo chat)", changes)
+        from gestao_plan import notify_client_chats
+        await notify_client_chats(cid)
+        return {"info": info, "muted": muted(info)}
 
     @r.delete("/clients/{cid}")
     async def delete_client(cid: str):
@@ -354,6 +447,7 @@ def router(approved_user) -> APIRouter:
         # plan charges and imported installments (no active sale) would otherwise stay "a receber" forever
         await db.gestao_receivables.update_many({"client_id": cid, "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
         await db.gestao_clients.delete_one({"_id": cid})
+        await db.gestao_client_history.delete_many({"client_id": cid})
         return {"ok": True}
 
     # ---------------- Products ----------------
@@ -545,6 +639,10 @@ def router(approved_user) -> APIRouter:
         if not res.modified_count:
             raise HTTPException(404, "Parcela não encontrada ou já paga")
         rec = await db.gestao_receivables.find_one({"_id": rid})
+        if rec.get("client_id"):
+            what = f"Parcela {rec['number']}/{rec['of']}" if rec.get("of") else f"Mensalidade {rec.get('number', '')}".strip()
+            await log_history(rec["client_id"], who(user), "Baixa", [{"field": what, "old": f"vence {fmt_val('d', rec['due_date'])}",
+                                                                       "new": f"paga {fmt_val('d', body.paid_date)} · {body.method} · {fmt_val('amount_cents', rec['amount_cents'])}"}])
         from gestao_plan import on_charge_paid
         await on_charge_paid(rec)
         return out(rec)

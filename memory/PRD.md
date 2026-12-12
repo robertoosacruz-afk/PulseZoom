@@ -587,3 +587,13 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Lista de clientes: filtros ctype (P2P / IPTV / IPTV + P2P) e cell (yes/no), aplicados também na cobrança em massa.
   - Autoria: clientes, produtos, vendas, orçamentos e baixas gravam created_by_name, updated_by_name e cancelled_by_name, além de rejected_by_name (orçamentos) e paid_by_name (baixas).
   - O componente <Author> mostra a autoria nos cartões de clientes, na ficha do cliente, em vendas, produtos e orçamentos; no Financeiro aparece "baixa por".
+- 2026-12-12: histórico da ficha, dias do plano e pausa de mensagens.
+  - Histórico de alterações (gestao_client_history; também entra no backup e sai ao excluir o cliente):
+    - registra criação, edição (campo de → para), cancelamento, reativação, baixa, mudança de vencimento pelo chat e pausa de mensagens;
+    - mostra quem fez e quando, na ficha do cliente.
+  - Selo do tipo de cliente e do ponto celular no cartão da lista de clientes.
+  - plan.period_days: se preenchido, a baixa avança o vencimento por esse número de dias; vazio segue os meses do plano.
+  - info.no_messages_until_time: hora limite da pausa; a função muted() respeita data e hora.
+  - Chat (popover do vencimento): "Não receber mensagem até" com data e hora, além de "Nunca receber" e "Voltar a receber", via POST /api/gestao/clients/{id}/mute.
+  - CURRENT_USER_NAME (contextvar) guarda o nome do usuário logado em cada requisição.
+  - Pendente: o usuário vai enviar o print do Financeiro do Rocket para copiar a opção.

@@ -60,6 +60,10 @@ export default function GClients() {
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">{c.phone && <><Phone className="h-3 w-3" />{c.phone}</>}{c.document && <span className="text-slate-500">· {c.document}</span>}</p>
               {(c.plan?.plan || c.plan?.server) && <p data-testid={`gclient-plan-line-${c.id}`} className="text-[11px] text-slate-400 mt-0.5 truncate">{[c.plan.plan, c.plan.server, c.plan.value_cents != null && brl(c.plan.value_cents)].filter(Boolean).join(" · ")}{c.plan.due_date && <span className={c.plan.due_date < todayISO() ? "text-rose-300" : "text-emerald-300/90"}> · vence {fmtDate(c.plan.due_date)}</span>}</p>}
               {c.address?.city && <p className="text-[11px] text-slate-500 mt-0.5">{c.address.city}{c.address.state ? `/${c.address.state}` : ""}</p>}
+              {(c.info?.client_type || c.info?.has_cell_point) && <p className="mt-1.5 flex flex-wrap gap-1">
+                {c.info.client_type && <span data-testid={`gclient-type-chip-${c.id}`} className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200">{c.info.client_type}</span>}
+                {c.info.has_cell_point && <span data-testid={`gclient-cell-chip-${c.id}`} className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-200">Ponto celular</span>}
+              </p>}
               <Author d={c} testId={`gclient-author-${c.id}`} className="mt-1" />
             </button>
             <div className="flex justify-end gap-1 mt-2">

@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from contacts import _upsert_op
-from core import db, now_iso
+from core import CURRENT_USER_NAME, db, now_iso
 from realtime import notify
 
 router = APIRouter(prefix="/conversations/{conv_id}/billing")
@@ -79,7 +79,8 @@ async def gestao_dues(keys: list[str]) -> dict[str, dict]:
     if want:
         by = {}
         async for g in db.gestao_clients.find({**GESTAO_Q, "$or": [{"phone_key": {"$in": want}}, {"phone2_key": {"$in": want}}]},
-                                              {"phone_key": 1, "phone2_key": 1, "plan.due_date": 1}).sort("name", 1):
+                                              {"phone_key": 1, "phone2_key": 1, "plan.due_date": 1, "info.no_messages": 1,
+                                               "info.no_messages_until": 1, "info.no_messages_until_time": 1}).sort("name", 1):
             for k in (g.get("phone2_key"), g.get("phone_key")):  # main phone wins
                 if k:
                     by[k] = g
@@ -92,7 +93,7 @@ def from_gestao(g: dict, b: dict | None) -> dict:
     due = g["plan"]["due_date"]
     resched = (b or {}).get("rescheduled_to")
     return {"due_date": due, "next_due": due, "rescheduled_to": resched if resched and resched > due else None,
-            "last_paid_at": (b or {}).get("last_paid_at"), "gestao_client_id": g["_id"]}
+            "last_paid_at": (b or {}).get("last_paid_at"), "gestao_client_id": g["_id"], "mute": g.get("info") or {}}
 
 
 async def attach_billing(convs: list[dict]) -> list[dict]:
@@ -150,7 +151,11 @@ async def set_due_date(conv_id: str, body: DueBody):
     if g:  # same date in the Gestão ficha and its open monthly charge
         from gestao_plan import sync_plan_charge
         d = body.due_date.isoformat()
+        from gestao import fmt_val, log_history
+        old = (await db.gestao_clients.find_one({"_id": g["_id"]}, {"plan.due_date": 1}))["plan"]["due_date"]
         await db.gestao_clients.update_one({"_id": g["_id"]}, {"$set": {"plan.due_date": d, "plan.due_day": body.due_date.day, "updated_at": now_iso()}})
+        if old != d:
+            await log_history(g["_id"], CURRENT_USER_NAME.get(), "Vencimento alterado pelo chat", [{"field": "Vencimento", "old": fmt_val("d", old), "new": fmt_val("d", d)}])
         await sync_plan_charge(g["_id"])
     col, where, _old = await _current(conv_id, create=bool(body.due_date))
     billing = None if not body.due_date else {

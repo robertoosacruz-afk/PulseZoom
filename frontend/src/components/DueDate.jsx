@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ChatMuteControl } from "@/components/ChatMuteControl";
 
 const STYLES = {
   on_time: { cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40", label: "Em dia", Icon: CalendarCheck2 },
@@ -87,6 +88,8 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
           <DateAction testId="due-reschedule" label="Reagendar para (não muda a data original)" value={resched} onChange={setResched} busy={busy === "resched"}
             onSave={() => run("resched", () => api.post(`${base}/reschedule`, { date: resched }), "Pagamento reagendado")} />
         )}
+        {billing?.gestao_client_id && <ChatMuteControl mute={billing.mute} busy={busy === "mute"}
+          onSave={(b) => run("mute", () => api.post(`/gestao/clients/${billing.gestao_client_id}/mute`, b), b.forever ? "Não vai receber mensagens automáticas" : b.until ? "Mensagens pausadas" : "Volta a receber mensagens")} />}
         <DateAction testId="due-original" label={billing ? "Alterar data original" : "Data de vencimento"} value={due} onChange={setDue} busy={busy === "due"}
           onSave={() => run("due", () => api.put(base, { due_date: due }), "Data de vencimento salva")} />
         {billing && !billing.gestao_client_id && (

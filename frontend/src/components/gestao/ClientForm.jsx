@@ -16,9 +16,10 @@ const EMPTY_PLAN = { server: "", plan: "", value: "", payment_method: "", due_da
 const EMPTY_INFO = { source: "", referred_by: "", device: "", app: "", app_due: "", mac: "", device_key: "", m3u: "", signup_date: "", no_messages: false, no_messages_until: "", client_type: null, has_cell_point: null };
 
 const planIn = (p = {}) => ({ ...EMPTY_PLAN, ...p, value: p.value_cents == null ? "" : centsInput(p.value_cents), due_date: p.due_date || "",
-  total_cost: p.total_cost_cents == null ? "" : centsInput(p.total_cost_cents), screens: p.screens ?? "", billing: p.billing ?? !p.value_cents });
+  total_cost: p.total_cost_cents == null ? "" : centsInput(p.total_cost_cents), screens: p.screens ?? "", period_days: p.period_days ?? "", billing: p.billing ?? !p.value_cents });
 const planOut = ({ value, total_cost, ...p }) => ({ ...p, value_cents: value === "" ? null : toCents(value), total_cost_cents: total_cost === "" ? null : toCents(total_cost),
-  screens: p.screens === "" ? null : Number(p.screens) || null, due_date: p.due_date || null });
+  screens: p.screens === "" ? null : Number(p.screens) || null, due_date: p.due_date || null,
+  period_days: p.period_days === "" || p.period_days == null ? null : Number(p.period_days) || null });
 
 export function ClientForm({ open, onOpenChange, client, onSaved }) {
   const [f, setF] = useState(EMPTY);
@@ -30,7 +31,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved }) {
     if (!open) return;
     setF(client ? { ...EMPTY, ...client, phone2: client.phone2 || "", birth_date: client.birth_date || "", address: { ...EMPTY.address, ...client.address } } : EMPTY);
     setPlan(planIn(client?.plan));
-    setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "", signup_date: client?.info?.signup_date || "", no_messages_until: client?.info?.no_messages_until || "" });
+    setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "", signup_date: client?.info?.signup_date || "", no_messages_until: client?.info?.no_messages_until || "", no_messages_until_time: client?.info?.no_messages_until_time || "" });
     Promise.all([api.get("/gestao/lists"), api.get("/gestao/payment-methods")])
       .then(([l, pm]) => setLists({ ...l.data, payment_methods: pm.data })).catch(() => {});
   }, [open, client]);
@@ -42,8 +43,9 @@ export function ClientForm({ open, onOpenChange, client, onSaved }) {
     if (p.billing && !p.value_cents && !p.due_date) p.billing = false;
     if (p.billing && (!p.value_cents || !p.due_date)) return toast.error("Para gerar cobrança, informe o valor e o vencimento na aba Pagamento");
     setBusy(true);
-    const { id, sales, owed_cents, created_at, updated_at, plan_charge, ...rest } = f;
-    const body = { ...rest, birth_date: rest.birth_date || null, plan: p, info: { ...info, app_due: info.app_due || null, signup_date: info.signup_date || null, no_messages_until: info.no_messages_until || null } };
+    const { id, sales, owed_cents, created_at, updated_at, plan_charge, history, ...rest } = f;
+    const body = { ...rest, birth_date: rest.birth_date || null, plan: p, info: { ...info, app_due: info.app_due || null, signup_date: info.signup_date || null, no_messages_until: info.no_messages_until || null,
+      no_messages_until_time: (info.no_messages_until && info.no_messages_until_time) || null } };
     try {
       const r = client ? await api.put(`/gestao/clients/${client.id}`, body) : await api.post("/gestao/clients", body);
       toast.success(client ? "Cliente atualizado" : "Cliente cadastrado");

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { ClientHistory } from "@/components/gestao/ClientHistory";
 import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
@@ -31,7 +32,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
               <div data-testid="gclient-plan" className="rounded-xl border border-white/[0.07] p-3 space-y-1">
                 <p className="text-sm font-semibold mb-1">Plano</p>
                 <Row k="Servidor" v={p.server} /><Row k="Plano" v={p.plan} /><Row k="Valor" v={p.value_cents != null && brl(p.value_cents)} />
-                <Row k="Pagamento" v={p.payment_method} /><Row k="Vencimento" v={fmtDate(p.due_date)} /><Row k="Telas" v={p.screens} />
+                <Row k="Pagamento" v={p.payment_method} /><Row k="Vencimento" v={fmtDate(p.due_date)} /><Row k="Dias do plano" v={p.period_days && `${p.period_days} dias`} /><Row k="Telas" v={p.screens} />
                 <Row k="Custo total" v={p.total_cost_cents != null && brl(p.total_cost_cents)} /><Row k="Créditos" v={p.credits} />
                 <p data-testid="gclient-billing-status" className={`text-[11px] ${p.billing ? "text-emerald-300" : "text-slate-500"}`}>
                   {p.billing ? (c.plan_charge ? `Cobrança em aberto: ${brl(c.plan_charge.amount_cents)} vence ${fmtDate(c.plan_charge.due_date)}` : "Cobrança mensal ligada") : "Sem cobrança automática"}
@@ -46,7 +47,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 <Row k="Device key" v={inf.device_key} />
                 <Row k="Tipo de cliente" v={inf.client_type} /><Row k="Ponto celular" v={inf.has_cell_point == null ? "" : inf.has_cell_point ? "Sim" : "Não"} />
                 <Row k="Cliente desde" v={inf.signup_date ? inf.signup_date.split("-").reverse().join("/") : ""} />
-                <Row k="Mensagens" v={inf.no_messages ? "Não recebe" : inf.no_messages_until ? `Pausadas até ${inf.no_messages_until.split("-").reverse().join("/")}` : ""} />
+                <Row k="Mensagens" v={inf.no_messages ? "Não recebe" : inf.no_messages_until ? `Pausadas até ${inf.no_messages_until.split("-").reverse().join("/")}${inf.no_messages_until_time ? ` às ${inf.no_messages_until_time}` : ""}` : ""} />
               </div>
             )}
             <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.06] p-3">
@@ -67,6 +68,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 {c.sales.length === 0 && <p className="text-xs text-slate-500">Nenhuma compra ainda.</p>}
               </div>
             </div>
+            <ClientHistory items={c.history} />
           </div>
         )}
       </SheetContent>

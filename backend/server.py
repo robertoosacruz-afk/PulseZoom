@@ -28,7 +28,7 @@ from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from zoneinfo import ZoneInfo
 
-from core import raw_db, client, db, now_iso, new_id, phone_key, retire_conversation
+from core import CURRENT_USER_NAME, raw_db, client, db, now_iso, new_id, phone_key, retire_conversation
 from contacts import router as contacts_router
 from servers import router as servers_router
 from links import router as links_router
@@ -304,6 +304,7 @@ async def approved_user(user: dict = Depends(current_user)) -> dict:
             raise HTTPException(402, "Assinatura suspensa. Regularize o pagamento para voltar a usar o Pulse Zoom.")
         COMPANY_NAME.set(c.get("company"))  # receipts and reminders carry the subscriber's own name
     CURRENT_COMPANY.set(cid)  # every query of this request is limited to the user's company
+    CURRENT_USER_NAME.set(user.get("name") or user.get("email") or "Equipe")
     return user
 
 

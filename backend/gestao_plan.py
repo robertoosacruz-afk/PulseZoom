@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from pymongo.errors import DuplicateKeyError
 
 from core import db, new_id, now_iso
-from gestao import add_months, today
+from gestao import add_days, add_months, today
 from gestao_import import norm
 
 LIST_KEYS = ("servers", "plans", "devices", "apps", "sources")
@@ -17,6 +17,14 @@ LIST_DEFAULTS = {
     "sources": ["Indicação", "Instagram", "Facebook", "WhatsApp", "Google"],
 }
 _indexed = False
+
+
+def next_due(p: dict, iso: str) -> tuple[str, int | None]:
+    """Next due date after a payment: a fixed number of days when the ficha says so, else the plan's months on the fixed day."""
+    if p.get("period_days"):
+        nxt = add_days(iso, p["period_days"])
+        return nxt, int(nxt[8:])
+    return add_months(iso, period_months(p.get("plan")), p.get("due_day")), p.get("due_day")
 
 
 def period_months(plan: str) -> int:
@@ -75,8 +83,8 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
     if await db.gestao_receivables.find_one({"status": "paid", "due_date": p["due_date"], "$or": [
             {"plan_client_id": cid}, {"client_id": cid, "sale_id": {"$type": "string"}, "amount_cents": p["value_cents"]}]}, {"_id": 1}):
         # already paid but the due date was not moved forward (e.g. a failure right after the payment): advance now
-        nxt = add_months(p["due_date"], period_months(p.get("plan")), p.get("due_day"))
-        if (await db.gestao_clients.update_one({"_id": cid, "plan.due_date": p["due_date"]}, {"$set": {"plan.due_date": nxt}})).modified_count:
+        nxt, day = next_due(p, p["due_date"])
+        if (await db.gestao_clients.update_one({"_id": cid, "plan.due_date": p["due_date"]}, {"$set": {"plan.due_date": nxt, "plan.due_day": day}})).modified_count:
             await sync_plan_charge(cid, allow_past)
         return
     n = await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": {"$ne": "cancelled"}}) + 1
@@ -118,8 +126,8 @@ async def on_charge_paid(rec: dict) -> None:
     if not cid:
         return
     p = ((await db.gestao_clients.find_one({"_id": cid}, {"plan": 1})) or {}).get("plan") or {}
-    nxt = add_months(rec["due_date"], period_months(p.get("plan")), p.get("due_day"))
-    await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt}})
+    nxt, day = next_due(p, rec["due_date"])
+    await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt, "plan.due_day": day}})
     await sync_plan_charge(cid)
     await notify_client_chats(cid)
 

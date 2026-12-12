@@ -55,12 +55,14 @@ export function PlanTab({ plan, setPlan, lists, setLists }) {
       <F label="Valor (R$)" className="col-span-6 sm:col-span-3">{inp("value", { inputMode: "decimal", placeholder: "0,00" })}</F>
       <ListField label="Forma de pagamento" k="payment_method" listKey="payment_methods" className="col-span-6 sm:col-span-3" {...common} />
       <F label="Vencimento" className="col-span-6 sm:col-span-3">{inp("due_date", { type: "date" })}</F>
+      <F label="Dias do plano (opcional)" className="col-span-6 sm:col-span-3">{inp("period_days", { inputMode: "numeric", placeholder: "ex.: 120" })}
+        <span className="block text-[10px] text-slate-500 mt-1">Ex.: trimestral com 1 mês grátis = 120. Vazio = segue o plano.</span></F>
       <F label="Telas" className="col-span-2">{inp("screens", { inputMode: "numeric" })}</F>
       <F label="Custo total (R$)" className="col-span-2">{inp("total_cost", { inputMode: "decimal", placeholder: "0,00" })}</F>
       <F label="Créditos gastos" className="col-span-2">{inp("credits")}</F>
       <label className="col-span-6 flex items-start gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] p-3 cursor-pointer">
         <Switch data-testid="gclient-billing" checked={!!plan.billing} onCheckedChange={(v) => set("billing", v)} className="mt-0.5" />
-        <span className="text-sm">Gerar cobrança no Financeiro<span className="block text-[11px] text-slate-400">Cria a mensalidade com o valor e o vencimento acima. Ao dar baixa, o vencimento avança conforme o plano (mensal, trimestral, semestral, anual) e a próxima é criada. Entra nos lembretes automáticos.</span></span>
+        <span className="text-sm">Gerar cobrança no Financeiro<span className="block text-[11px] text-slate-400">Cria a mensalidade com o valor e o vencimento acima. Ao dar baixa, o vencimento avança conforme o plano (mensal, trimestral, semestral, anual) ou pelos "Dias do plano", se preenchido, e a próxima é criada. Entra nos lembretes automáticos.</span></span>
       </label>
     </div>
   );
@@ -101,6 +103,8 @@ export function InfoTab({ info, setInfo, lists, setLists }) {
         </label>
       </F>
       <F label="Não receber mensagem até" className="col-span-6 sm:col-span-2">{inp("no_messages_until", { type: "date" })}</F>
+      <F label="Até que horas" className="col-span-6 sm:col-span-2">{inp("no_messages_until_time", { type: "time", disabled: !info.no_messages_until })}
+        <span className="block text-[10px] text-slate-500 mt-1">Vazio = o dia inteiro.</span></F>
     </div>
   );
 }

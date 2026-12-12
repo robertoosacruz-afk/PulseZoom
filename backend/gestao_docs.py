@@ -2,7 +2,7 @@
 from fpdf import FPDF
 
 from core import db
-from gestao import add_days, today
+from gestao import add_days, muted as is_muted, today
 from gestao_extra import get_gsettings
 
 PAY = {"dinheiro": "Dinheiro", "pix": "Pix", "cartao": "Cartão", "prazo": "A prazo", "assinatura": "Assinatura", "outro": "Outro"}
@@ -154,9 +154,10 @@ async def due_by_client(kind: str) -> dict[str, list[dict]]:
     for r in await db.gestao_receivables.find(q).sort("due_date", 1).to_list(10000):
         groups.setdefault(r["client_id"], []).append(r)
     muted = await db.gestao_clients.find({"_id": {"$in": list(groups)}, "$or": [{"info.no_messages": True}, {"info.no_messages_until": {"$gte": t}}]},
-                                         {"_id": 1}).to_list(10000)
-    for c in muted:  # clients who asked not to receive messages (for good or until a date)
-        groups.pop(c["_id"], None)
+                                         {"info": 1}).to_list(10000)
+    for c in muted:  # clients who asked not to receive messages (for good, or until a date and time)
+        if is_muted(c.get("info")):
+            groups.pop(c["_id"], None)
     return groups
 
 
