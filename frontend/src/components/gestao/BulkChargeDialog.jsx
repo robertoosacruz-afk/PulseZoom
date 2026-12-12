@@ -4,6 +4,7 @@ import { Send, Square } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { ReminderMedia } from "@/components/gestao/ReminderExtras";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const KEY = "gestao-bulk-msg";
@@ -16,6 +17,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   const [pv, setPv] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [media, setMedia] = useState(null);
   useEffect(() => {  // a send already running (e.g. after a reload) opens straight on its progress
     if (open && !job) api.get("/gestao/charge-bulk/latest").then((r) => r.data?.status === "running" && setJob(r.data)).catch(() => {});
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -33,7 +35,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
     setBusy(true);
     localStorage.setItem(KEY, msg);
     try {
-      const r = await api.post("/gestao/charge-bulk", { ...filters, message: msg });
+      const r = await api.post("/gestao/charge-bulk", { ...filters, message: msg, media });
       setJob({ id: r.data.id, status: "running", total: r.data.total, done: 0, sent: 0, failed: 0 });
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível iniciar o envio"); }
     finally { setBusy(false); }
@@ -53,6 +55,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
         ) : (
           <div className="space-y-3">
             <Textarea data-testid="bulk-charge-message" rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} maxLength={2000} className="bg-[#0B0E14] border-white/[0.08] text-sm" />
+            <ReminderMedia id="bulk" media={media} onChange={setMedia} />
             <div className="flex flex-wrap gap-1">{VARS.map((v) => <button key={v} type="button" data-testid={`bulk-var-${v.slice(1, -1)}`} onClick={() => setMsg(msg + v)} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[10px] text-slate-400 hover:text-emerald-300">{v}</button>)}</div>
             {pv && (
               <div data-testid="bulk-charge-preview" className="rounded-lg border border-white/[0.07] p-3 text-xs space-y-2">

@@ -2253,6 +2253,7 @@ async def gestao_send_quote(qid: str, user=Depends(approved_user)):
 class GMessageIn(BaseModel):
     message: str = Field("", max_length=2000)
     conversation_id: str = Field("", max_length=64)
+    media: gestao_extra.ReminderMediaIn | None = None
 
 
 @api.post("/gestao/receivables/{rid}/send-receipt")
@@ -2270,6 +2271,8 @@ async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(a
     att = await save_file(data, f"recibo-pagamento-{rec.get('paid_date', '')}.pdf", "application/pdf", uploaded_by=str(user["_id"]))
     caption = body.message.strip() or f"Olá, {client['name'].split()[0]}! Recebemos seu pagamento de {gestao_docs.brl(rec['amount_cents'])}. Segue o recibo."
     msg = await _deliver_file(conv, user, caption, att, {}, {})
+    if media := await _media_ok(body.media):  # extra photo/video chosen by the attendant, right after the receipt
+        await _deliver_file(conv, user, "", media, {}, {})
     await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"receipt_sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
 
@@ -2281,6 +2284,14 @@ class GBulkIn(BaseModel):
     server: str = Field("", max_length=60)
     due: Literal["", "week", "today", "overdue"] = ""
     message: str = Field("", max_length=2000)
+    media: gestao_extra.ReminderMediaIn | None = None  # photo/video sent with the charge (the message is its caption)
+
+
+async def _media_ok(media) -> dict | None:
+    """The chosen photo/video, only if it is one of this company's stored files."""
+    if media and await db.files.find_one({"_id": media.file_id, "is_deleted": False}, {"_id": 1}):
+        return media.model_dump()
+    return None
 
 
 async def _bulk_targets(body: GBulkIn) -> tuple[list[dict], dict[str, int], int]:
@@ -2305,7 +2316,8 @@ async def gestao_bulk_preview(body: GBulkIn, user=Depends(approved_user)):
             "sample": sample and {"client": sample["name"], "text": gestao_docs.charge_text(body.message, sample, _amount(sample, charges), _company())}}
 
 
-async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], message: str, user: dict, dues: dict[str, str | None]) -> None:
+async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], message: str, user: dict, dues: dict[str, str | None],
+                    media: dict | None = None) -> None:
     t = gestao.today()
     for cid in ids:
         if (await db.gestao_bulk.find_one({"_id": job_id}, {"status": 1}) or {}).get("status") == "stopped":
@@ -2318,7 +2330,8 @@ async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], messag
         if c:
             try:
                 conv = await _gestao_conv(c, user)
-                msg = await _deliver_text(conv, user, gestao_docs.charge_text(message, c, _amount(c, charges), _company()), {}, {})
+                text = gestao_docs.charge_text(message, c, _amount(c, charges), _company())
+                msg = await (_deliver_file(conv, user, text, dict(media), {}, {}) if media else _deliver_text(conv, user, text, {}, {}))
                 key = "failed" if msg["delivery"] == "failed" else "sent"
                 if key == "failed":  # allow another try today once WhatsApp is back
                     await db.gestao_clients.update_one({"_id": cid}, {"$unset": {"bulk_charged_on": ""}})
@@ -2347,7 +2360,7 @@ async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
     job = {"_id": new_id(), "status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0,
            "no_phone": no_phone, "created_at": now_iso(), "by": str(user["_id"])}
     await db.gestao_bulk.insert_one(job)
-    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user, dues))
+    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user, dues, await _media_ok(body.media)))
     BULK_TASKS.add(task)
     task.add_done_callback(BULK_TASKS.discard)
     return {"id": job["_id"], "total": len(ids), "no_phone": no_phone}

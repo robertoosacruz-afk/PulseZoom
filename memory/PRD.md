@@ -544,3 +544,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Os lembretes automáticos (due_by_client) pulam clientes com no_messages ou com no_messages_until >= hoje.
 - A importação tira o apóstrofo inicial dos telefones.
 - A ficha do cliente (InfoTab) e o ClientDetail mostram e editam esses três campos.
+- 2026-12-12: foto ou vídeo na cobrança em massa e no recibo da baixa.
+  - GBulkIn.media: cada cliente recebe o arquivo com a mensagem como legenda.
+  - GMessageIn.media: a mídia vai logo depois do PDF do recibo.
+  - _media_ok só aceita arquivos que pertencem à empresa.
+  - UI: ReminderMedia em BulkChargeDialog (id bulk) e em ChatReceiptBox (id receipt).
