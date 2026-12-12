@@ -43,11 +43,34 @@ class SignupIn(BaseModel):
     email: EmailStr
     phone: str = Field(min_length=8, max_length=20)
     city: str = Field("", max_length=80)
+    ref: str = Field("", max_length=64)
 
 
 def _company_out(c: dict) -> dict:
     return {"id": c["_id"], **{k: c.get(k) for k in ("company", "document", "owner_name", "email", "phone", "city", "status",
-                                                      "trial_ends_at", "mp_status", "last_payment_at", "last_payment_status", "created_at")}}
+                                                      "trial_ends_at", "mp_status", "last_payment_at", "last_payment_status", "created_at",
+                                                      "referred_by_name")},
+            "referral_credits": c.get("referral_credits", 0), "referral_given": c.get("referral_given", 0)}
+
+
+def trial_over(c: dict) -> bool:
+    """Free trial ended and no card was registered in Mercado Pago."""
+    return c.get("status") == "trial" and (c.get("trial_ends_at") or "") < now_iso() and c.get("mp_status") != "authorized"
+
+
+async def _checkout(c: dict) -> str:
+    """Mercado Pago subscription for the company; the remaining trial days stay free."""
+    left = (datetime.fromisoformat(c["trial_ends_at"]) - datetime.now(timezone.utc)).days if c.get("trial_ends_at") else 0
+    recurring = {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL"}
+    if left >= 1:
+        recurring["free_trial"] = {"frequency": left, "frequency_type": "days"}
+    front = os.environ["FRONTEND_URL"].rstrip("/")
+    sub = await mp_request("POST", "/preapproval", json={
+        "reason": "Pulse Zoom - plano mensal", "external_reference": c["_id"], "payer_email": c["email"],
+        "auto_recurring": recurring, "back_url": f"{front}/assinatura?empresa={c['_id']}", "status": "pending"})
+    await db.companies.update_one({"_id": c["_id"]}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status"),
+                                                               "init_point": sub["init_point"], "checkout_at": now_iso()}})
+    return sub["init_point"]
 
 
 async def mp_request(method: str, path: str, **kw) -> dict:
@@ -102,14 +125,15 @@ async def sync_subscription(preapproval_id: str) -> None:
         return
     mp_status = sub.get("status")
     status = STATUS_MAP.get(mp_status, c.get("status"))
+    if mp_status == "pending" and c.get("status") in ("trial", "expired"):
+        status = c.get("status")  # card not registered yet: the trial (or its end) stays as it is
     if status == "active" and c.get("trial_ends_at", "") > now_iso() and not c.get("last_payment_at"):
         status = "trial"
     if c.get("admin_suspended") or c.get("status") == "cancelled":  # the owner's decision wins over the provider's status
         status = c.get("status")
     await _apply(c, {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id, "updated_at": now_iso()})
-    if status in ("trial", "active") and c.get("status") == "pending_payment":
+    if mp_status == "authorized" and c.get("mp_status") != "authorized":
         await _alert(c, "new")
-        await send_welcome(c)
     elif status in ("suspended", "cancelled") and c.get("status") not in ("suspended", "cancelled"):
         await _alert({**c, "status": status}, "suspended")
 
@@ -129,6 +153,10 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         return
     if st in ("approved", "processed"):
         patch.update(last_payment_at=now_iso(), status="active")
+        if c.get("referred_by") and (await db.companies.update_one({"_id": c["_id"], "referral_rewarded": {"$ne": True}},
+                                                                   {"$set": {"referral_rewarded": True}})).modified_count:
+            await db.companies.update_one({"_id": c["referred_by"]}, {"$inc": {"referral_credits": 1},
+                                                                      "$push": {"referrals": {"company": c.get("company"), "at": now_iso()}}})
     elif st in ("rejected", "cancelled", "refunded", "charged_back") and c.get("trial_ends_at", "") < now_iso():
         patch["status"] = "suspended"
     await _apply(c, patch)
@@ -158,28 +186,32 @@ def public_router() -> APIRouter:
     @r.post("/signup/company")
     async def signup(body: SignupIn):
         email = body.email.lower()
-        if await db.companies.find_one({"email": email, "status": {"$in": ["trial", "active", "pending_payment"]}}, {"_id": 1}):
-            raise HTTPException(409, "Já existe uma empresa com este e-mail. Fale com o suporte se precisar de ajuda.")
+        old = await db.companies.find_one({"email": email, "status": {"$in": ["trial", "active", "pending_payment", "expired"]}}, {"_id": 1, "status": 1})
+        if old:
+            msg = ("O teste grátis deste e-mail já foi usado. Assine pela página da sua assinatura para continuar." if old["status"] == "expired"
+                   else "Já existe uma empresa com este e-mail. Fale com o suporte se precisar de ajuda.")
+            raise HTTPException(409, msg)
         cid = new_id()
+        referrer = await db.companies.find_one({"_id": body.ref, "status": {"$in": ["trial", "active"]}}, {"company": 1}) if body.ref else None
         trial_end = (datetime.now(timezone.utc) + timedelta(days=TRIAL_DAYS)).isoformat()
-        doc = {"_id": cid, **body.model_dump(), "email": email, "phone": re.sub(r"\D", "", body.phone), "status": "pending_payment",
-               "trial_ends_at": trial_end, "created_at": now_iso()}
-        await db.companies.insert_one(doc)
-        front = os.environ["FRONTEND_URL"].rstrip("/")
-        try:
-            sub = await mp_request("POST", "/preapproval", json={
-                "reason": "Pulse Zoom - plano mensal", "external_reference": cid, "payer_email": email,
-                "auto_recurring": {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL",
-                                   "free_trial": {"frequency": TRIAL_DAYS, "frequency_type": "days"}},
-                "back_url": f"{front}/assinatura?empresa={cid}", "status": "pending"})
-        except Exception as e:  # timeout/network included: the e-mail must stay free for a new try
-            await db.companies.update_one({"_id": cid}, {"$set": {"status": "checkout_error"}})
-            if isinstance(e, HTTPException):
-                raise
-            log.exception("mercado pago preapproval")
-            raise HTTPException(424, "Não foi possível falar com o Mercado Pago. Tente de novo.")
-        await db.companies.update_one({"_id": cid}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status"), "init_point": sub["init_point"]}})
-        return {"id": cid, "init_point": sub["init_point"]}
+        doc = {"_id": cid, **body.model_dump(exclude={"ref"}), "email": email, "phone": re.sub(r"\D", "", body.phone), "status": "trial",
+               "trial_ends_at": trial_end, "created_at": now_iso(), "trial_notice_at": None, "welcome_email_at": None,
+               "referred_by": referrer["_id"] if referrer else None, "referred_by_name": referrer.get("company") if referrer else None}
+        await db.companies.insert_one(doc)  # free trial starts now; the card is asked for later
+        await _alert(doc, "trial")
+        await send_welcome(doc)
+        return {"id": cid}
+
+    @r.post("/signup/company/{cid}/checkout")
+    async def signup_checkout(cid: str):
+        """Public (the random id is the key): opens Mercado Pago to register the card."""
+        c = await db.companies.find_one({"_id": cid})
+        if not c or c["_id"] == "company_1" or c["status"] in ("cancelled", "checkout_error"):
+            raise HTTPException(404, "Cadastro não encontrado")
+        if c.get("mp_status") == "authorized":
+            raise HTTPException(409, "A assinatura já está ativa. Para trocar o cartão use o botão Atualizar cartão.")
+        recent = c.get("init_point") and (c.get("checkout_at") or "") > (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat()
+        return {"init_point": c["init_point"] if recent else await _checkout(c)}
 
     @r.get("/signup/company/{cid}")
     async def signup_status(cid: str):
@@ -187,9 +219,9 @@ def public_router() -> APIRouter:
         if not c or c["_id"] == "company_1":
             raise HTTPException(404, "Cadastro não encontrado")
         # the link itself is the access key (random id), so only non-sensitive subscription data is shown
-        return {"company": c["company"], "status": c["status"], "trial_ends_at": c.get("trial_ends_at"),
+        return {"company": c["company"], "status": "expired" if trial_over(c) else c["status"], "trial_ends_at": c.get("trial_ends_at"),
                 "last_payment_at": c.get("last_payment_at"), "last_payment_status": c.get("last_payment_status"),
-                "checkout_url": c.get("init_point") if c["status"] == "pending_payment" else None,
+                "has_card": c.get("mp_status") == "authorized", "checkout_url": None,
                 "email_hint": re.sub(r"(^.).*(@.*$)", r"\1***\2", c.get("email") or "")}
 
     @r.post("/webhooks/mercadopago")
@@ -217,7 +249,7 @@ def public_router() -> APIRouter:
 
 
 class CompanyAction(BaseModel):
-    action: str = Field(pattern="^(suspend|reactivate|cancel)$")
+    action: str = Field(pattern="^(suspend|reactivate|cancel|referral_given)$")
 
 
 def admin_router(admin_user) -> APIRouter:
@@ -238,6 +270,11 @@ def admin_router(admin_user) -> APIRouter:
         c = await db.companies.find_one({"_id": cid})
         if not c:
             raise HTTPException(404, "Empresa não encontrada")
+        if body.action == "referral_given":  # the owner gave one free month by hand
+            res = await db.companies.update_one({"_id": cid, "referral_credits": {"$gt": 0}}, {"$inc": {"referral_credits": -1, "referral_given": 1}})
+            if not res.modified_count:
+                raise HTTPException(409, "Esta empresa não tem mês grátis a receber")
+            return _company_out(await db.companies.find_one({"_id": cid}))
         if body.action == "cancel" and c.get("mp_preapproval_id"):
             await mp_request("PUT", f"/preapproval/{c['mp_preapproval_id']}", json={"status": "cancelled"})
         status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
@@ -267,11 +304,16 @@ def _trial_email(c: dict, front: str) -> str:
         f'<p style="margin:0 0 12px;font-size:18px;font-weight:bold">Olá, {escape(c.get("owner_name") or "")}!</p>'
         f'<p style="margin:0 0 12px;font-size:15px;line-height:22px">O teste grátis do Pulse Zoom da <strong>{escape(c.get("company") or "")}</strong> '
         f'termina em <strong>{end}</strong>, daqui a 3 dias.</p>'
-        f'<p style="margin:0 0 12px;font-size:15px;line-height:22px">Depois disso, a assinatura de R$ {price}'
-        ' por mês é cobrada automaticamente no cartão que você cadastrou no Mercado Pago. Não precisa fazer nada para continuar usando.</p>'
-        '<p style="margin:0 0 20px;font-size:15px;line-height:22px">Se quiser conferir a assinatura ou trocar o cartão, use o botão abaixo.</p>'
+        + (f'<p style="margin:0 0 12px;font-size:15px;line-height:22px">Depois disso, a assinatura de R$ {price}'
+           ' por mês é cobrada automaticamente no cartão que você cadastrou no Mercado Pago. Não precisa fazer nada para continuar usando.</p>'
+           if c.get("mp_status") == "authorized" else
+           f'<p style="margin:0 0 12px;font-size:15px;line-height:22px">Para continuar usando depois disso, cadastre o cartão no Mercado Pago: '
+           f'R$ {price} por mês, e os dias de teste que faltam continuam grátis. Sem o cartão, o acesso é pausado no fim do teste '
+           '(seus dados ficam guardados).</p>')
+        + '<p style="margin:0 0 20px;font-size:15px;line-height:22px">Use o botão abaixo para ver a sua assinatura.</p>'
         f'<a href="{link}" style="display:inline-block;background:#10b981;color:#06281d;text-decoration:none;font-weight:bold;'
-        'padding:12px 22px;border-radius:8px;font-size:15px">Ver minha assinatura</a>'
+        'padding:12px 22px;border-radius:8px;font-size:15px">'
+        + ("Ver minha assinatura" if c.get("mp_status") == "authorized" else "Assinar agora") + '</a>'
         '<p style="margin:24px 0 0;font-size:12px;color:#7b8794">Enviado por Pulse Zoom. Nunca pedimos sua senha ou os dados do cartão por e-mail. '
         'Dúvidas? É só responder este e-mail.</p>'
         '</td></tr></table></td></tr></table>')
@@ -283,6 +325,8 @@ async def send_trial_notices() -> int:
     now = datetime.now(timezone.utc)
     front = os.environ["FRONTEND_URL"].rstrip("/")
     sent = 0
+    await db.companies.update_many({"status": "trial", "trial_ends_at": {"$lt": now.isoformat()}, "mp_status": {"$ne": "authorized"}},
+                                   {"$set": {"status": "expired", "expired_at": now_iso()}})  # trial over without a card: blocked until subscribing
     q = {"status": "trial", "trial_notice_at": None,
          "trial_ends_at": {"$gt": now.isoformat(), "$lte": (now + timedelta(days=3)).isoformat()}}
     for c in await db.companies.find(q).to_list(500):
@@ -319,8 +363,8 @@ def _welcome_email(c: dict, front: str) -> str:
         'style="background:#ffffff;border-radius:12px;font-family:Arial,sans-serif;color:#1f2933">'
         '<tr><td style="padding:28px 32px">'
         f'<p style="margin:0 0 12px;font-size:18px;font-weight:bold">Bem-vindo ao Pulse Zoom, {escape(c.get("owner_name") or "")}!</p>'
-        f'<p style="margin:0 0 16px;font-size:15px;line-height:22px">A assinatura da <strong>{escape(c.get("company") or "")}</strong> está ativa. '
-        f'Seu teste grátis vai até <strong>{end}</strong>. Veja os primeiros passos:</p>'
+        f'<p style="margin:0 0 16px;font-size:15px;line-height:22px">O teste grátis de 15 dias da <strong>{escape(c.get("company") or "")}</strong> '
+        f'já começou e vai até <strong>{end}</strong>. Não precisa de cartão agora. Veja os primeiros passos:</p>'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps}</table>'
         f'<a href="{front}/sign-up" style="display:inline-block;margin-top:20px;background:#10b981;color:#06281d;text-decoration:none;'
         'font-weight:bold;padding:12px 22px;border-radius:8px;font-size:15px">Entrar no meu Pulse Zoom</a>'

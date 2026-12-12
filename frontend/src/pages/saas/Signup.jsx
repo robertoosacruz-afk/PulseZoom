@@ -22,8 +22,9 @@ export default function Signup() {
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await api.post("/signup/company", f);
-      window.location.assign(r.data.init_point);
+      const ref = new URLSearchParams(window.location.search).get("ref") || "";
+      const r = await api.post("/signup/company", { ...f, ref });
+      window.location.assign(`/assinatura?empresa=${r.data.id}`);  // free trial starts now; card comes later
     } catch (err) {
       const d = err.response?.data?.detail;
       toast.error(Array.isArray(d) ? "Confira os dados: e-mail e telefone precisam ser válidos." : d || "Não foi possível concluir o cadastro");
@@ -51,7 +52,7 @@ export default function Signup() {
         </div>
         <form onSubmit={submit} data-testid="signup-form" className="rounded-2xl border border-white/[0.08] bg-[#111622]/90 p-6 sm:p-8 shadow-2xl animate-in fade-in slide-in-from-bottom-6 duration-700">
           <h2 className="text-lg font-bold">Cadastre sua empresa</h2>
-          <p className="text-xs text-slate-400 mt-1">Depois você cadastra o pagamento no Mercado Pago. Nada é cobrado nos 15 dias de teste e você pode cancelar quando quiser.</p>
+          <p className="text-xs text-slate-400 mt-1">Sem cartão: o teste começa na hora. Só no fim dos 15 dias você cadastra o pagamento no Mercado Pago, se quiser continuar.</p>
           <div className="mt-6 grid gap-4">
             {field("company", "Nome da empresa *", { required: true, minLength: 2 })}
             {field("document", "CNPJ ou CPF")}
@@ -61,9 +62,9 @@ export default function Signup() {
             {field("city", "Cidade")}
           </div>
           <Button data-testid="signup-submit" type="submit" disabled={busy} className="mt-6 w-full h-12 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold text-base">
-            {busy ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Abrindo Mercado Pago…</> : "Começar 15 dias grátis"}
+            {busy ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Liberando seu teste…</> : "Começar 15 dias grátis"}
           </Button>
-          <p className="mt-4 flex items-center justify-center gap-2 text-[11px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5" /> Pagamento seguro pelo Mercado Pago · R$ 50/mês após o teste</p>
+          <p className="mt-4 flex items-center justify-center gap-2 text-[11px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5" /> Sem cartão no teste · depois R$ 50/mês pelo Mercado Pago</p>
           <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-slate-500"><Check className="h-3 w-3" /> Já tem conta? <a href="/sign-in" className="underline hover:text-slate-300">Entrar</a></p>
         </form>
       </div>

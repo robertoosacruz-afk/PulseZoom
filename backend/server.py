@@ -295,8 +295,8 @@ async def approved_user(user: dict = Depends(current_user)) -> dict:
         raise HTTPException(status_code=403, detail="Acesso bloqueado pelo administrador")
     cid = company_of(user)
     if cid != DEFAULT_COMPANY:
-        c = await db.companies.find_one({"_id": cid}, {"status": 1, "company": 1})
-        if not c or c.get("status") not in ACTIVE_COMPANY:
+        c = await db.companies.find_one({"_id": cid}, {"status": 1, "company": 1, "trial_ends_at": 1, "mp_status": 1})
+        if not c or c.get("status") not in ACTIVE_COMPANY or saas.trial_over(c):
             raise HTTPException(402, "Assinatura suspensa. Regularize o pagamento para voltar a usar o Pulse Zoom.")
         COMPANY_NAME.set(c.get("company"))  # receipts and reminders carry the subscriber's own name
     CURRENT_COMPANY.set(cid)  # every query of this request is limited to the user's company
@@ -323,8 +323,9 @@ async def me(user=Depends(current_user)):
 
 async def me_out(user: dict) -> UserOut:
     out, cid = user_public(user), company_of(user)
-    c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1}) or {}
-    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "company_status": c.get("status") or "owner",
+    c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1, "mp_status": 1}) or {}
+    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"),
+                                  "company_status": "expired" if saas.trial_over(c) else c.get("status") or "owner",
                                   "platform_owner": cid == DEFAULT_COMPANY})
 
 
@@ -489,6 +490,29 @@ async def set_availability(body: AvailabilityBody, user=Depends(approved_user)):
 async def set_signature(body: SignatureBody, user=Depends(approved_user)):
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"signature_name": " ".join(body.signature_name.split())}})
     return await me_out(await db.users.find_one({"_id": user["_id"]}))
+
+
+# --------------------------- Painel do assinante (Métricas) -----------------
+@api.get("/company/summary")
+async def company_summary(user=Depends(admin_user)):
+    """This month at a glance for the company's admins, plus the Indique e Ganhe link."""
+    start = datetime.now(gestao.TZ).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    since = start.astimezone(timezone.utc).isoformat()
+    talks = await db.messages.aggregate([{"$match": {"author": "customer", "created_at": {"$gte": since}}},
+                                         {"$group": {"_id": "$conversation_id"}}, {"$count": "n"}]).to_list(1)
+    sales = await db.gestao_sales.aggregate([{"$match": {"status": {"$ne": "cancelled"}, "sale_date": {"$gte": start.date().isoformat()}}},
+                                             {"$group": {"_id": None, "n": {"$sum": 1}, "total": {"$sum": "$total_cents"}}}]).to_list(1)
+    out = {"month": start.date().isoformat()[:7],
+           "conversations": talks[0]["n"] if talks else 0,
+           "new_clients": await db.gestao_clients.count_documents({"created_at": {"$gte": since}}),
+           "clients": await db.gestao_clients.count_documents({"status": {"$ne": "cancelled"}}),
+           "sales": sales[0]["n"] if sales else 0, "sales_cents": sales[0]["total"] if sales else 0, "referral": None}
+    cid = company_of(user)
+    if cid != DEFAULT_COMPANY:
+        c = await db.companies.find_one({"_id": cid}, {"referral_credits": 1, "referral_given": 1, "referrals": 1}) or {}
+        out["referral"] = {"link": f"{os.environ['FRONTEND_URL'].rstrip('/')}/assinar?ref={cid}", "credits": c.get("referral_credits", 0),
+                           "given": c.get("referral_given", 0), "referrals": [r.get("company") for r in c.get("referrals") or []]}
+    return out
 
 
 # --------------------------- Primeiros passos (new subscribers) -------------
@@ -1404,6 +1428,7 @@ async def alert_stale_installs() -> None:
 
 
 COMPANY_ALERTS = {
+    "trial": "🆕 *Nova empresa começou o teste grátis*",
     "new": "🎉 *Nova empresa assinou o Pulse Zoom online*",
     "payment_failed": "⚠️ *Pagamento recusado / em atraso*",
     "suspended": "⛔ *Assinatura suspensa ou cancelada*",

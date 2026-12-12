@@ -4,6 +4,7 @@ import { BarChart2, Clock, CheckCircle2, Inbox, TrendingUp, ClipboardList, Chevr
 import { Link } from "react-router-dom";
 import { ResponseTimeCard } from "@/components/ResponseTimeCard";
 import { GoalTeamCard } from "@/components/GoalTeamCard";
+import { CompanySummary } from "@/components/CompanySummary";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
 export default function Metrics() {
@@ -25,6 +26,7 @@ export default function Metrics() {
         <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">Relatórios</p>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">Métricas e desempenho</h1>
         <p className="text-sm text-slate-400 mt-2">Visão geral da operação de atendimento da sua equipe.</p>
+        <CompanySummary />
 
         <div className="mt-8 grid grid-cols-2 lg:grid-cols-5 gap-4">
           {cards.map((c) => (
