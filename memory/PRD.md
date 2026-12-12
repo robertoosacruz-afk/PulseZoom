@@ -412,3 +412,9 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Chaves necessárias: MP_ACCESS_TOKEN e MP_WEBHOOK_SECRET. Webhook a cadastrar: https://pulsezoom.online/api/webhooks/mercadopago (tópicos subscription_preapproval, subscription_authorized_payment, payment).
 - Frontend: /assinar (página de venda + cadastro), /assinar/obrigado (status), /empresas (painel do dono, só admin no app hospedado).
 - PENDENTE Fase 2: a empresa ainda não ganha espaço próprio; por enquanto o dono entra em contato com o cliente.
+
+## 2026-12-10: Aviso de nova assinatura
+- saas._alert envia no máximo 1 aviso por empresa, tipo e dia (companies.alerts.{kind}) e chama server.alert_company_event, que manda WhatsApp para settings.reseller.alert_phone (o mesmo número dos avisos de VPS) na conversa "Avisos da revenda".
+- Tipos de aviso: new (pending_payment → trial/active), payment_failed (pagamento rejected/cancelled/refunded/charged_back) e suspended.
+- O número fica editável também em /empresas.
+- Fases 2 e 3 NÃO feitas. O plano técnico detalhado está em /app/memory/SAAS_PLAN.md e deve ser feito em sub-etapas com testes de isolamento.

@@ -1317,6 +1317,29 @@ async def alert_stale_installs() -> None:
     await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
 
 
+COMPANY_ALERTS = {
+    "new": "🎉 *Nova empresa assinou o Pulse Zoom online*",
+    "payment_failed": "⚠️ *Pagamento recusado / em atraso*",
+    "suspended": "⛔ *Assinatura suspensa ou cancelada*",
+}
+
+
+async def alert_company_event(c: dict, kind: str) -> None:
+    """WhatsApp to the seller's alert number (same as the VPS alerts) about a Pulse Zoom online subscriber."""
+    settings = await db.settings.find_one({"_id": "reseller"}) or {}
+    admin = await db.users.find_one({"role": "admin", "status": "approved"})
+    if not settings.get("alert_phone") or not admin:
+        return
+    text = (f"{COMPANY_ALERTS[kind]}\n\n*{c.get('company')}*\n{c.get('owner_name')} · {c.get('phone')}\n{c.get('email')}"
+            + (f"\nPagamento: {c.get('last_payment_status')}" if kind == "payment_failed" else "")
+            + "\n\nVeja em Empresas assinantes.")
+    chat = await _open_chat(intl_digits(settings["alert_phone"]), "Avisos da revenda", admin)
+    await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+
+
+saas.ALERT_HOOK = alert_company_event
+
+
 async def stale_installs_loop() -> None:
     while True:
         await asyncio.sleep(1800)

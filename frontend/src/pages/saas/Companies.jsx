@@ -10,6 +10,9 @@ const d = (iso) => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
 // Owner panel: companies that signed up for Pulse Zoom online and their Mercado Pago subscription.
 export default function Companies() {
   const [items, setItems] = useState(null);
+  const [phone, setPhone] = useState("");
+  useEffect(() => { api.get("/releases/admin/settings").then((r) => setPhone(r.data.alert_phone || "")).catch(() => {}); }, []);
+  const savePhone = () => api.put("/releases/admin/settings", { alert_phone: phone }).then(() => toast.success("Número de aviso salvo")).catch(() => toast.error("Não foi possível salvar"));
   const load = () => api.get("/admin/companies").then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar as empresas"));
   useEffect(() => { load(); }, []);
   const act = (c, action) => api.post(`/admin/companies/${c.id}/action`, { action }).then(load).catch((e) => toast.error(e.response?.data?.detail || "Falhou"));
@@ -22,6 +25,13 @@ export default function Companies() {
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-400">Link de venda:
         <code data-testid="companies-link" className="rounded bg-white/[0.05] px-2 py-1 text-emerald-300">{link}</code>
         <button type="button" data-testid="companies-link-copy" onClick={() => { navigator.clipboard.writeText(link); toast.success("Link copiado"); }} className="text-slate-400 hover:text-slate-200"><Copy className="h-4 w-4" /></button>
+      </div>
+      <div data-testid="companies-alert" className="mt-4 flex flex-wrap items-center gap-2 text-sm text-slate-400">
+        Avisos no WhatsApp (nova assinatura, pagamento recusado, suspensão) para:
+        <input data-testid="companies-alert-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(11) 99999-9999"
+          className="h-9 w-48 rounded-md bg-[#0B0E14] border border-white/[0.1] px-3 text-slate-100" />
+        <button type="button" data-testid="companies-alert-save" onClick={savePhone} className="h-9 rounded-md bg-emerald-500 px-3 text-xs font-semibold text-emerald-950">Salvar</button>
+        <span className="text-[11px] text-slate-500">(o mesmo número dos avisos de servidor sem contato)</span>
       </div>
       <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[["trial", "Em teste"], ["active", "Ativas"], ["pending_payment", "Aguardando"], ["suspended", "Suspensas"]].map(([k, l]) => (

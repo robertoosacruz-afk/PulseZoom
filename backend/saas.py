@@ -18,6 +18,20 @@ MP = "https://api.mercadopago.com"
 PRICE = 50.00
 TRIAL_DAYS = 15
 # Mercado Pago status -> company access
+ALERT_HOOK = None  # set by server.py: sends a WhatsApp to the owner (Avisos da revenda)
+
+
+async def _alert(c: dict, kind: str) -> None:
+    """One WhatsApp per company and event kind per day (new subscription, failed payment, suspension)."""
+    day = now_iso()[:10]
+    if not ALERT_HOOK or not (await db.companies.update_one({"_id": c["_id"], f"alerts.{kind}": {"$ne": day}}, {"$set": {f"alerts.{kind}": day}})).modified_count:
+        return
+    try:
+        await ALERT_HOOK(c, kind)
+    except Exception:
+        log.exception("company alert %s", kind)
+
+
 STATUS_MAP = {"authorized": "active", "pending": "pending_payment", "paused": "suspended", "cancelled": "cancelled"}
 
 
@@ -81,6 +95,10 @@ async def sync_subscription(preapproval_id: str) -> None:
         status = "trial"
     await db.companies.update_one({"_id": cid}, {"$set": {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id,
                                                           "updated_at": now_iso()}})
+    if status in ("trial", "active") and c.get("status") == "pending_payment":
+        await _alert(c, "new")
+    elif status in ("suspended", "cancelled") and c.get("status") not in ("suspended", "cancelled"):
+        await _alert({**c, "status": status}, "suspended")
 
 
 async def sync_payment(payment_id: str, authorized: bool = False) -> None:
@@ -98,6 +116,8 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
     elif st in ("rejected", "cancelled", "refunded", "charged_back") and c.get("trial_ends_at", "") < now_iso():
         patch["status"] = "suspended"
     await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
+    if st in ("rejected", "cancelled", "refunded", "charged_back"):
+        await _alert({**c, "last_payment_status": st}, "payment_failed")
 
 
 async def _process(topic: str, data_id: str, event_id: str) -> None:
