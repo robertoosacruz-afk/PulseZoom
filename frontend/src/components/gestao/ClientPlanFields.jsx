@@ -43,7 +43,8 @@ export function PlanTab({ plan, setPlan, lists, setLists }) {
   const [costs, setCosts] = useState({});
   useEffect(() => { api.get("/gestao/plan-costs").then((r) => setCosts(r.data)).catch(() => {}); }, []);
   const set = (k, v) => setPlan(k === "plan" && costs[v] != null ? { ...plan, plan: v, total_cost: centsInput(costs[v]) } : { ...plan, [k]: v });
-  const setCostsFill = (c) => { setCosts(c); if (plan.plan && c[plan.plan] != null) setPlan({ ...plan, total_cost: centsInput(c[plan.plan]) }); };
+  // functional update: keeps whatever was typed while the cost was being saved
+  const setCostsFill = (c) => { setCosts(c); setPlan((p) => (p.plan && c[p.plan] != null ? { ...p, total_cost: centsInput(c[p.plan]) } : p)); };
   const inp = (k, extra = {}) => <Input data-testid={`gclient-${k}`} value={plan[k] ?? ""} onChange={(e) => set(k, e.target.value)} className={fieldCls} {...extra} />;
   const common = { obj: plan, set, lists, setLists };
   return (

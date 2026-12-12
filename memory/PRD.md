@@ -502,3 +502,22 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - _reuse_or_create reaproveita o preapproval pendente e só cria um novo se o antigo não servir mais.
   - Teste: 4 cliques ao mesmo tempo deram 1 link só.
 - TrialBanner no topo do AppShell, para assinantes em trial: mostra os dias que faltam e "Assinar agora" (só admin, sem cartão). /auth/me agora devolve trial_ends_at e has_card.
+
+## 2026-12-12: ajustes na Gestão
+- Custo por plano:
+  - settings gestao.plan_costs, com GET/PUT /api/gestao/plan-costs;
+  - em PlanTab, escolher o plano preenche "Custo total";
+  - a caixa "Custo do plano" salva o valor.
+- Saíram dos campos: "Pix exclusivo do servidor" e "Link m3u". Os dados antigos continuam guardados.
+- "Indicado por": busca de clientes (ClientSearchField).
+- Telefones: botão "Verificar WhatsApp" (WaCheck), que chama POST /api/gestao/check-whatsapp pelo número da empresa.
+- Lembretes:
+  - etiquetas clicáveis {dia}, {plano}, {pix} e as outras;
+  - campo Chave Pix (pix_key);
+  - foto ou vídeo por tipo de aviso (media), com opção de apagar; quando tem mídia, a mensagem vai como legenda;
+  - drop_file não apaga um arquivo que ainda é mídia de lembrete.
+- Caixa automático: auto_cash, no cron de 15 min por empresa. Abre com R$ 0 às 00:00 (opened_at = meia-noite de São Paulo) e fecha o dia anterior às 23:59:59. Um dia que já foi fechado à mão não é reaberto.
+- PENDENTE (iteration_15):
+  - fechamento automático grava counted = esperado (aparece "Conferido");
+  - corrida de movimento durante o fechamento automático;
+  - lembrete manual com WhatsApp desconectado marca o dia como já avisado.

@@ -101,7 +101,7 @@ async def auto_cash() -> None:
     """The register opens by itself at midnight and an old day's register closes at 23:59 of that day."""
     t = today()
     for c in await db.gestao_cash.find({"status": "open", "date": {"$lt": t}}).to_list(50):
-        end = datetime.fromisoformat(f"{c['date']}T23:59:00").replace(tzinfo=TZ).astimezone(timezone.utc).isoformat()
+        end = datetime.fromisoformat(f"{c['date']}T23:59:59.999999").replace(tzinfo=TZ).astimezone(timezone.utc).isoformat()
         view = await cash_view({**c, "closed_at": end})
         keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents")
         await db.gestao_cash.update_one({"_id": c["_id"], "status": "open"}, {"$set": {
@@ -110,7 +110,8 @@ async def auto_cash() -> None:
     # a day the shop already closed by hand is not reopened
     if not await db.gestao_cash.find_one({"$or": [{"status": "open"}, {"date": t}]}, {"_id": 1}):
         try:
-            await db.gestao_cash.insert_one({"_id": new_id(), "status": "open", "opening_cents": 0, "opened_at": now_iso(), "date": t,
+            midnight = datetime.fromisoformat(f"{t}T00:00:00").replace(tzinfo=TZ).astimezone(timezone.utc).isoformat()  # sales since 00:00 count
+            await db.gestao_cash.insert_one({"_id": new_id(), "status": "open", "opening_cents": 0, "opened_at": midnight, "date": t,
                                              "opened_by_name": "Abertura automática", "movements": [], "auto_opened": True})
         except DuplicateKeyError:
             pass
