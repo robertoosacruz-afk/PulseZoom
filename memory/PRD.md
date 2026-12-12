@@ -521,3 +521,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - fechamento automático grava counted = esperado (aparece "Conferido");
   - corrida de movimento durante o fechamento automático;
   - lembrete manual com WhatsApp desconectado marca o dia como já avisado.
+
+## 2026-12-12: lucro por plano
+- GET /api/gestao/plan-profit?month=YYYY-MM devolve, por plano, as mensalidades pagas no mês (paid_date), o custo de cada uma (total_cost_cents do cliente ou, se vazio, plan_costs[plano]), o lucro, os clientes ativos e o valor dos planos.
+- No Financeiro, o cartão PlanProfit fica acima dos lembretes e tem navegação por mês.

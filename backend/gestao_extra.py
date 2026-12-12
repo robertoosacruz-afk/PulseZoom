@@ -377,6 +377,35 @@ def router(approved_user) -> APIRouter:
     async def read_plan_costs():
         return (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
 
+    @r.get("/plan-profit")
+    async def plan_profit(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$")):
+        """Per plan, in the month: what was received from plan charges, its cost (client's total cost, else the plan's cost) and the profit."""
+        m = month or today()[:7]
+        costs = (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
+        paid = await db.gestao_receivables.find({"plan_client_id": {"$ne": None}, "status": "paid", "paid_date": {"$gte": f"{m}-01", "$lte": f"{m}-31"}},
+                                                {"plan_client_id": 1, "amount_cents": 1}).to_list(20000)
+        ids = list({x["plan_client_id"] for x in paid})
+        clients = {c["_id"]: c.get("plan") or {} async for c in db.gestao_clients.find({"_id": {"$in": ids}}, {"plan": 1})}
+        rows: dict[str, dict] = {}
+
+        def row(name):
+            return rows.setdefault(name, {"plan": name, "received_cents": 0, "cost_cents": 0, "paid_count": 0, "active_clients": 0, "expected_cents": 0})
+        for x in paid:
+            p = clients.get(x["plan_client_id"], {})
+            name = p.get("plan") or "Sem plano"
+            rw = row(name)
+            rw["received_cents"] += x["amount_cents"]
+            rw["paid_count"] += 1
+            rw["cost_cents"] += p.get("total_cost_cents") if p.get("total_cost_cents") is not None else costs.get(name, 0)
+        async for c in db.gestao_clients.find({"plan.billing": True, "status": {"$ne": "cancelled"}}, {"plan": 1}):
+            p = c.get("plan") or {}
+            rw = row(p.get("plan") or "Sem plano")
+            rw["active_clients"] += 1
+            rw["expected_cents"] += p.get("value_cents") or 0
+        out_rows = sorted(({**v, "profit_cents": v["received_cents"] - v["cost_cents"]} for v in rows.values()), key=lambda v: -v["received_cents"])
+        tot = {k: sum(v[k] for v in out_rows) for k in ("received_cents", "cost_cents", "profit_cents", "expected_cents", "active_clients")}
+        return {"month": m, "plans": out_rows, "total": tot}
+
     @r.put("/plan-costs")
     async def save_plan_costs(body: PlanCostsIn):
         costs = {k.strip()[:60]: max(0, v) for k, v in body.costs.items() if k.strip()}
