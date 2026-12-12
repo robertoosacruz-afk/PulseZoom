@@ -15,12 +15,13 @@ STREAM_SECONDS = 8  # max life of one SSE response
 
 
 def event_out(d: dict) -> dict:
-    return {"conv_id": d["conv_id"], "kind": d["kind"], "author": d.get("author"), "ts": d["ts"]}
+    return {"conv_id": d["conv_id"], "kind": d["kind"], "author": d.get("author"), "ts": d["ts"], "company_id": d.get("company_id")}
 
 
 async def notify(conv_id: str, kind: str = "update", author: str | None = None) -> None:
     try:
-        await db.events.insert_one({"conv_id": conv_id, "kind": kind, "author": author, "ts": time.time(),
+        conv = await db.conversations.find_one({"_id": conv_id}, {"company_id": 1}) if conv_id else None
+        await db.events.insert_one({"conv_id": conv_id, "kind": kind, "author": author, "ts": time.time(), "company_id": (conv or {}).get("company_id"),
                                     "expire_at": datetime.now(timezone.utc) + timedelta(seconds=EVENT_TTL_SECONDS)})
     except Exception:
         log.exception("could not record live event")

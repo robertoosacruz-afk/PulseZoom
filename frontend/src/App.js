@@ -70,6 +70,7 @@ export default function App() {
           <Route path="/login" element={<Navigate to="/sign-in" replace />} />
           <Route path="/assinar" element={<Signup />} />
           <Route path="/assinar/obrigado" element={<SignupThanks />} />
+          <Route path="/assinatura" element={<SignupThanks />} />
           <Route path="/" element={<Protected><Inbox /></Protected>} />
           <Route path="/conexao" element={<Protected><QRConnection /></Protected>} />
           <Route path="/respostas" element={<Protected><QuickReplies /></Protected>} />

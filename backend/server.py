@@ -44,6 +44,7 @@ import gestao_extra
 import gestao_import
 import gestao_docs
 import saas
+from tenancy import CURRENT_COMPANY, DEFAULT_COMPANY, company_of, migrate_to_company_1, scoped, visible
 from response_time import day_stats, end_wait, goal_status, response_report
 import hmac
 from fastapi import BackgroundTasks
@@ -165,7 +166,7 @@ async def _create_user(uid: str, email: str, name: str | None, is_admin: bool, b
         await db.users.insert_one({
             "_id": uid, "email": email, "name": name or email.split("@")[0], "available": True,
             "role": "admin" if is_admin else "member", "status": "approved" if is_admin else "pending",
-            "created_at": now_iso(), **base})
+            "created_at": now_iso(), "company_id": DEFAULT_COMPANY, **base})
     except DuplicateKeyError:
         pass  # a concurrent first request already created it
 
@@ -261,6 +262,7 @@ async def approved_user(user: dict = Depends(current_user)) -> dict:
         raise HTTPException(status_code=403, detail="Cadastro aguardando aprovação do administrador")
     if status == "blocked":
         raise HTTPException(status_code=403, detail="Acesso bloqueado pelo administrador")
+    CURRENT_COMPANY.set(company_of(user))  # every query of this request is limited to the user's company
     return user
 
 
@@ -277,7 +279,7 @@ async def me(user=Depends(current_user)):
 
 @api.get("/team", response_model=List[UserOut])
 async def team(user=Depends(approved_user)):
-    users = await db.users.find({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}, **IN_ENV}).to_list(500)
+    users = await db.users.find(scoped({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}, **IN_ENV})).to_list(500)
     return [user_public(u) for u in users]
 
 
@@ -385,7 +387,7 @@ async def admin_delete_user(user_id: str, admin=Depends(admin_user)):
 
 @api.get("/admin/users", response_model=List[UserOut])
 async def admin_list_users(admin=Depends(admin_user)):
-    users = await db.users.find(IN_ENV).sort("created_at", -1).to_list(1000)
+    users = await db.users.find(scoped(IN_ENV)).sort("created_at", -1).to_list(1000)
     return [user_public(u) for u in users]
 
 
@@ -536,7 +538,7 @@ def _list_query(status: Optional[str], assigned: Optional[str], search: Optional
     if search:
         rx = {"$regex": re.escape(search), "$options": "i"}
         q["$or"] = [{"customer_name": rx}, {"customer_phone": rx}, {"last_message": rx}]
-    return q
+    return scoped(q)
 
 
 async def _listed(status, assigned, search, user) -> list[dict]:
@@ -600,7 +602,7 @@ async def conversation_media(conv_id: str, tab: Literal["photos", "pdfs", "files
 @api.get("/conversations/{conv_id}")
 async def get_conversation(conv_id: str, user=Depends(approved_user)):
     doc = await db.conversations.find_one({"_id": conv_id})
-    if not doc:
+    if not visible(doc):
         raise HTTPException(404, "Conversa não encontrada")
     await db.conversations.update_one({"_id": conv_id}, {"$set": {"unread": 0}})
     doc["unread"] = 0
@@ -609,6 +611,7 @@ async def get_conversation(conv_id: str, user=Depends(approved_user)):
 
 @api.get("/conversations/{conv_id}/messages")
 async def get_messages(conv_id: str, user=Depends(approved_user)):
+    await get_conv_or_404(conv_id)
     docs = await db.messages.find({"conversation_id": conv_id}).sort("created_at", -1).to_list(3000)
     return [msg_out(d) for d in reversed(docs)]
 
@@ -639,6 +642,7 @@ async def set_presence(conv_id: str, body: PresenceBody, user=Depends(approved_u
 
 @api.get("/conversations/{conv_id}/presence")
 async def get_presence(conv_id: str, user=Depends(approved_user)):
+    await get_conv_or_404(conv_id)
     docs = await db.presence.find({"conv_id": conv_id, "user_id": {"$ne": str(user["_id"])},
                                    "expire_at": {"$gt": datetime.now(timezone.utc)}}).to_list(50)
     return [{"user_id": d["user_id"], "name": d["name"], "state": d["state"]} for d in docs]
@@ -827,6 +831,8 @@ async def start_conversation(body: ContactCardBody, user=Depends(approved_user))
 async def _open_chat(digits: str, name: str, user: dict) -> dict:
     jid = f"{digits}@s.whatsapp.net"
     pk = phone_key("+" + digits)
+    if company_of(user) != DEFAULT_COMPANY:
+        raise HTTPException(409, "O WhatsApp próprio da sua empresa ainda não está disponível.")
     conv = await db.conversations.find_one({"$or": [{"customer_jid": jid}, {"phone_key": pk, "is_group": {"$ne": True}}]})
     if conv:
         return {"id": conv["_id"], "created": False}
@@ -836,7 +842,7 @@ async def _open_chat(digits: str, name: str, user: dict) -> dict:
         "_id": conv_id, "customer_name": (saved or {}).get("name") or name or "+" + digits, "customer_phone": "+" + digits,
         "phone_key": pk, "customer_jid": jid, "jid_unverified": True, "customer_avatar": None, "is_group": False,
         "status": "in_progress", "assigned_to": str(user["_id"]), "assigned_to_name": user.get("name") or user.get("email"),
-        "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
+        "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(), "company_id": DEFAULT_COMPANY,
     })
     await notify(conv_id)
     return {"id": conv_id, "created": True}
@@ -848,6 +854,7 @@ async def record_outbound(conv: dict, user: dict, text: str, author: str, attach
     doc = {
         "_id": new_id(),
         "conversation_id": conv["_id"],
+        "company_id": conv.get("company_id", DEFAULT_COMPANY),
         "author": author,
         "author_id": str(user["_id"]),
         "author_name": user.get("name") or user.get("email"),
@@ -881,7 +888,7 @@ async def wa_paired() -> bool:
 
 async def get_conv_or_404(conv_id: str) -> dict:
     conv = await db.conversations.find_one({"_id": conv_id})
-    if not conv:
+    if not visible(conv):  # another company's chat looks like it doesn't exist
         raise HTTPException(404, "Conversa não encontrada")
     return conv
 
@@ -1020,7 +1027,7 @@ async def _deliver_file(conv: dict, user: dict, caption: str, attachment: dict, 
 
 async def _forward_targets(body: ForwardBody, user: dict) -> list[dict]:
     digits = [intl_digits(p[:40]) for p in body.phones]  # validate every number before creating any chat
-    targets = {c["_id"]: c for c in await db.conversations.find({"_id": {"$in": body.conversation_ids}}).to_list(50)}
+    targets = {c["_id"]: c for c in await db.conversations.find(scoped({"_id": {"$in": body.conversation_ids}})).to_list(50)}
     for d in digits:
         started = await _open_chat(d, "", user)
         if started["id"] not in targets:
@@ -1034,6 +1041,8 @@ async def _forward_targets(body: ForwardBody, user: dict) -> list[dict]:
 async def forward_message(message_id: str, body: ForwardBody, user=Depends(approved_user)):
     """Sends a copy of a message (text, photo, video, document, audio or contact card) marked as forwarded."""
     src = await db.messages.find_one({"_id": message_id})
+    if src:
+        await get_conv_or_404(src["conversation_id"])
     if not src or src.get("author") in ("note", "system") or src.get("deleted"):
         raise HTTPException(404, "Mensagem não encontrada")
     if not body.conversation_ids and not body.phones:
@@ -1162,7 +1171,7 @@ class BroadcastBody(BaseModel):
 
 async def _due_audience() -> list[dict]:
     """Customer chats that are late or due within 7 days."""
-    convs = await db.conversations.find({"is_group": {"$ne": True}, "customer_jid": {"$nin": [None, ""]}}).to_list(20000)
+    convs = await db.conversations.find(scoped({"is_group": {"$ne": True}, "customer_jid": {"$nin": [None, ""]}})).to_list(20000)
     return [c for c in await attach_billing(convs) if due_soon_or_late(c["billing"])]
 
 
@@ -1264,6 +1273,7 @@ async def get_media(file_id: str, request: Request, user=Depends(approved_user))
 @api.post("/conversations/{conv_id}/avatar")
 async def refresh_avatar(conv_id: str, user=Depends(approved_user)):
     """Opening a chat refreshes the customer's WhatsApp photo in the background (at most once a day)."""
+    await get_conv_or_404(conv_id)
     asyncio.create_task(bridge.refresh_avatar(conv_id))
     return {"ok": True}
 
@@ -1699,7 +1709,7 @@ async def ai_suggest(body: SuggestBody, user=Depends(approved_user)):
     if not EMERGENT_LLM_KEY:
         raise HTTPException(500, "EMERGENT_LLM_KEY não configurada")
     conv = await db.conversations.find_one({"_id": body.conversation_id})
-    if not conv:
+    if not visible(conv):
         raise HTTPException(404, "Conversa não encontrada")
     msgs = await db.messages.find({"conversation_id": body.conversation_id}).sort("created_at", 1).to_list(40)
     from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -1767,8 +1777,8 @@ async def waiting_conversations(user=Depends(approved_user)):
     if not wa.get("enabled"):
         return {"minutes": wa.get("minutes", 5), "enabled": False, "items": []}
     limit = (datetime.now(timezone.utc) - timedelta(minutes=wa["minutes"])).isoformat()
-    docs = await db.conversations.find({"waiting_since": {"$ne": None, "$lte": limit}, "status": {"$ne": "resolved"}, "merged_into": None,
-                                        "is_group": {"$ne": True}}, {"customer_name": 1, "waiting_since": 1, "assigned_to_name": 1}).sort("waiting_since", 1).to_list(200)
+    docs = await db.conversations.find(scoped({"waiting_since": {"$ne": None, "$lte": limit}, "status": {"$ne": "resolved"}, "merged_into": None,
+                                        "is_group": {"$ne": True}}), {"customer_name": 1, "waiting_since": 1, "assigned_to_name": 1}).sort("waiting_since", 1).to_list(200)
     return {"minutes": wa["minutes"], "enabled": True, "items": [{"id": d["_id"], "name": d.get("customer_name"), "waiting_since": d["waiting_since"],
                                                                    "assigned_to_name": d.get("assigned_to_name")} for d in docs]}
 
@@ -1796,7 +1806,7 @@ async def metrics_goals(user=Depends(approved_user)):
 
 @api.get("/metrics/overview")
 async def metrics(user=Depends(approved_user)):
-    convs = await db.conversations.find({"is_group": {"$ne": True}, "merged_into": None}).to_list(1000)
+    convs = await db.conversations.find(scoped({"is_group": {"$ne": True}, "merged_into": None})).to_list(1000)
     firsts = await _first_response_all([c["_id"] for c in convs])
     by_agent = Counter(c.get("assigned_to_name") or "Não atribuído" for c in convs)
     return {
@@ -2000,6 +2010,7 @@ async def autostart_whatsapp():
 @app.on_event("startup")
 async def startup():
     await gestao_import.backfill_keys()
+    await migrate_to_company_1()
     await db.gestao_bulk.update_many({"status": "running"}, {"$set": {"status": "interrupted"}})
     # chats already waiting before response tracking existed start their timer from the last customer message
     await db.conversations.update_many({"waiting_since": {"$exists": False}, "last_from": "customer", "status": {"$ne": "resolved"}, "is_group": {"$ne": True}},
@@ -2025,6 +2036,9 @@ async def live_events(request: Request, since: Optional[float] = None, user=Depe
     # Streams are short-lived (client reconnects with ?since=) so a deploy/reload never waits on them.
     q: asyncio.Queue = asyncio.Queue(maxsize=500)
     subscribers.add(q)
+    mine = company_of(user)
+    # only events of the user's own company (untagged ones count as Empresa 1)
+    ok = (lambda ev: (ev.get("company_id") or DEFAULT_COMPANY) == mine)
 
     async def stream():
         try:
@@ -2033,14 +2047,17 @@ async def live_events(request: Request, since: Optional[float] = None, user=Depe
             yield f"data: {json.dumps({'kind': 'hello', 'ts': since or time.time() - 1})}\n\n"
             if since:
                 async for d in db.events.find({"ts": {"$gt": since}}).sort("ts", 1).limit(500):
-                    yield f"data: {json.dumps(event_out(d))}\n\n"
+                    if ok(d):
+                        yield f"data: {json.dumps(event_out(d))}\n\n"
             deadline = asyncio.get_running_loop().time() + STREAM_SECONDS
             while not await request.is_disconnected():
                 left = deadline - asyncio.get_running_loop().time()
                 if left <= 0:
                     break
                 try:
-                    yield f"data: {json.dumps(await asyncio.wait_for(q.get(), min(left, 15)))}\n\n"
+                    ev = await asyncio.wait_for(q.get(), min(left, 15))
+                    if ok(ev):
+                        yield f"data: {json.dumps(ev)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
         finally:

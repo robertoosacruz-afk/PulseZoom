@@ -153,19 +153,22 @@ def public_router() -> APIRouter:
                 "reason": "Pulse Zoom - plano mensal", "external_reference": cid, "payer_email": email,
                 "auto_recurring": {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL",
                                    "free_trial": {"frequency": TRIAL_DAYS, "frequency_type": "days"}},
-                "back_url": f"{front}/assinar/obrigado?empresa={cid}", "status": "pending"})
+                "back_url": f"{front}/assinatura?empresa={cid}", "status": "pending"})
         except HTTPException:
             await db.companies.update_one({"_id": cid}, {"$set": {"status": "checkout_error"}})
             raise
-        await db.companies.update_one({"_id": cid}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status")}})
+        await db.companies.update_one({"_id": cid}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status"), "init_point": sub["init_point"]}})
         return {"id": cid, "init_point": sub["init_point"]}
 
     @r.get("/signup/company/{cid}")
     async def signup_status(cid: str):
-        c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1})
-        if not c:
+        c = await db.companies.find_one({"_id": cid})
+        if not c or c["_id"] == "company_1":
             raise HTTPException(404, "Cadastro não encontrado")
-        return {"company": c["company"], "status": c["status"], "trial_ends_at": c["trial_ends_at"]}
+        # the link itself is the access key (random id), so only non-sensitive subscription data is shown
+        return {"company": c["company"], "status": c["status"], "trial_ends_at": c.get("trial_ends_at"),
+                "last_payment_at": c.get("last_payment_at"), "last_payment_status": c.get("last_payment_status"),
+                "checkout_url": c.get("init_point") if c["status"] == "pending_payment" else None}
 
     @r.post("/webhooks/mercadopago")
     async def mp_webhook(request: Request, background: BackgroundTasks, x_signature: str | None = Header(None),
@@ -195,11 +198,16 @@ class CompanyAction(BaseModel):
 
 
 def admin_router(admin_user) -> APIRouter:
-    r = APIRouter(prefix="/api/admin/companies", dependencies=[Depends(admin_user)])
+    async def platform_admin(user: dict = Depends(admin_user)) -> dict:
+        if (user.get("company_id") or "company_1") != "company_1":  # only the Pulse Zoom owner manages subscribers
+            raise HTTPException(403, "Apenas o dono da plataforma")
+        return user
+
+    r = APIRouter(prefix="/api/admin/companies", dependencies=[Depends(platform_admin)])
 
     @r.get("")
     async def list_companies():
-        docs = await db.companies.find({"status": {"$ne": "checkout_error"}}).sort("created_at", -1).to_list(2000)
+        docs = await db.companies.find({"status": {"$nin": ["checkout_error", "owner"]}}).sort("created_at", -1).to_list(2000)
         return [_company_out(d) for d in docs]
 
     @r.post("/{cid}/action")

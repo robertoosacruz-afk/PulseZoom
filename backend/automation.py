@@ -203,6 +203,7 @@ async def _create_conversation(msg: Inbound) -> dict:
         "customer_phone": "" if msg.is_group else msg.phone or "", "phone_key": pk, "customer_jid": pn_alt or msg.jid,
         "customer_avatar": None, "is_group": msg.is_group, "status": "open", "assigned_to": None, "assigned_to_name": None,
         "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
+        "company_id": "company_1",  # Fase 3 will set the company of the WhatsApp number that received it
     }
     if not msg.jid:
         await db.conversations.insert_one(conv)
@@ -246,7 +247,7 @@ async def _store_message(conv: dict, msg: Inbound) -> bool:
         if conv.get("status") == "resolved":
             patch["status"] = "open"
     await db.messages.insert_one({
-        "_id": new_id(), "conversation_id": conv["_id"], "author": author, "author_id": None, "author_name": author_name,
+        "_id": new_id(), "conversation_id": conv["_id"], "company_id": conv.get("company_id", "company_1"), "author": author, "author_id": None, "author_name": author_name,
         "text": msg.text or "", "attachment": msg.attachment, "contact": msg.contact, "wa_id": msg.wa_id,
         "reply_to": await _reply_ref(conv["_id"], msg), "sender_jid": msg.sender_jid, "created_at": created, **extra,
     })

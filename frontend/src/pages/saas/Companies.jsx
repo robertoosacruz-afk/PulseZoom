@@ -48,6 +48,9 @@ export default function Companies() {
               <p className="text-xs text-slate-400 mt-0.5">{c.owner_name} · {c.email} · {c.phone}{c.city ? ` · ${c.city}` : ""}</p>
               <p className="text-[11px] text-slate-500 mt-0.5">Cadastro {d(c.created_at)} · teste até {d(c.trial_ends_at)} · último pagamento {d(c.last_payment_at)}{c.last_payment_status ? ` (${c.last_payment_status})` : ""}</p>
             </div>
+            <button type="button" data-testid={`company-sublink-${c.id}`} title="Copiar o link da assinatura para enviar ao cliente"
+              onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/assinatura?empresa=${c.id}`); toast.success("Link da assinatura copiado"); }}
+              className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-slate-200"><Copy className="h-3.5 w-3.5" /></button>
             <button type="button" data-testid={`company-sync-${c.id}`} onClick={() => sync(c)} title="Atualizar com o Mercado Pago" className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-slate-200"><RefreshCw className="h-3.5 w-3.5" /></button>
             {c.status === "suspended" ? <button type="button" data-testid={`company-reactivate-${c.id}`} onClick={() => act(c, "reactivate")} className="h-8 rounded-md border border-emerald-500/40 px-3 text-xs text-emerald-300">Reativar</button>
               : c.status !== "cancelled" && <button type="button" data-testid={`company-suspend-${c.id}`} onClick={() => act(c, "suspend")} className="h-8 rounded-md border border-amber-400/40 px-3 text-xs text-amber-300">Suspender</button>}
