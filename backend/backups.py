@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pymongo import UpdateOne
 from pymongo.errors import DuplicateKeyError
 
-from core import db, new_id, now_iso
+from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso
 from storage import APP_NAME, _put, open_stream
 
 log = logging.getLogger("zapflow.backup")
@@ -60,6 +60,8 @@ async def run_backup(backup_id: str) -> None:
 
 
 async def start_backup(kind: str) -> dict | None:
+    if not CURRENT_COMPANY.get():  # automatic backup: Empresa 1 (each company backs up its own data from the app)
+        CURRENT_COMPANY.set(DEFAULT_COMPANY)
     since = (datetime.now(timezone.utc) - RUNNING_TIMEOUT).isoformat()
     if await db.backups.find_one({"status": "running", "created_at": {"$gt": since}}):
         return None
@@ -90,7 +92,9 @@ def _parse(raw: bytes) -> dict:
 async def restore(docs_by_col: dict) -> dict:
     """Adds what is missing; never overwrites or deletes existing conversations or messages."""
     added = {}
+    mine = CURRENT_COMPANY.get() or DEFAULT_COMPANY
     for col, docs in docs_by_col.items():
+        docs = [d for d in docs if d.get("company_id") in (None, mine)]  # another company's records are never brought in
         n = 0
         for i in range(0, len(docs), 1000):
             ops = [UpdateOne({"_id": d["_id"]}, {"$setOnInsert": {k: v for k, v in d.items() if k != "_id"}}, upsert=True) for d in docs[i:i + 1000]]

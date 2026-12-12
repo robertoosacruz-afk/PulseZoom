@@ -9,7 +9,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from response_time import end_wait, is_fresh_contact, start_wait
-from core import db, new_id, now_iso, phone_key
+from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso, phone_key
 from realtime import notify
 
 AUTO_REPLY_COOLDOWN = timedelta(hours=12)
@@ -96,7 +96,12 @@ async def auto_assign(conv_id: str, settings: dict) -> None:
     dist = settings["distribution"]
     if not dist.get("enabled"):
         return
-    user = await pick_attendant(dist.get("mode", "least_busy"))
+    conv = await db.conversations.find_one({"_id": conv_id}, {"company_id": 1}) or {}
+    token = CURRENT_COMPANY.set(conv.get("company_id") or DEFAULT_COMPANY)  # only the chat's own team
+    try:
+        user = await pick_attendant(dist.get("mode", "least_busy"))
+    finally:
+        CURRENT_COMPANY.reset(token)
     if user:
         await db.conversations.update_one(
             {"_id": conv_id},

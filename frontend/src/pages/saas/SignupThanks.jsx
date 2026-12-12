@@ -47,6 +47,13 @@ export default function SignupThanks() {
             <CreditCard className="h-4 w-4" /> Atualizar cartão no Mercado Pago
           </a>
         )}
+        {["trial", "active"].includes(c?.status) && (
+          <a data-testid="subscription-enter-app" href="/sign-up"
+            className="mt-3 flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-500 font-bold text-emerald-950 hover:bg-emerald-400">
+            Entrar no meu Pulse Zoom
+          </a>
+        )}
+        {["trial", "active"].includes(c?.status) && <p className="mt-2 text-[11px] text-slate-500">Crie seu acesso com o mesmo e-mail do cadastro{c.email_hint ? ` (${c.email_hint})` : ""}: você entra como administrador da sua empresa.</p>}
         {["trial", "active", "suspended"].includes(c?.status) && <p className="mt-2 text-[11px] text-slate-500">Abre "Assinaturas" na sua conta do Mercado Pago, onde você troca o cartão ou cancela.</p>}
       </div>
     </div>

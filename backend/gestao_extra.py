@@ -296,7 +296,7 @@ def router(approved_user) -> APIRouter:
         doc = {"_id": new_id(), "status": "open", "opening_cents": body.opening_cents, "opened_at": now_iso(), "date": today(),
                "opened_by_name": user.get("name") or user.get("email"), "movements": []}
         # Only one register may be open at a time, even with simultaneous clicks.
-        await db.gestao_cash.create_index("status", unique=True, name="one_open_register", partialFilterExpression={"status": "open"})
+        await db.gestao_cash.create_index([("company_id", 1), ("status", 1)], unique=True, name="one_open_register_company", partialFilterExpression={"status": "open"})
         try:
             await db.gestao_cash.insert_one(doc)
         except DuplicateKeyError:

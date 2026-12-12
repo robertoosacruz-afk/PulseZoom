@@ -29,7 +29,7 @@ from neonize.utils.enum import MediaType
 
 from automation import Inbound, apply_remote_change, apply_remote_reaction, save_caller_contact, get_settings, ingest_customer_message, store_system_message, release_outage_claim
 from contacts import import_entries
-from core import db, now_iso, phone_key, retire_conversation
+from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, now_iso, phone_key, retire_conversation
 from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
 
@@ -657,6 +657,7 @@ class WhatsAppBridge:
         return msg
 
     async def _on_message(self, c, ev: MessageEv) -> None:
+        CURRENT_COMPANY.set(DEFAULT_COMPANY)  # this number belongs to Empresa 1 (one number per company in Fase 3)
         if ev.Info.MessageSource.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
@@ -751,6 +752,7 @@ class WhatsAppBridge:
         await notify(conv_id, "update")
 
     async def _on_call(self, c, ev: CallOfferEv) -> None:
+        CURRENT_COMPANY.set(DEFAULT_COMPANY)  # this number belongs to Empresa 1 (one number per company in Fase 3)
         """Every call opens/updates the customer's chat and saves the number in Clientes; rejected if blocking is on."""
         settings = await get_settings()
         block = settings["calls"].get("block")
@@ -785,6 +787,7 @@ class WhatsAppBridge:
         return bool(wa_id)
 
     async def _on_receipt(self, c, ev: ReceiptEv) -> None:
+        CURRENT_COMPANY.set(DEFAULT_COMPANY)  # this number belongs to Empresa 1 (one number per company in Fase 3)
         """Delivered / read receipts turn the ticks of messages we sent."""
         state = RECEIPT_STATES.get(ev.Type)
         if not state or not ev.MessageIDs:

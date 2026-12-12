@@ -63,7 +63,12 @@ export default function QRConnection() {
           </Badge>
         </div>
 
-        <div className="mt-8 grid lg:grid-cols-5 gap-6">
+        {state.unavailable && (
+          <div data-testid="wa-own-number-soon" className="mt-8 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 text-sm text-amber-100">
+            A conexão do WhatsApp próprio da sua empresa chega na próxima atualização. Enquanto isso, use a Gestão, os Clientes e as demais áreas normalmente.
+          </div>
+        )}
+        <div className={`mt-8 grid lg:grid-cols-5 gap-6 ${state.unavailable ? "hidden" : ""}`}>
           <div className="lg:col-span-3 bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-6 sm:p-8">
             <AnimatePresence mode="wait">
               {state.status === "connected" || state.status === "reconnecting" ? (

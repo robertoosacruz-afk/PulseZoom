@@ -30,6 +30,7 @@ import GExpenses from "./pages/gestao/GExpenses";
 import GImport from "./pages/gestao/GImport";
 import Releases from "@/pages/Releases";
 import PendingApproval from "@/pages/PendingApproval";
+import SubscriptionBlocked from "@/pages/saas/SubscriptionBlocked";
 import { Loader2 } from "lucide-react";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
 import { SessionError } from "@/pages/SessionError";
@@ -46,6 +47,7 @@ function Protected({ children }) {
     );
   if (!user) return <Navigate to="/sign-in" replace />;
   if (user.status === "pending" || user.status === "blocked") return <PendingApproval />;
+  if (!user.platform_owner && !["trial", "active"].includes(user.company_status)) return <SubscriptionBlocked />;
   return <AppShell>{children}</AppShell>;
 }
 

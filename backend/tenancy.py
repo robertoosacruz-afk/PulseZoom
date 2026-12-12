@@ -1,15 +1,9 @@
 """Multi-empresa (Fase 2). Every data document carries `company_id`; the original shop is DEFAULT_COMPANY."""
 import logging
-from contextvars import ContextVar
 
-from core import db, now_iso
+from core import CURRENT_COMPANY, DEFAULT_COMPANY, GLOBAL, db, now_iso  # noqa: F401  (re-exported)
 
 log = logging.getLogger("tenancy")
-DEFAULT_COMPANY = "company_1"
-# set per request by approved_user; None in background jobs (they work across companies)
-CURRENT_COMPANY: ContextVar[str | None] = ContextVar("current_company", default=None)
-# collections that are global to the platform, never per company
-GLOBAL = {"companies", "mp_events", "installs", "install_codes", "releases", "wa_lease", "wa_connection", "wa_outbox", "wa_commands"}
 
 
 def company_of(user: dict | None = None) -> str:

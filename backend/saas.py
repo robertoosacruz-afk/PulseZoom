@@ -176,7 +176,8 @@ def public_router() -> APIRouter:
         # the link itself is the access key (random id), so only non-sensitive subscription data is shown
         return {"company": c["company"], "status": c["status"], "trial_ends_at": c.get("trial_ends_at"),
                 "last_payment_at": c.get("last_payment_at"), "last_payment_status": c.get("last_payment_status"),
-                "checkout_url": c.get("init_point") if c["status"] == "pending_payment" else None}
+                "checkout_url": c.get("init_point") if c["status"] == "pending_payment" else None,
+                "email_hint": re.sub(r"(^.).*(@.*$)", r"\1***\2", c.get("email") or "")}
 
     @r.post("/webhooks/mercadopago")
     async def mp_webhook(request: Request, background: BackgroundTasks, x_signature: str | None = Header(None),

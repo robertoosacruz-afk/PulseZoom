@@ -239,7 +239,7 @@ export default function Settings() {
           <HoursCard value={s.business_hours} onChange={(business_hours) => setS({ ...s, business_hours })} />
           <CallsCard value={s.calls} onChange={(calls) => setS({ ...s, calls })} />
           {user?.role === "admin" && <VersionCard />}
-          {user?.role === "admin" && <BrandCard />}
+          {user?.role === "admin" && user?.platform_owner !== false && <BrandCard />}
           {user?.role === "admin" && <BackupCard />}
         </div>
       </div>

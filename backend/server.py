@@ -48,6 +48,7 @@ from tenancy import CURRENT_COMPANY, DEFAULT_COMPANY, company_of, migrate_to_com
 from response_time import day_stats, end_wait, goal_status, response_report
 import hmac
 from fastapi import BackgroundTasks
+from contextvars import ContextVar
 from gestao_docs import build_pdf, due_by_client, get_gsettings, kind_of, reminder_text
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
@@ -87,6 +88,10 @@ class UserOut(BaseModel):
     status: str = "approved"
     invited: bool = False
     signature_name: str = ""
+    company_id: str = DEFAULT_COMPANY
+    company_name: Optional[str] = None
+    company_status: Optional[str] = None
+    platform_owner: bool = False
 
 
 class Conversation(BaseModel):
@@ -161,12 +166,23 @@ def _claim_patch(existing: dict, base: dict, name: str | None, is_admin: bool) -
     return patch
 
 
+ACTIVE_COMPANY = ("trial", "active")
+COMPANY_NAME: ContextVar[str | None] = ContextVar("company_name", default=None)
+
+
+async def _owned_company(email: str) -> dict | None:
+    """A subscriber's owner e-mail opens their own company's space as its administrator."""
+    return await db.companies.find_one({"email": email, "status": {"$in": list(ACTIVE_COMPANY)}, "_id": {"$ne": DEFAULT_COMPANY}},
+                                       sort=[("created_at", DESCENDING)])
+
+
 async def _create_user(uid: str, email: str, name: str | None, is_admin: bool, base: dict) -> None:
+    company = None if is_admin else await _owned_company(email)
     try:
         await db.users.insert_one({
             "_id": uid, "email": email, "name": name or email.split("@")[0], "available": True,
-            "role": "admin" if is_admin else "member", "status": "approved" if is_admin else "pending",
-            "created_at": now_iso(), "company_id": DEFAULT_COMPANY, **base})
+            "role": "admin" if is_admin or company else "member", "status": "approved" if is_admin or company else "pending",
+            "created_at": now_iso(), "company_id": company["_id"] if company else DEFAULT_COMPANY, **base})
     except DuplicateKeyError:
         pass  # a concurrent first request already created it
 
@@ -202,6 +218,11 @@ async def current_user(auth: dict = Depends(require_user)) -> dict:
         return await _link_account(auth["user_id"])
     if user.get("env") != ENV:
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"env": ENV}})
+    if effective_status(user) == "pending" and company_of(user) == DEFAULT_COMPANY and (c := await _owned_company(user.get("email", ""))):
+        # signed in before the subscription was confirmed: moves to their own company as its admin
+        patch = {"company_id": c["_id"], "role": "admin", "status": "approved", "updated_at": now_iso()}
+        await db.users.update_one({"_id": user["_id"], "status": "pending"}, {"$set": patch})
+        user = {**user, **patch}
     return user
 
 
@@ -262,7 +283,13 @@ async def approved_user(user: dict = Depends(current_user)) -> dict:
         raise HTTPException(status_code=403, detail="Cadastro aguardando aprovação do administrador")
     if status == "blocked":
         raise HTTPException(status_code=403, detail="Acesso bloqueado pelo administrador")
-    CURRENT_COMPANY.set(company_of(user))  # every query of this request is limited to the user's company
+    cid = company_of(user)
+    if cid != DEFAULT_COMPANY:
+        c = await db.companies.find_one({"_id": cid}, {"status": 1, "company": 1})
+        if not c or c.get("status") not in ACTIVE_COMPANY:
+            raise HTTPException(402, "Assinatura suspensa. Regularize o pagamento para voltar a usar o Pulse Zoom.")
+        COMPANY_NAME.set(c.get("company"))  # receipts and reminders carry the subscriber's own name
+    CURRENT_COMPANY.set(cid)  # every query of this request is limited to the user's company
     return user
 
 
@@ -272,9 +299,19 @@ async def admin_user(user: dict = Depends(approved_user)) -> dict:
     return user
 
 
+async def platform_admin(user: dict = Depends(admin_user)) -> dict:
+    """The Pulse Zoom owner (Empresa 1 admins): releases, installs and subscribers."""
+    if company_of(user) != DEFAULT_COMPANY:
+        raise HTTPException(403, "Apenas o dono da plataforma")
+    return user
+
+
 @api.get("/auth/me", response_model=UserOut)
 async def me(user=Depends(current_user)):
-    return user_public(user)
+    out, cid = user_public(user), company_of(user)
+    c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1}) or {}
+    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "company_status": c.get("status") or "owner",
+                                  "platform_owner": cid == DEFAULT_COMPANY})
 
 
 @api.get("/team", response_model=List[UserOut])
@@ -441,8 +478,15 @@ async def set_signature(body: SignatureBody, user=Depends(approved_user)):
 
 
 # --------------------------- WhatsApp Connection (real, via QR) --------------
+def _own_whatsapp_only(user: dict) -> None:
+    if company_of(user) != DEFAULT_COMPANY:
+        raise HTTPException(409, "A conexão do WhatsApp da sua empresa chega na próxima atualização.")
+
+
 @api.get("/whatsapp/connection")
 async def whatsapp_status(user=Depends(approved_user)):
+    if company_of(user) != DEFAULT_COMPANY:
+        return {"status": "disconnected", "paired": False, "qr_image": None, "unavailable": True}
     doc = await db.wa_connection.find_one({"_id": "singleton"}) or {"status": "disconnected"}
     doc.pop("_id", None)
     qr = doc.pop("qr_code", None)
@@ -469,6 +513,7 @@ async def whatsapp_status(user=Depends(approved_user)):
 
 @api.post("/whatsapp/start")
 async def whatsapp_start(user=Depends(approved_user)):
+    _own_whatsapp_only(user)
     await set_wa_state(status="connecting", qr_code=None)
     await enqueue_command("start")  # executed by the replica that owns the WhatsApp client
     return {"ok": True}
@@ -476,6 +521,7 @@ async def whatsapp_start(user=Depends(approved_user)):
 
 @api.post("/whatsapp/logout")
 async def whatsapp_logout(user=Depends(approved_user)):
+    _own_whatsapp_only(user)
     await enqueue_command("logout")
     return {"ok": True}
 
@@ -1283,7 +1329,7 @@ class SendCodeBody(BaseModel):
 
 
 @api.post("/releases/admin/codes/{code_id}/send")
-async def send_install_code(code_id: str, body: SendCodeBody, request: Request, admin=Depends(admin_user)):
+async def send_install_code(code_id: str, body: SendCodeBody, request: Request, admin=Depends(platform_admin)):
     """Sends the client's VPS test + install commands to their WhatsApp; the chat shows up in the inbox."""
     if local_mode():
         raise HTTPException(404)
@@ -1415,6 +1461,7 @@ async def remove_tag(conv_id: str, tag: str, user=Depends(approved_user)):
 
 @api.post("/conversations/simulate")
 async def simulate_incoming(body: SimulateBody, user=Depends(approved_user)):
+    _own_whatsapp_only(user)
     """Test helper: inject a customer message as if it came from WhatsApp (runs the same automations)."""
     if body.conversation_id:
         conv = await get_conv_or_404(body.conversation_id)
@@ -1899,7 +1946,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "conversations": [
         IndexModel([("last_message_at", DESCENDING)], name="last_msg_desc"),
         IndexModel([("waiting_since", ASCENDING)], name="waiting_since"),
-        IndexModel([("customer_jid", ASCENDING)], name="customer_jid_unique", unique=True,
+        IndexModel([("company_id", ASCENDING), ("customer_jid", ASCENDING)], name="customer_jid_company_unique", unique=True,
                    partialFilterExpression={"customer_jid": {"$type": "string"}}),
         IndexModel([("phone_key", ASCENDING)], name="phone_key"),
         IndexModel([("assigned_to", ASCENDING), ("status", ASCENDING)], name="assignee_status"),
@@ -1909,7 +1956,7 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("wa_id", ASCENDING)], name="wa_id", sparse=True),
     ],
     "contacts": [
-        IndexModel([("phone_key", ASCENDING)], name="phone_key_unique", unique=True),
+        IndexModel([("company_id", ASCENDING), ("phone_key", ASCENDING)], name="phone_key_company_unique", unique=True),
         IndexModel([("name", ASCENDING)], name="name"),
         IndexModel([("client_type", ASCENDING)], name="client_type"),
     ],
@@ -1980,6 +2027,12 @@ async def ensure_indexes():
             await db.conversations.drop_index("customer_jid")
     except Exception as e:
         log.error("conversation dedupe: %s", e)
+    for col, name in (("conversations", "customer_jid_unique"), ("contacts", "phone_key_unique"), ("gestao_cash", "one_open_register")):
+        try:  # unique per company now (replaced by the *_company indexes below)
+            if name in await db[col].index_information():
+                await db[col].drop_index(name)
+        except Exception as e:
+            log.error("index %s.%s: %s", col, name, e)
     for col in ("wa_outbox", "wa_commands"):  # finished queue items are now kept (the old index auto-expired them)
         try:
             if "finished_ttl" in await db[col].index_information():
@@ -2080,7 +2133,7 @@ async def root():
 
 # --------------------------- Gestão: WhatsApp (receipts, quotes, reminders) ---
 def _company() -> str:
-    return branding.BRAND["name"] if branding.BRAND["custom"] else COMPANY_SIGNATURE
+    return COMPANY_NAME.get() or (branding.BRAND["name"] if branding.BRAND["custom"] else COMPANY_SIGNATURE)
 
 
 async def _gestao_conv(client: dict, user: dict) -> dict:
@@ -2325,9 +2378,18 @@ async def gestao_remind_all(user=Depends(approved_user)):
 
 async def _cron_gestao_reminders() -> None:
     """Runs every 15 min: each reminder kind fires once a day, at or after the time chosen for it."""
-    await gestao.provision_subscriptions()
     from gestao_plan import provision_plan_charges
-    await provision_plan_charges()
+    companies = [DEFAULT_COMPANY] + [c["_id"] for c in await db.companies.find({"status": {"$in": list(ACTIVE_COMPANY)}}, {"_id": 1}).to_list(5000)]
+    for cid in dict.fromkeys(companies):  # each company's subscriptions and plan charges, with its own data
+        token = CURRENT_COMPANY.set(cid)
+        try:
+            await gestao.provision_subscriptions()
+            await provision_plan_charges()
+        except Exception:
+            log.exception("gestao provisioning %s", cid)
+        finally:
+            CURRENT_COMPANY.reset(token)
+    CURRENT_COMPANY.set(DEFAULT_COMPANY)  # WhatsApp reminders: only Empresa 1 has a number until Fase 3
     rem = await get_gsettings()
     now = datetime.now(gestao.TZ).strftime("%H:%M")
     t = gestao.today()
@@ -2372,15 +2434,15 @@ app.include_router(api)
 app.include_router(clerk_router)
 app.include_router(local_auth_router)
 app.include_router(releases_router)
-app.include_router(releases_admin_router(admin_user))
-app.include_router(system.router(admin_user))
+app.include_router(releases_admin_router(platform_admin))
+app.include_router(system.router(platform_admin))
 app.include_router(gestao.router(approved_user))
 app.include_router(saas.public_router())
 app.include_router(saas.admin_router(admin_user))
 app.include_router(gestao_extra.router(approved_user))
 app.include_router(gestao_import.router(approved_user))
 app.include_router(branding.public_router)
-app.include_router(branding.admin_router(admin_user))
+app.include_router(branding.admin_router(platform_admin))  # the shared address shows one brand
 app.include_router(contacts_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(servers_router, prefix="/api", dependencies=[Depends(approved_user)])
 app.include_router(links_router, prefix="/api", dependencies=[Depends(approved_user)])
