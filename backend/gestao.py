@@ -204,11 +204,12 @@ def receivable_doc(sale: dict, k: int, n: int, row: dict) -> dict:
                 "paid_method_label": label, "paid_at": now_iso()} if paid else {})}
 
 
-async def filter_clients(q: str = "", status: str = "active", plan: str = "", server: str = "", due: str = "") -> list[dict]:
+async def filter_clients(q: str = "", status: str = "active", plan: str = "", server: str = "", due: str = "", ctype: str = "", cell: str = "") -> list[dict]:
     """Client list filters (search, status, plan, server, due date) — shared by the list and the bulk charge."""
     st = {} if status == "all" else {"status": "cancelled"} if status == "cancelled" else {"status": {"$ne": "cancelled"}}
     t = today()
-    f = {**({"plan.plan": plan} if plan else {}), **({"plan.server": server} if server else {})}
+    f = {**({"plan.plan": plan} if plan else {}), **({"plan.server": server} if server else {}),
+         **({"info.client_type": ctype} if ctype else {}), **({"info.has_cell_point": cell == "yes"} if cell else {})}
     if due:
         f["plan.due_date"] = {"week": {"$gte": t, "$lte": (date.fromisoformat(t) + timedelta(days=6)).isoformat()},
                               "today": t, "overdue": {"$lt": t, "$ne": None}}[due]
@@ -262,6 +263,14 @@ async def copy_contact_types() -> int:
     return n
 
 
+def who(user: dict) -> str:
+    return user.get("name") or user.get("email") or "Equipe"
+
+
+def edited(user: dict) -> dict:
+    return {"updated_at": now_iso(), "updated_by_name": who(user)}
+
+
 async def _get(coll, _id: str, what: str) -> dict:
     d = await coll.find_one({"_id": _id})
     if not d:
@@ -275,40 +284,41 @@ def router(approved_user) -> APIRouter:
     # ---------------- Clients ----------------
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",
-                           due: Literal["", "week", "today", "overdue"] = ""):
-        return [out(d) for d in await filter_clients(q, status, plan, server, due)]
+                           due: Literal["", "week", "today", "overdue"] = "", ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "",
+                           cell: Literal["", "yes", "no"] = ""):
+        return [out(d) for d in await filter_clients(q, status, plan, server, due, ctype, cell)]
 
     @r.post("/clients/{cid}/cancel")
-    async def cancel_client(cid: str):
+    async def cancel_client(cid: str, user=Depends(approved_user)):
         """Cancels the registration without deleting it: history stays, it leaves the client count and the sale picker."""
         await _get(db.gestao_clients, cid, "Cliente")
-        await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "cancelled_by_name": who(user), **edited(user)}})
         from gestao_plan import sync_plan_charge
         await sync_plan_charge(cid)
         return {"ok": True}
 
     @r.post("/clients/{cid}/reactivate")
-    async def reactivate_client(cid: str):
+    async def reactivate_client(cid: str, user=Depends(approved_user)):
         await _get(db.gestao_clients, cid, "Cliente")
-        await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "active"}, "$unset": {"cancelled_at": ""}})
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {"status": "active", **edited(user)}, "$unset": {"cancelled_at": "", "cancelled_by_name": ""}})
         from gestao_plan import sync_plan_charge
         await sync_plan_charge(cid)
         return {"ok": True}
 
     @r.post("/clients")
-    async def create_client(body: ClientIn):
+    async def create_client(body: ClientIn, user=Depends(approved_user)):
         from gestao_import import client_keys
         from gestao_plan import sync_plan_charge
         if body.plan.due_date:
             body.plan.due_day = int(body.plan.due_date[8:])
-        doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), **client_keys(body.document, body.phone),
+        doc = {"_id": new_id(), **body.model_dump(), "created_at": now_iso(), "created_by_name": who(user), **client_keys(body.document, body.phone),
                "phone2_key": client_keys("", body.phone2)["phone_key"]}
         await db.gestao_clients.insert_one(doc)
         await sync_plan_charge(doc["_id"])
         return out(doc)
 
     @r.put("/clients/{cid}")
-    async def update_client(cid: str, body: ClientIn):
+    async def update_client(cid: str, body: ClientIn, user=Depends(approved_user)):
         c = await _get(db.gestao_clients, cid, "Cliente")
         from gestao_import import client_keys
         from gestao_plan import sync_plan_charge
@@ -319,7 +329,7 @@ def router(approved_user) -> APIRouter:
         # the billing day only changes when the owner picks a new due date
         body.plan.due_day = (old.get("due_day") if body.plan.due_date == old.get("due_date") and old.get("due_day") else None) or (
             int(body.plan.due_date[8:]) if body.plan.due_date else None)
-        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), "updated_at": now_iso(), **client_keys(body.document, body.phone),
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), **edited(user), **client_keys(body.document, body.phone),
                                                                "phone2_key": client_keys("", body.phone2)["phone_key"]}})
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
@@ -353,15 +363,15 @@ def router(approved_user) -> APIRouter:
         return [out(d) for d in docs]
 
     @r.post("/products")
-    async def create_product(body: ProductIn):
-        doc = {"_id": new_id(), **(await _product_doc(body)), "created_at": now_iso()}
+    async def create_product(body: ProductIn, user=Depends(approved_user)):
+        doc = {"_id": new_id(), **(await _product_doc(body)), "created_at": now_iso(), "created_by_name": who(user)}
         await db.gestao_products.insert_one(doc)
         return out(doc)
 
     @r.put("/products/{pid}")
-    async def update_product(pid: str, body: ProductIn):
+    async def update_product(pid: str, body: ProductIn, user=Depends(approved_user)):
         await _get(db.gestao_products, pid, "Produto")
-        await db.gestao_products.update_one({"_id": pid}, {"$set": {**(await _product_doc(body)), "updated_at": now_iso()}})
+        await db.gestao_products.update_one({"_id": pid}, {"$set": {**(await _product_doc(body)), **edited(user)}})
         return out(await db.gestao_products.find_one({"_id": pid}))
 
     @r.post("/products/photo")
@@ -485,7 +495,7 @@ def router(approved_user) -> APIRouter:
             if p:
                 x.update({k: v for k, v in p.items() if k.startswith(("paid_", "receipt_")) or k in ("cash_id", "plan_client_id", "plan_label", "merged_from")})
         keep = {k: old[k] for k in ("created_by", "created_by_name", "created_at", "quote_id", "receipt_sent_at", "company_id") if k in old}
-        await db.gestao_sales.replace_one({"_id": sid}, {**sale, **keep, "updated_at": now_iso(), "updated_by_name": user.get("name") or user.get("email")})
+        await db.gestao_sales.replace_one({"_id": sid}, {**sale, **keep, **edited(user)})
         await db.gestao_receivables.delete_many({"sale_id": sid})
         if recs:
             await db.gestao_receivables.insert_many(recs)
@@ -506,12 +516,12 @@ def router(approved_user) -> APIRouter:
         return {"ok": True}
 
     @r.post("/sales/{sid}/cancel")
-    async def cancel_sale(sid: str):
+    async def cancel_sale(sid: str, user=Depends(approved_user)):
         s = await _get(db.gestao_sales, sid, "Venda")
         if s["status"] != "active":
             raise HTTPException(400, "Venda já cancelada")
-        await db.gestao_sales.update_one({"_id": sid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "subscription.active": False}
-                                         if s.get("subscription") else {"status": "cancelled", "cancelled_at": now_iso()}})
+        await db.gestao_sales.update_one({"_id": sid}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "cancelled_by_name": who(user),
+                                                                   **({"subscription.active": False} if s.get("subscription") else {})}})
         await db.gestao_receivables.update_many({"sale_id": sid, "status": "open"}, {"$set": {"status": "cancelled"}})
         from gestao_plan import sync_plan_charge
         await sync_plan_charge(s["client_id"])
@@ -528,10 +538,10 @@ def router(approved_user) -> APIRouter:
         return [out(d) for d in await db.gestao_receivables.find(q).sort(sort).to_list(2000)]
 
     @r.post("/receivables/{rid}/pay")
-    async def pay(rid: str, body: PayIn):
+    async def pay(rid: str, body: PayIn, user=Depends(approved_user)):
         res = await db.gestao_receivables.update_one({"_id": rid, "status": "open"}, {"$set": {
             "status": "paid", "paid_date": body.paid_date, "paid_method": method_code(body.method) if body.method not in PAYMENTS else body.method,
-            "paid_method_label": body.method, "paid_at": now_iso()}})
+            "paid_method_label": body.method, "paid_at": now_iso(), "paid_by_name": who(user)}})
         if not res.modified_count:
             raise HTTPException(404, "Parcela não encontrada ou já paga")
         rec = await db.gestao_receivables.find_one({"_id": rid})

@@ -582,3 +582,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - "Dar baixa" quita a parcela e avança o vencimento.
   - Ao criar, editar, cancelar ou excluir a venda, o vínculo é refeito (sync_plan_charge).
   - Acerto na inicialização (merge_paid_duplicates, idempotente): uma mensalidade já paga que duplicava uma parcela em aberto passa o pagamento para a parcela e fica cancelada com merged_into, sem contar o valor duas vezes.
+- 2026-12-12: tipo de cliente, filtros e autoria.
+  - Cartão da Gestão no chat: selos de tipo de cliente e de ponto celular.
+  - Lista de clientes: filtros ctype (P2P / IPTV / IPTV + P2P) e cell (yes/no), aplicados também na cobrança em massa.
+  - Autoria: clientes, produtos, vendas, orçamentos e baixas gravam created_by_name, updated_by_name e cancelled_by_name, além de rejected_by_name (orçamentos) e paid_by_name (baixas).
+  - O componente <Author> mostra a autoria nos cartões de clientes, na ficha do cliente, em vendas, produtos e orçamentos; no Financeiro aparece "baixa por".

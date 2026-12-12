@@ -41,6 +41,12 @@ export function GestaoChatCard({ phone, conversationId }) {
           </div>
         )}
         <p className="text-[11px] text-slate-400">{[d.client.document, d.client.address?.city].filter(Boolean).join(" · ") || "Cliente da Gestão"}{d.client.status === "cancelled" ? " · cadastro cancelado" : ""}</p>
+        {(d.client.info?.client_type || d.client.info?.has_cell_point != null) && (
+          <div data-testid="chat-gestao-type" className="mt-2 flex flex-wrap gap-1.5">
+            {d.client.info.client_type && <span data-testid="chat-gestao-client-type" className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200">{d.client.info.client_type}</span>}
+            {d.client.info.has_cell_point != null && <span data-testid="chat-gestao-cell" className={`rounded-full border px-2 py-0.5 text-[10px] ${d.client.info.has_cell_point ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200" : "border-white/[0.1] text-slate-400"}`}>{d.client.info.has_cell_point ? "Com ponto celular" : "Sem ponto celular"}</span>}
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2 mt-3 text-center">
           <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-owed" className="text-sm font-bold text-amber-300 tabular-nums">{brl(d.owed_cents)}</p><p className="text-[10px] text-slate-500">a pagar</p></div>
           <div className="rounded-lg bg-white/[0.03] p-2"><p data-testid="chat-gestao-overdue" className="text-sm font-bold text-rose-300 tabular-nums">{brl(d.overdue_cents)}</p><p className="text-[10px] text-slate-500">vencido</p></div>

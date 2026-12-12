@@ -78,3 +78,14 @@ export function Confirm({ open, onOpenChange, title, description, confirmLabel =
 export const Empty = ({ children, testId }) => (
   <div data-testid={testId} className="text-center text-slate-500 text-sm py-14 border border-dashed border-white/[0.08] rounded-xl">{children}</div>
 );
+
+// who created / last edited / cancelled an item, e.g. "Cadastrado por Ana em 10/12/2026 · Editado por Beto em 12/12/2026"
+export const Author = ({ d, made = "Cadastrado", testId, className = "" }) => {
+  const parts = [
+    d.created_by_name && `${made} por ${d.created_by_name}${d.created_at ? ` em ${fmtDate(d.created_at)}` : ""}`,
+    d.updated_by_name && `Editado por ${d.updated_by_name}${d.updated_at ? ` em ${fmtDate(d.updated_at)}` : ""}`,
+    d.cancelled_by_name && `Cancelado por ${d.cancelled_by_name}`,
+    d.rejected_by_name && `Recusado por ${d.rejected_by_name}`,
+  ].filter(Boolean);
+  return parts.length ? <p data-testid={testId} className={`text-[10px] text-slate-500 truncate ${className}`}>{parts.join(" · ")}</p> : null;
+};

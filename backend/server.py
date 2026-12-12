@@ -2316,6 +2316,8 @@ class GBulkIn(BaseModel):
     plan: str = Field("", max_length=60)
     server: str = Field("", max_length=60)
     due: Literal["", "week", "today", "overdue"] = ""
+    ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = ""
+    cell: Literal["", "yes", "no"] = ""
     message: str = Field("", max_length=2000)
     media: gestao_extra.ReminderMediaIn | None = None  # photo/video sent with the charge (the message is its caption)
 
@@ -2328,7 +2330,7 @@ async def _media_ok(media) -> dict | None:
 
 
 async def _bulk_targets(body: GBulkIn) -> tuple[list[dict], dict[str, int], int]:
-    clients = await gestao.filter_clients(body.q, body.status, body.plan, body.server, body.due)
+    clients = await gestao.filter_clients(body.q, body.status, body.plan, body.server, body.due, body.ctype, body.cell)
     charges = {r["plan_client_id"]: r["amount_cents"] for r in await db.gestao_receivables.find(
         {"plan_client_id": {"$in": [c["_id"] for c in clients]}, "status": "open"}, {"plan_client_id": 1, "amount_cents": 1}).to_list(10000)}
     with_phone = [c for c in clients if (c.get("phone") or "").strip()]

@@ -85,7 +85,7 @@ export default function GFinance() {
             <div className="min-w-0 flex-1">
               <p className="font-medium truncate">{r.client_name}</p>
               <p className={`text-xs ${r.status === "open" && r.due_date < t ? "text-rose-300" : "text-slate-400"}`}>
-                {r.of ? `Parcela ${r.number}/${r.of}` : `Mensalidade ${r.number}`}{r.method_label ? ` · ${r.method_label}` : ""} · {r.status === "paid" ? `paga em ${fmtDate(r.paid_date)} (${r.paid_method_label || PAYMENT_LABELS[r.paid_method] || r.paid_method})` : `vence ${fmtDate(r.due_date)}`}
+                {r.of ? `Parcela ${r.number}/${r.of}` : `Mensalidade ${r.number}`}{r.method_label ? ` · ${r.method_label}` : ""} · {r.status === "paid" ? `paga em ${fmtDate(r.paid_date)} (${r.paid_method_label || PAYMENT_LABELS[r.paid_method] || r.paid_method})${r.paid_by_name ? ` · baixa por ${r.paid_by_name}` : ""}` : `vence ${fmtDate(r.due_date)}`}
               </p>
             </div>
             <p className="font-bold tabular-nums">{brl(r.amount_cents)}</p>

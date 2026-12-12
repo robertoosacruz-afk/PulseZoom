@@ -5,12 +5,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 const ALL = "__all";
 const DUES = [["", "Todos"], ["today", "Vence hoje"], ["week", "Vence na semana"], ["overdue", "Vencidos"]];
 
-const Pick = ({ testId, label, value, items, onChange }) => (
+const TYPES = ["P2P", "IPTV", "IPTV + P2P"];
+const CELL = { yes: "Com ponto celular", no: "Sem ponto celular" };
+export const NO_FILTER = { plan: "", server: "", due: "", ctype: "", cell: "" };
+
+const Pick = ({ testId, label, value, items, onChange, names = {} }) => (
   <Select value={value || ALL} onValueChange={(v) => onChange(v === ALL ? "" : v)}>
     <SelectTrigger data-testid={testId} className="h-9 w-auto min-w-[140px] bg-[#0B0E14] border-white/[0.08] text-xs"><SelectValue /></SelectTrigger>
     <SelectContent className="bg-[#111622] border-white/[0.08] text-slate-100 max-h-72">
       <SelectItem value={ALL}>{label}: todos</SelectItem>
-      {items.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+      {items.map((m) => <SelectItem key={m} value={m}>{names[m] || m}</SelectItem>)}
     </SelectContent>
   </Select>
 );
@@ -20,17 +24,19 @@ export function ClientFilters({ value, onChange, count, onCharge }) {
   const [lists, setLists] = useState({ plans: [], servers: [] });
   useEffect(() => { api.get("/gestao/lists").then((r) => setLists(r.data)).catch(() => {}); }, []);
   const set = (k) => (v) => onChange({ ...value, [k]: v });
-  const active = value.plan || value.server || value.due;
+  const active = Object.values(value).some(Boolean);
   return (
     <div data-testid="gclient-filters" className="mt-3 flex flex-wrap items-center gap-2">
       <Pick testId="gclient-filter-plan" label="Plano" value={value.plan} items={lists.plans || []} onChange={set("plan")} />
       <Pick testId="gclient-filter-server" label="Servidor" value={value.server} items={lists.servers || []} onChange={set("server")} />
+      <Pick testId="gclient-filter-type" label="Tipo" value={value.ctype} items={TYPES} onChange={set("ctype")} />
+      <Pick testId="gclient-filter-cell" label="Ponto celular" value={value.cell} items={Object.keys(CELL)} names={CELL} onChange={set("cell")} />
       {DUES.map(([id, label]) => (
         <button key={id || "all"} type="button" data-testid={`gclient-filter-due-${id || "all"}`} onClick={() => set("due")(id)}
           className={`h-9 rounded-full border px-3 text-xs transition-colors ${value.due === id ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{label}</button>
       ))}
       {active && onCharge && <button type="button" data-testid="gclient-bulk-charge" onClick={onCharge} className="h-9 rounded-full bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400">Cobrar pelo WhatsApp</button>}
-      {active && <span data-testid="gclient-filter-count" className="text-xs text-slate-400">{count} cliente(s) · <button type="button" data-testid="gclient-filter-clear" onClick={() => onChange({ plan: "", server: "", due: "" })} className="underline hover:text-slate-200">limpar</button></span>}
+      {active && <span data-testid="gclient-filter-count" className="text-xs text-slate-400">{count} cliente(s) · <button type="button" data-testid="gclient-filter-clear" onClick={() => onChange(NO_FILTER)} className="underline hover:text-slate-200">limpar</button></span>}
     </div>
   );
 }

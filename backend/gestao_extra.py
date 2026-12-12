@@ -209,15 +209,16 @@ def router(approved_user) -> APIRouter:
         return out(doc)
 
     @r.put("/quotes/{qid}")
-    async def update_quote(qid: str, body: QuoteIn):
-        res = await db.gestao_quotes.update_one({"_id": qid, "status": "open"}, {"$set": {**(await _quote_doc(body)), "updated_at": now_iso()}})
+    async def update_quote(qid: str, body: QuoteIn, user=Depends(approved_user)):
+        res = await db.gestao_quotes.update_one({"_id": qid, "status": "open"}, {"$set": {**(await _quote_doc(body)), "updated_at": now_iso(),
+                                                                                       "updated_by_name": _by(user)["by_name"]}})
         if not res.matched_count:
             raise HTTPException(400, "Só dá para editar orçamentos em aberto")
         return out(await db.gestao_quotes.find_one({"_id": qid}))
 
     @r.post("/quotes/{qid}/reject")
-    async def reject_quote(qid: str):
-        res = await db.gestao_quotes.update_one({"_id": qid, "status": "open"}, {"$set": {"status": "rejected", "rejected_at": now_iso()}})
+    async def reject_quote(qid: str, user=Depends(approved_user)):
+        res = await db.gestao_quotes.update_one({"_id": qid, "status": "open"}, {"$set": {"status": "rejected", "rejected_at": now_iso(), "rejected_by_name": _by(user)["by_name"]}})
         if not res.modified_count:
             raise HTTPException(400, "Orçamento não está em aberto")
         return {"ok": True}

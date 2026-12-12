@@ -4,10 +4,10 @@ import { Plus, Pencil, Trash2, Phone, UserX, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { GPage, SearchBox, Confirm, Empty, brl, fmtDate, todayISO } from "@/components/gestao/shared";
+import { GPage, SearchBox, Confirm, Empty, Author, brl, fmtDate, todayISO } from "@/components/gestao/shared";
 import { ClientForm } from "@/components/gestao/ClientForm";
 import { ClientDetail } from "@/components/gestao/ClientDetail";
-import { ClientFilters } from "@/components/gestao/ClientFilters";
+import { ClientFilters, NO_FILTER } from "@/components/gestao/ClientFilters";
 import { BulkChargeDialog } from "@/components/gestao/BulkChargeDialog";
 import { BulkProgressBanner } from "@/components/gestao/BulkProgressBanner";
 
@@ -21,7 +21,7 @@ export default function GClients() {
   useEffect(() => { if (params.get("abrir")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
-  const [flt, setFlt] = useState({ plan: "", server: "", due: "" });
+  const [flt, setFlt] = useState(NO_FILTER);
   const [bulk, setBulk] = useState(false);
   const [bulkTick, setBulkTick] = useState(0);
   const load = () => api.get("/gestao/clients", { params: { q, status, ...flt } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));
@@ -60,6 +60,7 @@ export default function GClients() {
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">{c.phone && <><Phone className="h-3 w-3" />{c.phone}</>}{c.document && <span className="text-slate-500">· {c.document}</span>}</p>
               {(c.plan?.plan || c.plan?.server) && <p data-testid={`gclient-plan-line-${c.id}`} className="text-[11px] text-slate-400 mt-0.5 truncate">{[c.plan.plan, c.plan.server, c.plan.value_cents != null && brl(c.plan.value_cents)].filter(Boolean).join(" · ")}{c.plan.due_date && <span className={c.plan.due_date < todayISO() ? "text-rose-300" : "text-emerald-300/90"}> · vence {fmtDate(c.plan.due_date)}</span>}</p>}
               {c.address?.city && <p className="text-[11px] text-slate-500 mt-0.5">{c.address.city}{c.address.state ? `/${c.address.state}` : ""}</p>}
+              <Author d={c} testId={`gclient-author-${c.id}`} className="mt-1" />
             </button>
             <div className="flex justify-end gap-1 mt-2">
               <Button data-testid={`gclient-edit-${c.id}`} size="icon" variant="ghost" title="Editar" onClick={() => setForm({ open: true, client: c })} className="h-8 w-8 text-slate-400 hover:text-emerald-300"><Pencil className="h-3.5 w-3.5" /></Button>

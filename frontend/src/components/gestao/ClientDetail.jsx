@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { brl, fmtDate, payLabel } from "@/components/gestao/shared";
+import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
 
@@ -22,6 +22,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
         <SheetHeader><SheetTitle className="text-slate-100">{c?.missing ? "Cliente não encontrado" : c?.name || "Carregando…"}</SheetTitle></SheetHeader>
         {c && !c.missing && (
           <div className="mt-4 space-y-5">
+            <Author d={c} testId="gclient-detail-author" className="whitespace-normal" />
             <div className="space-y-1">
               <Row k="Telefone" v={c.phone} /><Row k="Telefone 2" v={c.phone2} /><Row k="CPF/CNPJ" v={c.document} /><Row k="E-mail" v={c.email} />
               <Row k="Nascimento" v={fmtDate(c.birth_date)} /><Row k="Endereço" v={addr} /><Row k="Obs." v={c.notes} />
@@ -60,6 +61,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                     <div className="flex justify-between gap-2"><span>{fmtDate(s.sale_date)}</span><span className="font-semibold tabular-nums">{brl(s.total_cents)}</span></div>
                     <p className="text-xs text-slate-400 mt-0.5 truncate">{s.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}</p>
                     <p className="text-[11px] text-slate-500 mt-0.5">{payLabel(s)}{s.payment === "prazo" ? ` em ${s.installments}x` : s.payment === "assinatura" ? " mensal" : ""}{s.status === "cancelled" ? " · cancelada" : ""}</p>
+                    <Author d={s} made="Vendido" testId={`gclient-sale-author-${s.id}`} className="mt-0.5" />
                   </div>
                 ))}
                 {c.sales.length === 0 && <p className="text-xs text-slate-500">Nenhuma compra ainda.</p>}

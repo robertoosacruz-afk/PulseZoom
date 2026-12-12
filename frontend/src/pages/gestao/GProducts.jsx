@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { GPage, SearchBox, Confirm, Empty, brl, toCents, centsInput, fieldCls } from "@/components/gestao/shared";
+import { GPage, SearchBox, Confirm, Empty, Author, brl, toCents, centsInput, fieldCls } from "@/components/gestao/shared";
 
 const photoUrl = (p) => (p?.file_id ? `${API}/media/${p.file_id}` : null);
 
@@ -103,6 +103,7 @@ export default function GProducts() {
             <div className="min-w-0 flex-1">
               <p className="font-medium truncate">{p.name} {!p.active && <span className="ml-1 text-[10px] uppercase tracking-wider text-slate-500 border border-white/10 rounded px-1.5 py-0.5">inativo</span>}</p>
               {p.code && <p className="text-xs text-slate-500 font-mono">{p.code}</p>}
+              <Author d={p} testId={`gproduct-author-${p.id}`} />
             </div>
             <div className="text-right">
               <p data-testid={`gproduct-price-${p.id}`} className="font-semibold tabular-nums text-emerald-300">{brl(p.price_cents)}</p>

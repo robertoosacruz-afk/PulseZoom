@@ -3,7 +3,7 @@ import { Plus, Send, CheckCircle2, XCircle, Pencil, Trash2 } from "lucide-react"
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { GPage, Confirm, Empty, brl, fmtDate, todayISO } from "@/components/gestao/shared";
+import { GPage, Confirm, Empty, Author, brl, fmtDate, todayISO } from "@/components/gestao/shared";
 import { SaleForm } from "@/components/gestao/SaleForm";
 import { sendDoc } from "@/components/gestao/sendDoc";
 
@@ -20,6 +20,7 @@ function QuoteRow({ q, onEdit, onApprove, onReject, onDelete, onSend }) {
           <p className="font-medium truncate"><span className="font-mono text-xs text-slate-500 mr-1.5">nº {q.number}</span>{q.client_name}</p>
           <p className="text-xs text-slate-400 truncate">{q.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}</p>
           <p className="text-[11px] text-slate-500">{fmtDate(q.created_at)}{q.valid_until ? ` · válido até ${fmtDate(q.valid_until)}` : ""}{q.sent_at ? " · enviado" : ""}</p>
+          <Author d={q} made="Feito" testId={`gquote-author-${q.id}`} />
         </div>
         <div className="text-right">
           <p data-testid={`gquote-total-${q.id}`} className="font-bold tabular-nums">{brl(q.total_cents)}</p>
