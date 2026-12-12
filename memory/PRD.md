@@ -456,3 +456,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - o login local (VPS) não deve promover dono por e-mail;
   - assinante cancelado que volta;
   - dedupe de JID no startup por empresa.
+
+## 2026-12-12: backup por empresa e volta do assinante
+- O cron daily-backup chama backup_all_companies: faz um backup separado, um depois do outro, para a Empresa 1 e para cada empresa em trial ou ativa. Cada empresa vê só os próprios backups.
+- current_user (_needs_own_company): quem está pendente na company_1, ou cuja empresa não está mais ativa, passa a admin da empresa ativa mais nova que tem o seu e-mail. No modo local (VPS) não há promoção por e-mail.
+- Teste: o assinante que volta entra na empresa nova; o backup da company_qa2 saiu separado, só com os dados dela.

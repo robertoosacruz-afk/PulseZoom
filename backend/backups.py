@@ -59,15 +59,34 @@ async def run_backup(backup_id: str) -> None:
         await db.backups.update_one({"_id": backup_id}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
 
 
+async def backup_all_companies() -> None:
+    """Daily: one separate backup for Empresa 1 and for each subscriber in trial or active, one after the other."""
+    ids = [DEFAULT_COMPANY] + [c["_id"] for c in await db.companies.find({"status": {"$in": ["trial", "active"]}}, {"_id": 1}).to_list(5000)]
+    for cid in dict.fromkeys(ids):
+        token = CURRENT_COMPANY.set(cid)
+        try:
+            doc = await _new_backup("auto")
+            if doc:
+                await run_backup(doc["_id"])
+        except Exception:
+            log.exception("daily backup %s", cid)
+        finally:
+            CURRENT_COMPANY.reset(token)
+
+
 async def start_backup(kind: str) -> dict | None:
-    if not CURRENT_COMPANY.get():  # automatic backup: Empresa 1 (each company backs up its own data from the app)
-        CURRENT_COMPANY.set(DEFAULT_COMPANY)
+    doc = await _new_backup(kind)
+    if doc:
+        asyncio.create_task(run_backup(doc["_id"]))
+    return doc
+
+
+async def _new_backup(kind: str) -> dict | None:
     since = (datetime.now(timezone.utc) - RUNNING_TIMEOUT).isoformat()
     if await db.backups.find_one({"status": "running", "created_at": {"$gt": since}}):
         return None
     doc = {"_id": new_id(), "kind": kind, "status": "running", "created_at": now_iso()}
     await db.backups.insert_one(doc)
-    asyncio.create_task(run_backup(doc["_id"]))
     return doc
 
 
@@ -168,5 +187,5 @@ async def cron_daily_backup(request: Request, background: BackgroundTasks):
         await db.cron_runs.insert_one({"_id": f"daily-backup:{run_id}", "at": now_iso()})
     except DuplicateKeyError:
         return {"ok": True, "duplicate": True}
-    background.add_task(start_backup, "auto")
+    background.add_task(backup_all_companies)
     return {"ok": True}

@@ -176,8 +176,17 @@ async def _owned_company(email: str) -> dict | None:
                                        sort=[("created_at", DESCENDING)])
 
 
+async def _needs_own_company(user: dict) -> bool:
+    """A pending sign-up of Empresa 1, or someone whose company's subscription ended."""
+    cid = company_of(user)
+    if cid == DEFAULT_COMPANY:
+        return effective_status(user) == "pending"
+    c = await db.companies.find_one({"_id": cid}, {"status": 1})
+    return not c or c.get("status") not in ACTIVE_COMPANY
+
+
 async def _create_user(uid: str, email: str, name: str | None, is_admin: bool, base: dict) -> None:
-    company = None if is_admin else await _owned_company(email)
+    company = None if is_admin or local_mode() else await _owned_company(email)
     try:
         await db.users.insert_one({
             "_id": uid, "email": email, "name": name or email.split("@")[0], "available": True,
@@ -218,10 +227,10 @@ async def current_user(auth: dict = Depends(require_user)) -> dict:
         return await _link_account(auth["user_id"])
     if user.get("env") != ENV:
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"env": ENV}})
-    if effective_status(user) == "pending" and company_of(user) == DEFAULT_COMPANY and (c := await _owned_company(user.get("email", ""))):
-        # signed in before the subscription was confirmed: moves to their own company as its admin
+    if not local_mode() and await _needs_own_company(user) and (c := await _owned_company(user.get("email", ""))) and c["_id"] != company_of(user):
+        # signed in before the subscription was confirmed, or came back with a new subscription: moves to that company as its admin
         patch = {"company_id": c["_id"], "role": "admin", "status": "approved", "updated_at": now_iso()}
-        await db.users.update_one({"_id": user["_id"], "status": "pending"}, {"$set": patch})
+        await db.users.update_one({"_id": user["_id"], "company_id": user.get("company_id")}, {"$set": patch})
         user = {**user, **patch}
     return user
 
