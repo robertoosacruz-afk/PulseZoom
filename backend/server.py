@@ -519,6 +519,22 @@ async def company_summary(user=Depends(admin_user)):
     return out
 
 
+class PhoneCheckIn(BaseModel):
+    phone: str = Field(min_length=8, max_length=30)
+
+
+@api.post("/gestao/check-whatsapp")
+async def check_whatsapp(body: PhoneCheckIn, user=Depends(approved_user)):
+    """Asks WhatsApp (through the company's connected number) whether a phone has an account."""
+    b = bridge_for(company_of(user))
+    if not (b.client and b.connected):
+        raise HTTPException(409, "Conecte o WhatsApp da empresa para verificar o número")
+    found = await b.resolve_number(intl_digits(body.phone))
+    if found is None:
+        raise HTTPException(502, "Não foi possível verificar agora. Tente de novo.")
+    return {"on_whatsapp": bool(found)}
+
+
 # --------------------------- Primeiros passos (new subscribers) -------------
 @api.get("/onboarding")
 async def onboarding(user=Depends(approved_user)):
@@ -2362,7 +2378,16 @@ async def gestao_bulk_stop(job_id: str, user=Depends(approved_user)):
 BULK_TASKS: set = set()
 
 
-async def _remind_client(client_id: str, recs: list[dict], user: dict, template: str) -> str:
+async def _send_reminder(conv: dict, user: dict, cfg: dict, client: dict, recs: list[dict], pix: str) -> dict:
+    """Reminder text, or the photo/video chosen for this reminder kind with the text as its caption."""
+    text = reminder_text(cfg["template"], client, recs, _company(), pix)
+    media = cfg.get("media")
+    if media and await db.files.find_one({"_id": media["file_id"], "is_deleted": False}, {"_id": 1}):
+        return await _deliver_file(conv, user, text, dict(media), {}, {})
+    return await _deliver_text(conv, user, text, {}, {})
+
+
+async def _remind_client(client_id: str, recs: list[dict], user: dict, cfg: dict, pix: str = "") -> str:
     """One message per client listing what is due; each installment at most once a day."""
     t = gestao.today()
     claimed = []
@@ -2378,17 +2403,18 @@ async def _remind_client(client_id: str, recs: list[dict], user: dict, template:
     except HTTPException:
         await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$unset": {"reminded_on": ""}})
         return "no_phone"
-    msg = await _deliver_text(conv, user, reminder_text(template, client, claimed, _company()), {}, {})
+    msg = await _send_reminder(conv, user, cfg, client, claimed, pix)
     await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
     return msg["delivery"]
 
 
 async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
-    rem = (await get_gsettings())["reminders"]
+    gs = await get_gsettings()
+    rem = gs["reminders"]
     stats: dict = {}
     for kind in kinds:
         for cid, recs in (await due_by_client(kind)).items():
-            st = await _remind_client(cid, recs, user, rem[kind]["template"])
+            st = await _remind_client(cid, recs, user, rem[kind], gs["pix_key"])
             stats[st] = stats.get(st, 0) + 1
     return stats
 
@@ -2400,8 +2426,9 @@ async def gestao_remind_one(rid: str, user=Depends(approved_user)):
         raise HTTPException(404, "Parcela não encontrada ou já paga")
     client = await db.gestao_clients.find_one({"_id": r["client_id"]})
     conv = await _gestao_conv(client or {}, user)
-    tpl = (await get_gsettings())["reminders"][kind_of(r["due_date"]) if r["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"]["template"]
-    msg = await _deliver_text(conv, user, reminder_text(tpl, client, [r], _company()), {}, {})
+    gs = await get_gsettings()
+    cfg = gs["reminders"][kind_of(r["due_date"]) if r["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"]
+    msg = await _send_reminder(conv, user, cfg, client, [r], gs["pix_key"])
     await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso(), "reminded_on": gestao.today()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
 
@@ -2409,7 +2436,8 @@ async def gestao_remind_one(rid: str, user=Depends(approved_user)):
 @api.get("/gestao/reminders/preview")
 async def gestao_remind_preview(user=Depends(approved_user)):
     """Per reminder kind: how many customers/installments would get a message now and how the first one reads."""
-    rem = (await get_gsettings())["reminders"]
+    gs = await get_gsettings()
+    rem = gs["reminders"]
     t = gestao.today()
     out = {}
     for kind, cfg in rem.items():
@@ -2421,7 +2449,8 @@ async def gestao_remind_preview(user=Depends(approved_user)):
         sample_id = next(iter(with_phone or pending or groups), None)
         sample = None
         if sample_id and clients.get(sample_id):
-            sample = {"client": clients[sample_id]["name"], "text": reminder_text(cfg["template"], clients[sample_id], (pending.get(sample_id) or groups[sample_id]), _company())}
+            sample = {"client": clients[sample_id]["name"], "text": reminder_text(cfg["template"], clients[sample_id], (pending.get(sample_id) or groups[sample_id]), _company(), gs["pix_key"]),
+                      "media": cfg.get("media")}
         out[kind] = {"enabled": cfg["enabled"], "clients": len(with_phone), "no_phone": len(pending) - len(with_phone), "done_today": len(groups) - len(pending),
                      "installments": sum(len(pending[c]) for c in with_phone), "total_cents": sum(r["amount_cents"] for c in with_phone for r in pending[c]),
                      "sample": sample}
@@ -2457,6 +2486,7 @@ async def _company_gestao_cron() -> None:
     from gestao_plan import provision_plan_charges
     await gestao.provision_subscriptions()
     await provision_plan_charges()
+    await gestao_extra.auto_cash()
     if not (await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}).get("paired"):
         return  # no WhatsApp yet: today's reminders wait until the number is connected
     rem = await get_gsettings()

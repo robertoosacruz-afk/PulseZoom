@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { TagChips, ReminderMedia } from "@/components/gestao/ReminderExtras";
 import { BellRing, ChevronDown, Eye } from "lucide-react";
 import { brl } from "@/components/gestao/shared";
 import { toast } from "sonner";
@@ -31,6 +32,7 @@ function Preview({ p, id }) {
 function KindRow({ id, label, hint, cfg, onChange, preview }) {
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState(false);
+  const ta = useRef(null);
   return (
     <div data-testid={`greminder-${id}`} className="rounded-lg border border-white/[0.06] p-3">
       <div className="flex items-center gap-3 flex-wrap">
@@ -42,7 +44,13 @@ function KindRow({ id, label, hint, cfg, onChange, preview }) {
         <button type="button" data-testid={`greminder-${id}-edit`} onClick={() => setOpen(!open)} className="text-xs text-slate-400 hover:text-slate-200 flex items-center">Mensagem <ChevronDown className={`h-3.5 w-3.5 ml-0.5 transition-transform ${open ? "rotate-180" : ""}`} /></button>
       </div>
       {show && <Preview p={preview} id={id} />}
-      {open && <Textarea data-testid={`greminder-${id}-template`} rows={4} value={cfg.template} onChange={(e) => onChange({ ...cfg, template: e.target.value })} className={`${fieldCls} mt-3`} />}
+      {open && (
+        <>
+          <Textarea ref={ta} data-testid={`greminder-${id}-template`} rows={4} value={cfg.template} onChange={(e) => onChange({ ...cfg, template: e.target.value })} className={`${fieldCls} mt-3`} />
+          <TagChips id={id} textareaRef={ta} value={cfg.template} onChange={(template) => onChange({ ...cfg, template })} />
+          <ReminderMedia id={id} media={cfg.media} onChange={(media) => onChange({ ...cfg, media })} />
+        </>
+      )}
     </div>
   );
 }
@@ -53,12 +61,13 @@ export function ReminderSettings({ onRun }) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState({});
+  const [pix, setPix] = useState("");
   const loadPreview = () => api.get("/gestao/reminders/preview").then((r) => setPreview(r.data)).catch(() => {});
-  useEffect(() => { api.get("/gestao/settings").then((r) => setS(r.data.reminders)); loadPreview(); }, []);
+  useEffect(() => { api.get("/gestao/settings").then((r) => { setS(r.data.reminders); setPix(r.data.pix_key || ""); }); loadPreview(); }, []);
   const change = (id, cfg) => { setS({ ...s, [id]: cfg }); setDirty(true); };
   const save = async () => {
     if (Object.values(s).some((k) => !k.template.trim() || !k.time)) return toast.error("Preencha o horário e a mensagem de cada aviso");
-    try { setS((await api.put("/gestao/settings", { reminders: s })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch { toast.error("Não foi possível salvar"); }
+    try { setS((await api.put("/gestao/settings", { reminders: s, pix_key: pix })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch { toast.error("Não foi possível salvar"); }
   };
   const runNow = async () => {
     setBusy(true);
@@ -75,7 +84,11 @@ export function ReminderSettings({ onRun }) {
       <p className="text-sm font-semibold flex items-center gap-2"><BellRing className="h-4 w-4 text-emerald-400" /> Lembretes automáticos no WhatsApp</p>
       <p className="text-[11px] text-slate-400 mt-0.5">Escolha o horário de cada aviso. Cada parcela recebe no máximo um lembrete por dia.</p>
       <div className="mt-3 space-y-2">{KINDS.map(([id, label, hint]) => <KindRow key={id} id={id} label={label} hint={hint} cfg={s[id]} preview={preview[id]} onChange={(c) => change(id, c)} />)}</div>
-      <p className="text-[11px] text-slate-500 mt-2">Na mensagem use {"{nome}"}, {"{parcelas}"}, {"{valor}"}, {"{vencimento}"} e {"{empresa}"}.</p>
+      <p className="text-[11px] text-slate-500 mt-2">Abra "Mensagem" e toque nas etiquetas para colocar nome, valor, vencimento, dia, plano, Pix, parcelas ou empresa.</p>
+      <div className="mt-3 max-w-md">
+        <p className="text-xs text-slate-400">Chave Pix usada na etiqueta Pix</p>
+        <Input data-testid="greminder-pix-key" value={pix} onChange={(e) => { setPix(e.target.value); setDirty(true); }} placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" className={`${fieldCls} mt-1 h-9`} />
+      </div>
       <div className="flex gap-2 mt-3 flex-wrap">
         <Button data-testid="greminder-save" size="sm" disabled={!dirty} onClick={save} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar avisos</Button>
         <Button data-testid="greminder-run" size="sm" variant="outline" disabled={busy} onClick={runNow} className="h-8 bg-transparent border-white/[0.1]">Enviar lembretes agora</Button>

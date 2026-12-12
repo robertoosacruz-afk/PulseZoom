@@ -125,14 +125,15 @@ def build_pdf(kind: str, doc: dict, client: dict, company: str, receivables: lis
     return bytes(pdf.output())
 
 
-def reminder_text(template: str, client: dict, recs: list[dict], company: str) -> str:
+def reminder_text(template: str, client: dict, recs: list[dict], company: str, pix: str = "") -> str:
     t = today()
     def when(d: str) -> str:
         return "vence hoje" if d == t else f"venceu em {br_date(d)}" if d < t else f"vence em {br_date(d)}"
     lines = [f"• {'Mensalidade' if not r.get('of') else 'Parcela'} {r['number']}{'/' + str(r['of']) if r.get('of') else ''} - "
              f"{brl(r['amount_cents'])} - {when(r['due_date'])}" for r in recs]
     values = {"nome": client["name"].split()[0], "valor": brl(sum(r["amount_cents"] for r in recs)), "parcelas": "\n".join(lines),
-              "vencimento": br_date(min(r["due_date"] for r in recs)), "empresa": company}
+              "vencimento": br_date(min(r["due_date"] for r in recs)), "empresa": company,
+              "dia": str(int(min(r["due_date"] for r in recs)[8:10])), "plano": ((client.get("plan") or {}).get("plan") or ""), "pix": pix}
     out = template
     for k, v in values.items():
         out = out.replace("{" + k + "}", v)

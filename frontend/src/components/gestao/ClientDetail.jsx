@@ -31,7 +31,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 <p className="text-sm font-semibold mb-1">Plano</p>
                 <Row k="Servidor" v={p.server} /><Row k="Plano" v={p.plan} /><Row k="Valor" v={p.value_cents != null && brl(p.value_cents)} />
                 <Row k="Pagamento" v={p.payment_method} /><Row k="Vencimento" v={fmtDate(p.due_date)} /><Row k="Telas" v={p.screens} />
-                <Row k="Custo total" v={p.total_cost_cents != null && brl(p.total_cost_cents)} /><Row k="Créditos" v={p.credits} /><Row k="Pix" v={p.pix} />
+                <Row k="Custo total" v={p.total_cost_cents != null && brl(p.total_cost_cents)} /><Row k="Créditos" v={p.credits} />
                 <p data-testid="gclient-billing-status" className={`text-[11px] ${p.billing ? "text-emerald-300" : "text-slate-500"}`}>
                   {p.billing ? (c.plan_charge ? `Cobrança em aberto: ${brl(c.plan_charge.amount_cents)} vence ${fmtDate(c.plan_charge.due_date)}` : "Cobrança mensal ligada") : "Sem cobrança automática"}
                 </p>
@@ -42,7 +42,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 <p className="text-sm font-semibold mb-1">Info</p>
                 <Row k="Captação" v={inf.source} /><Row k="Indicado por" v={inf.referred_by} /><Row k="Dispositivo" v={inf.device} />
                 <Row k="Aplicativo" v={inf.app} /><Row k="Venc. aplicativo" v={fmtDate(inf.app_due)} /><Row k="Mac" v={inf.mac} />
-                <Row k="Device key" v={inf.device_key} /><Row k="m3u" v={inf.m3u} />
+                <Row k="Device key" v={inf.device_key} />
               </div>
             )}
             <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.06] p-3">

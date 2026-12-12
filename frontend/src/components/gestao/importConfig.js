@@ -31,7 +31,6 @@ export const KINDS = {
       C("screens", "Telas", ["telas", "conexoes"]),
       C("total_cost", "Custo total", ["custo total", "custo"]),
       C("credits", "Créditos gastos", ["creditos gastos", "creditos"]),
-      C("pix", "Pix", ["pix"]),
       C("source", "Captação", ["captacao", "origem"]),
       C("referred_by", "Indicado por", ["indicado por", "indicacao"]),
       C("device", "Dispositivo", ["dispositivo", "aparelho"]),
@@ -39,7 +38,6 @@ export const KINDS = {
       C("app_due", "Vencimento do aplicativo", ["vencimento aplicativo", "vencimento app"]),
       C("mac", "Mac", ["mac"]),
       C("device_key", "Device key / OTP", ["device key or otp code", "device key", "otp"]),
-      C("m3u", "Link m3u", ["m3u", "link m3u"]),
     ],
   },
   products: {

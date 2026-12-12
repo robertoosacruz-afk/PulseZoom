@@ -1,4 +1,5 @@
 """Pulse Gestão phase 2: quotes, expenses, the store's cash register and reminder settings (money in cents)."""
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -6,7 +7,7 @@ from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
 
 from core import db, new_id, now_iso
-from gestao import DATE_RE, SaleItem, _get, build_items, out, today, with_profit
+from gestao import DATE_RE, TZ, SaleItem, _get, build_items, out, today, with_profit
 
 DEFAULT_REMINDER = ("Olá, {nome}! Passando para lembrar do pagamento pendente:\n{parcelas}\n"
                     "Total: *{valor}*\nSe já pagou, por favor desconsidere. Obrigado!")
@@ -52,14 +53,28 @@ DEFAULT_TEMPLATES = {
 }
 
 
+class ReminderMediaIn(BaseModel):
+    file_id: str = Field(max_length=80)
+    kind: Literal["image", "video"]
+    filename: str = Field(max_length=200)
+    content_type: str = Field(max_length=100)
+    size: int | None = None
+
+
 class ReminderKindIn(BaseModel):
     enabled: bool = True
     time: str = Field("09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     template: str = Field(min_length=1, max_length=2000)
+    media: ReminderMediaIn | None = None  # photo or video sent with the message (the text becomes its caption)
 
 
 class GSettingsIn(BaseModel):
     reminders: dict[Literal["before", "today", "overdue"], ReminderKindIn]
+    pix_key: str = Field("", max_length=200)
+
+
+class PlanCostsIn(BaseModel):
+    costs: dict[str, int]
 
 
 class NameIn(BaseModel):
@@ -79,7 +94,26 @@ async def get_gsettings() -> dict:
     for k in REMINDER_KINDS:
         base = {"enabled": legacy_on if k != "before" else False, "time": "09:00", "template": (legacy_tpl if k == "overdue" else None) or DEFAULT_TEMPLATES[k]}
         rem[k] = {**base, **saved.get(k, {})}
-    return {"reminders": rem, "last_runs": d.get("reminder_runs", {})}
+    return {"reminders": rem, "last_runs": d.get("reminder_runs", {}), "pix_key": d.get("pix_key", "")}
+
+
+async def auto_cash() -> None:
+    """The register opens by itself at midnight and an old day's register closes at 23:59 of that day."""
+    t = today()
+    for c in await db.gestao_cash.find({"status": "open", "date": {"$lt": t}}).to_list(50):
+        end = datetime.fromisoformat(f"{c['date']}T23:59:00").replace(tzinfo=TZ).astimezone(timezone.utc).isoformat()
+        view = await cash_view({**c, "closed_at": end})
+        keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents")
+        await db.gestao_cash.update_one({"_id": c["_id"], "status": "open"}, {"$set": {
+            "status": "closed", "closed_at": end, "closed_by_name": "Fechamento automático", "counted_cents": view["expected_cents"],
+            "closing_expected_cents": view["expected_cents"], "snapshot": {k: view[k] for k in keys}, "auto_closed": True}})
+    # a day the shop already closed by hand is not reopened
+    if not await db.gestao_cash.find_one({"$or": [{"status": "open"}, {"date": t}]}, {"_id": 1}):
+        try:
+            await db.gestao_cash.insert_one({"_id": new_id(), "status": "open", "opening_cents": 0, "opened_at": now_iso(), "date": t,
+                                             "opened_by_name": "Abertura automática", "movements": [], "auto_opened": True})
+        except DuplicateKeyError:
+            pass
 
 
 async def list_setting(key: str, defaults: list[str]) -> list[str]:
@@ -334,7 +368,18 @@ def router(approved_user) -> APIRouter:
 
     @r.put("/settings")
     async def save_gsettings(body: GSettingsIn):
-        await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items()}, "updated_at": now_iso()}}, upsert=True)
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items()},
+                                                                  "pix_key": body.pix_key.strip(), "updated_at": now_iso()}}, upsert=True)
         return await get_gsettings()
+
+    @r.get("/plan-costs")
+    async def read_plan_costs():
+        return (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
+
+    @r.put("/plan-costs")
+    async def save_plan_costs(body: PlanCostsIn):
+        costs = {k.strip()[:60]: max(0, v) for k, v in body.costs.items() if k.strip()}
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_costs": costs}}, upsert=True)
+        return costs
 
     return r

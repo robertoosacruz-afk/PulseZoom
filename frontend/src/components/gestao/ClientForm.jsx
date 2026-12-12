@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { F, PlanTab, InfoTab } from "@/components/gestao/ClientPlanFields";
+import { WaCheck } from "@/components/gestao/WaCheck";
 import { fieldCls, toCents, centsInput } from "@/components/gestao/shared";
 
 const EMPTY = { name: "", phone: "", phone2: "", document: "", email: "", birth_date: "", notes: "",
@@ -60,8 +61,8 @@ export function ClientForm({ open, onOpenChange, client, onSaved }) {
           <TabsContent value="dados">
             <div className="grid grid-cols-6 gap-3">
               <F label="Nome *" className="col-span-6"><Input data-testid="gclient-name" value={f.name} onChange={set("name")} className={fieldCls} /></F>
-              <F label="Telefone / WhatsApp" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-phone" value={f.phone} onChange={set("phone")} className={fieldCls} /></F>
-              <F label="Telefone secundário" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-phone2" value={f.phone2} onChange={set("phone2")} className={fieldCls} /></F>
+              <F label="Telefone / WhatsApp" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-phone" value={f.phone} onChange={set("phone")} className={fieldCls} /><WaCheck id="phone" phone={f.phone} /></F>
+              <F label="Telefone secundário" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-phone2" value={f.phone2} onChange={set("phone2")} className={fieldCls} /><WaCheck id="phone2" phone={f.phone2} /></F>
               <F label="CPF / CNPJ" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-document" value={f.document} onChange={set("document")} className={fieldCls} /></F>
               <F label="Nascimento" className="col-span-6 sm:col-span-3"><Input data-testid="gclient-birth" type="date" value={f.birth_date} onChange={set("birth_date")} className={fieldCls} /></F>
               <F label="E-mail" className="col-span-6"><Input data-testid="gclient-email" type="email" value={f.email} onChange={set("email")} className={fieldCls} /></F>
