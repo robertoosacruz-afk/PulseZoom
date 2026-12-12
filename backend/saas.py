@@ -111,6 +111,9 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         return
     st = p.get("status")
     patch = {"last_payment_status": st, "updated_at": now_iso()}
+    if c.get("status") == "cancelled":
+        await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
+        return
     if st in ("approved", "processed"):
         patch.update(last_payment_at=now_iso(), status="active")
     elif st in ("rejected", "cancelled", "refunded", "charged_back") and c.get("trial_ends_at", "") < now_iso():
@@ -120,7 +123,7 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         await _alert({**c, "last_payment_status": st}, "payment_failed")
 
 
-async def _process(topic: str, data_id: str, event_id: str) -> None:
+async def _process(topic: str, data_id: str, event_id: str) -> bool:
     try:
         if topic in ("subscription_preapproval", "preapproval"):
             await sync_subscription(data_id)
@@ -129,9 +132,11 @@ async def _process(topic: str, data_id: str, event_id: str) -> None:
         elif topic == "payment":
             await sync_payment(data_id)
         await db.mp_events.update_one({"_id": event_id}, {"$set": {"processed_at": now_iso()}})
+        return True
     except Exception:
         log.exception("mercado pago webhook %s %s", topic, data_id)
         await db.mp_events.update_one({"_id": event_id}, {"$set": {"failed": True}})  # MP's retry processes it again
+        return False
 
 
 def public_router() -> APIRouter:
@@ -154,9 +159,12 @@ def public_router() -> APIRouter:
                 "auto_recurring": {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL",
                                    "free_trial": {"frequency": TRIAL_DAYS, "frequency_type": "days"}},
                 "back_url": f"{front}/assinatura?empresa={cid}", "status": "pending"})
-        except HTTPException:
+        except Exception as e:  # timeout/network included: the e-mail must stay free for a new try
             await db.companies.update_one({"_id": cid}, {"$set": {"status": "checkout_error"}})
-            raise
+            if isinstance(e, HTTPException):
+                raise
+            log.exception("mercado pago preapproval")
+            raise HTTPException(424, "Não foi possível falar com o Mercado Pago. Tente de novo.")
         await db.companies.update_one({"_id": cid}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status"), "init_point": sub["init_point"]}})
         return {"id": cid, "init_point": sub["init_point"]}
 
@@ -187,7 +195,8 @@ def public_router() -> APIRouter:
         except Exception:  # already received: only a failed one runs again
             if not (await db.mp_events.update_one({"_id": event_id, "failed": True}, {"$set": {"failed": False}})).modified_count:
                 return {"received": True}
-        background.add_task(_process, topic, data_id, event_id)
+        if not await _process(topic, data_id, event_id):
+            raise HTTPException(500, "retry later")
         return {"received": True}
 
     return r

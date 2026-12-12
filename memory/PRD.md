@@ -418,3 +418,18 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Tipos de aviso: new (pending_payment → trial/active), payment_failed (pagamento rejected/cancelled/refunded/charged_back) e suspended.
 - O número fica editável também em /empresas.
 - Fases 2 e 3 NÃO feitas. O plano técnico detalhado está em /app/memory/SAAS_PLAN.md e deve ser feito em sub-etapas com testes de isolamento.
+
+## 2026-12-12: Fase 2, etapas 1 e 2 + tela de assinatura
+- tenancy.py:
+  - migrate_to_company_1 roda na inicialização e é idempotente: cria companies._id=company_1 e coloca company_id em todas as coleções de dados (menos as GLOBAL);
+  - CURRENT_COMPANY (contextvar) é definida em approved_user;
+  - scoped(q) inclui os documentos sem marcação quando a empresa é a company_1;
+  - visible(doc).
+- Conversas separadas: _list_query, status/due counts, inbox/waiting, métricas, equipe (users) e encaminhamento usam scoped; get_conv_or_404, get_conversation, mensagens, presença, encaminhamento e avatar usam visible; o SSE /events filtra pela company_id do evento; mensagens e conversas novas gravam company_id.
+- _open_chat dá 409 para quem não é da company_1 (o WhatsApp próprio vem na Fase 3). /api/admin/companies é só para admin da company_1.
+- Tela de assinatura pública /assinatura?empresa=<id>: mostra status, fim do teste e último pagamento, tem "Concluir no Mercado Pago" (init_point) e "Atualizar cartão" (mercadopago.com.br/subscriptions). Em /empresas há o botão para copiar o link.
+- Correções:
+  - falha ou timeout no Mercado Pago libera o e-mail (checkout_error);
+  - assinatura cancelada não volta por um pagamento atrasado;
+  - o webhook processa dentro da requisição e responde 500 se falhar, para o Mercado Pago tentar de novo.
+- PRÓXIMAS ETAPAS (SAAS_PLAN.md): 3) clientes, respostas, servidores, links, aulas, banners e figurinhas, além de media/files, billing, equipe (ações de admin e convites com company_id) e auto_assign por empresa; 4) Gestão; 5) configurações, crons e backups; 6) cadastro → espaço (usuário da empresa e bloqueio por status). Até a etapa 6 nenhum usuário novo entra fora da company_1, então não há vazamento em produção.
