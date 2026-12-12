@@ -89,6 +89,17 @@ def _put(path: str, data, content_type: str) -> dict:
     return resp.json()
 
 
+def erase_object(path: str) -> None:
+    """Removes a stored file's content: deleted on a local disk; in the cloud bucket (no delete API) overwritten with nothing."""
+    if LOCAL_DIR:
+        try:
+            os.remove(_local_path(path))
+        except FileNotFoundError:
+            pass
+        return
+    _put(path, b"", "application/octet-stream")
+
+
 def open_stream(path: str) -> requests.Response:
     if LOCAL_DIR:
         return _LocalStream(_local_path(path))

@@ -334,6 +334,7 @@ def admin_router(admin_user) -> APIRouter:
     async def delete_company(cid: str, body: DeleteIn):
         """Owner's explicit request: cancels the subscription, disconnects its WhatsApp and erases every record of THIS company."""
         from core import GLOBAL, raw_db
+        from storage import erase_object
         import wa_bridge
         c = await db.companies.find_one({"_id": cid})
         if not c or cid in ("company_1", "") or not isinstance(cid, str):
@@ -356,7 +357,19 @@ def admin_router(admin_user) -> APIRouter:
                 os.remove(path)
             except FileNotFoundError:
                 pass
-        removed = {}
+        # its photos, videos, documents, backups and WhatsApp session copy (never a path another company still uses)
+        paths = {f["storage_path"] async for f in raw_db.files.find({"company_id": cid}, {"storage_path": 1}) if f.get("storage_path")}
+        paths |= {b["path"] async for b in raw_db.backups.find({"company_id": cid}, {"path": 1}) if b.get("path")}
+        paths |= {w["backup_path"] async for w in raw_db.wa_connection.find({"company_id": cid}, {"backup_path": 1}) if w.get("backup_path")}
+        shared = {f["storage_path"] async for f in raw_db.files.find({"storage_path": {"$in": list(paths)}, "company_id": {"$ne": cid}}, {"storage_path": 1})}
+        erased = 0
+        for path in paths - shared:
+            try:
+                await asyncio.to_thread(erase_object, path)
+                erased += 1
+            except Exception:
+                log.exception("erase %s", path)
+        removed = {"arquivos": erased} if erased else {}
         for name in await raw_db.list_collection_names():
             if name in GLOBAL:
                 continue

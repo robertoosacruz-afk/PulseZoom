@@ -535,3 +535,5 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - apaga o registro da empresa.
 - Os arquivos no object storage ficam órfãos.
 - UI: DeleteCompanyButton em /empresas, com diálogo onde é preciso digitar o nome.
+- 2026-12-12: excluir empresa agora também apaga os arquivos dela (fotos, vídeos, documentos, backups e cópia da sessão do WhatsApp) com storage.erase_object. No disco local o arquivo é removido; na nuvem, que não tem API de exclusão, é sobrescrito com 0 bytes. Caminhos usados por outra empresa nunca são tocados.
+- Backup independente por empresa já existia (o manual em /admin/backups e o diário, com escopo pela empresa). Testado: a empresa B faz o próprio backup só com os dados dela, e a Empresa 1 não vê esse backup.
