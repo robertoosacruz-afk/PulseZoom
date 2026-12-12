@@ -324,6 +324,8 @@ def router(approved_user) -> APIRouter:
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await sync_plan_charge(cid)
+        from gestao_plan import notify_client_chats
+        await notify_client_chats(cid)
         return out(await db.gestao_clients.find_one({"_id": cid}))
 
     @r.get("/clients/{cid}")

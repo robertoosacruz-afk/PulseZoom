@@ -67,13 +67,44 @@ def due_soon_or_late(view: dict | None, days: int = 7) -> bool:
         return False
     return view["status"] == "late" or 0 <= (date.fromisoformat(view["shown_date"]) - _today()).days <= days
 
+GESTAO_Q = {"status": {"$ne": "cancelled"}, "plan.due_date": {"$nin": [None, ""]}}
+
+
+async def gestao_dues(keys: list[str]) -> dict[str, dict]:
+    """phone key -> Gestão client with a plan due date (main or second phone)."""
+    from gestao_import import client_keys
+    out: dict[str, dict] = {}
+    gk = {k: client_keys("", k)["phone_key"] for k in keys}  # chat keys keep the country code; Gestão keys don't
+    want = [v for v in gk.values() if v]
+    if want:
+        by = {}
+        async for g in db.gestao_clients.find({**GESTAO_Q, "$or": [{"phone_key": {"$in": want}}, {"phone2_key": {"$in": want}}]},
+                                              {"phone_key": 1, "phone2_key": 1, "plan.due_date": 1}).sort("name", 1):
+            for k in (g.get("phone2_key"), g.get("phone_key")):  # main phone wins
+                if k:
+                    by[k] = g
+        out = {k: by[v] for k, v in gk.items() if v in by}
+    return out
+
+
+def from_gestao(g: dict, b: dict | None) -> dict:
+    """The Gestão ficha is the source of the due date; a chat reschedule only holds while it is after that date."""
+    due = g["plan"]["due_date"]
+    resched = (b or {}).get("rescheduled_to")
+    return {"due_date": due, "next_due": due, "rescheduled_to": resched if resched and resched > due else None,
+            "last_paid_at": (b or {}).get("last_paid_at"), "gestao_client_id": g["_id"]}
+
+
 async def attach_billing(convs: list[dict]) -> list[dict]:
-    """Puts each conversation's billing (stored on the contact, or on the chat when it has no phone) on it."""
+    """Puts each conversation's billing (Gestão ficha first, then the contact, or the chat when it has no phone) on it."""
     keys = [c["phone_key"] for c in convs if c.get("phone_key")]
     by_key = {d["phone_key"]: d.get("billing") async for d in db.contacts.find(
         {"phone_key": {"$in": keys}, "billing": {"$exists": True}}, {"phone_key": 1, "billing": 1})} if keys else {}
+    gest = await gestao_dues(keys)
     for c in convs:
-        c["billing"] = billing_view(by_key.get(c.get("phone_key")) if c.get("phone_key") else c.get("billing"))
+        pk = c.get("phone_key")
+        b = by_key.get(pk) if pk else c.get("billing")
+        c["billing"] = billing_view(from_gestao(gest[pk], b) if pk in gest else b)
     return convs
 
 
@@ -100,12 +131,27 @@ async def _current(conv_id: str, create: bool = False) -> tuple[str, dict, dict 
 async def _save(conv_id: str, col: str, where: dict, billing: dict | None) -> dict:
     await db[col].update_one(where, {"$set": {"billing": billing, "updated_at": now_iso()}})
     await notify(conv_id, "billing")
-    return {"billing": billing_view(billing)}
+    conv = (await attach_billing([await db.conversations.find_one({"_id": conv_id})]))[0]
+    return {"billing": conv["billing"]}
+
+
+async def _linked(conv_id: str) -> dict | None:
+    conv = await db.conversations.find_one({"_id": conv_id}, {"phone_key": 1})
+    pk = (conv or {}).get("phone_key")
+    return (await gestao_dues([pk])).get(pk) if pk else None
 
 
 @router.put("")
 async def set_due_date(conv_id: str, body: DueBody):
     """Manual edit: the only way the original due date changes; restarts the cycle from it."""
+    g = await _linked(conv_id)
+    if g and not body.due_date:
+        raise HTTPException(400, "Este cliente tem vencimento na Gestão. Para tirar, altere a ficha do cliente.")
+    if g:  # same date in the Gestão ficha and its open monthly charge
+        from gestao_plan import sync_plan_charge
+        d = body.due_date.isoformat()
+        await db.gestao_clients.update_one({"_id": g["_id"]}, {"$set": {"plan.due_date": d, "plan.due_day": body.due_date.day, "updated_at": now_iso()}})
+        await sync_plan_charge(g["_id"])
     col, where, _old = await _current(conv_id, create=bool(body.due_date))
     billing = None if not body.due_date else {
         "due_date": body.due_date.isoformat(), "next_due": body.due_date.isoformat(), "rescheduled_to": None, "last_paid_at": None}
@@ -116,7 +162,10 @@ async def set_due_date(conv_id: str, body: DueBody):
 async def reschedule(conv_id: str, body: RescheduleBody):
     if body.date < _today():
         raise HTTPException(400, "A nova data não pode ser no passado")
-    col, where, b = await _current(conv_id)
+    g = await _linked(conv_id)
+    col, where, b = await _current(conv_id, create=bool(g))
+    if g:
+        b = from_gestao(g, b)
     if not b:
         raise HTTPException(400, "Defina primeiro a data de vencimento")
     return await _save(conv_id, col, where, {**b, "rescheduled_to": body.date.isoformat()})
@@ -125,6 +174,8 @@ async def reschedule(conv_id: str, body: RescheduleBody):
 @router.post("/paid")
 async def mark_paid(conv_id: str):
     """Moves the current cycle one month ahead (keeping the original day); the original date stays as is."""
+    if await _linked(conv_id):
+        raise HTTPException(400, "Este cliente é da Gestão: use \"Dar baixa\" no cartão da Gestão para o vencimento avançar nos dois lugares.")
     col, where, b = await _current(conv_id)
     if not b:
         raise HTTPException(400, "Defina primeiro a data de vencimento")

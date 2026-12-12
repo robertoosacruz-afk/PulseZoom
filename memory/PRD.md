@@ -572,3 +572,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Os dois aparecem também nos detalhes do cliente.
   - Saiu do chat o botão/menu "Cadastro"; o aviso de completar contato de ligação continua.
   - Na inicialização, uma cópia idempotente (copy_contact_types) traz para a ficha da Gestão os tipos já salvos no antigo cadastro do chat, pelo mesmo telefone e empresa.
+- 2026-12-12: vencimento do chat sincronizado com a Gestão.
+  - Se a conversa tem cliente da Gestão (telefone principal ou secundário) com plan.due_date, o selo do chat mostra essa data (billing.gestao_client_id).
+  - Alterar a data pelo chat grava na ficha e na cobrança em aberto.
+  - "Dar baixa" na Gestão avança o vencimento e avisa o chat ao vivo.
+  - Pelo chat, "Pago" e "Remover" ficam bloqueados para esses clientes; o reagendamento só vale enquanto for posterior ao vencimento da ficha.

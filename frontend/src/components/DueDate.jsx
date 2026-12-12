@@ -76,7 +76,8 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
             <Row label="Situação" value={STYLES[billing.status].label} testId="due-status" />
           </div>
         )}
-        {billing && (
+        {billing?.gestao_client_id && <p data-testid="due-gestao-hint" className="text-[11px] text-emerald-300/90 rounded-lg bg-emerald-500/[0.08] px-2.5 py-2">Data da ficha da Gestão. Para pagar, use "Dar baixa" no cartão da Gestão: o vencimento avança nos dois lugares.</p>}
+        {billing && !billing.gestao_client_id && (
           <Button data-testid="due-paid-btn" disabled={!!busy} onClick={() => run("paid", () => api.post(`${base}/paid`), "Pagamento registrado — vencimento avançou 1 mês")}
             className="w-full h-9 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
             {busy === "paid" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarCheck2 className="h-4 w-4 mr-1.5" />} Pago
@@ -88,7 +89,7 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
         )}
         <DateAction testId="due-original" label={billing ? "Alterar data original" : "Data de vencimento"} value={due} onChange={setDue} busy={busy === "due"}
           onSave={() => run("due", () => api.put(base, { due_date: due }), "Data de vencimento salva")} />
-        {billing && (
+        {billing && !billing.gestao_client_id && (
           <button data-testid="due-clear-btn" type="button" onClick={() => run("clear", () => api.put(base, { due_date: null }), "Vencimento removido")}
             className="text-[11px] text-slate-500 hover:text-rose-300 underline">Remover vencimento</button>
         )}

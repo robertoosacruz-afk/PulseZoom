@@ -77,6 +77,17 @@ async def on_charge_paid(rec: dict) -> None:
     nxt = add_months(rec["due_date"], period_months(p.get("plan")), p.get("due_day"))
     await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt}})
     await sync_plan_charge(cid)
+    await notify_client_chats(cid)
+
+
+async def notify_client_chats(cid: str) -> None:
+    """Chats of this client refresh their due-date badge."""
+    from realtime import notify
+    c = await db.gestao_clients.find_one({"_id": cid}, {"phone_key": 1, "phone2_key": 1}) or {}
+    keys = [k for k in (c.get("phone_key"), c.get("phone2_key")) if k]
+    if keys:
+        async for conv in db.conversations.find({"phone_key": {"$in": keys}}, {"_id": 1}):
+            await notify(conv["_id"], "billing")
 
 
 async def app_alerts(days: int = 3) -> list[dict]:
