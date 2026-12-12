@@ -2426,6 +2426,8 @@ async def _company_gestao_cron() -> None:
     from gestao_plan import provision_plan_charges
     await gestao.provision_subscriptions()
     await provision_plan_charges()
+    if not (await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}).get("paired"):
+        return  # no WhatsApp yet: today's reminders wait until the number is connected
     rem = await get_gsettings()
     now = datetime.now(gestao.TZ).strftime("%H:%M")
     t = gestao.today()

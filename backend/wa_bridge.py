@@ -926,4 +926,4 @@ async def start_all() -> None:
 
 async def shutdown_all() -> None:
     for b in list(bridges.values()):
-        await b.shutdown()
+        await b._in_company(b.shutdown)  # its final session backup must go to its own company's record

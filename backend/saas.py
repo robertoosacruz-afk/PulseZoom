@@ -84,6 +84,16 @@ def valid_signature(signature: str, request_id: str, data_id: str) -> bool:
     return hmac.compare_digest(hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest(), received)
 
 
+async def _apply(c: dict, patch: dict) -> None:
+    """A status change only applies if nobody changed the company meanwhile (owner suspension or cancel always wins)."""
+    if "status" in patch:
+        res = await db.companies.update_one({"_id": c["_id"], "status": c.get("status"), "admin_suspended": {"$ne": True}}, {"$set": patch})
+        if res.matched_count:
+            return
+        patch = {k: v for k, v in patch.items() if k != "status"}
+    await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
+
+
 async def sync_subscription(preapproval_id: str) -> None:
     sub = await mp_request("GET", f"/preapproval/{preapproval_id}")
     cid = sub.get("external_reference")
@@ -96,8 +106,7 @@ async def sync_subscription(preapproval_id: str) -> None:
         status = "trial"
     if c.get("admin_suspended") or c.get("status") == "cancelled":  # the owner's decision wins over the provider's status
         status = c.get("status")
-    await db.companies.update_one({"_id": cid}, {"$set": {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id,
-                                                          "updated_at": now_iso()}})
+    await _apply(c, {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id, "updated_at": now_iso()})
     if status in ("trial", "active") and c.get("status") == "pending_payment":
         await _alert(c, "new")
     elif status in ("suspended", "cancelled") and c.get("status") not in ("suspended", "cancelled"):
@@ -121,7 +130,7 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         patch.update(last_payment_at=now_iso(), status="active")
     elif st in ("rejected", "cancelled", "refunded", "charged_back") and c.get("trial_ends_at", "") < now_iso():
         patch["status"] = "suspended"
-    await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
+    await _apply(c, patch)
     if st in ("rejected", "cancelled", "refunded", "charged_back"):
         await _alert({**c, "last_payment_status": st}, "payment_failed")
 

@@ -461,3 +461,17 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - O cron daily-backup chama backup_all_companies: faz um backup separado, um depois do outro, para a Empresa 1 e para cada empresa em trial ou ativa. Cada empresa vê só os próprios backups.
 - current_user (_needs_own_company): quem está pendente na company_1, ou cuja empresa não está mais ativa, passa a admin da empresa ativa mais nova que tem o seu e-mail. No modo local (VPS) não há promoção por e-mail.
 - Teste: o assinante que volta entra na empresa nova; o backup da company_qa2 saiu separado, só com os dados dela.
+
+## 2026-12-12: WhatsApp por empresa, primeiros passos e aviso de fim do teste
+- WhatsApp próprio:
+  - wa_connection, wa_lease, wa_outbox e wa_commands passaram a ter escopo por empresa (wa_connection e wa_lease usam id fixo: "<cid>:singleton" e "<cid>:owner").
+  - wa_bridge: WhatsAppBridge(cid) com sessão própria, bridge_for(cid) e start_all, que procura empresas novas a cada 60 s. Todos os loops e eventos rodam com CURRENT_COMPANY=cid.
+  - Empresa suspensa: o número é desconectado.
+  - shutdown_all roda dentro do contexto de cada empresa.
+- Primeiros passos: GET /api/onboarding e POST /api/onboarding/dismiss, com o cartão OnboardingChecklist na tela inicial. Aparece só para empresas que não são a Empresa 1.
+- Aviso de fim do teste: saas.send_trial_notices roda no cron de 15 min e manda um único e-mail (Emergent managed, emailer.py; resposta para robertoosacruz@gmail.com) 3 dias antes de trial_ends_at.
+- O cron da Gestão roda por empresa. Os lembretes esperam enquanto o WhatsApp da empresa não estiver pareado.
+- Mudança de status pelo Mercado Pago agora é condicional (_apply): suspensão ou cancelamento feitos pelo dono sempre prevalecem.
+- PENDENTE:
+  - conexão do WhatsApp restrita a admin (hoje qualquer atendente aprovado pode);
+  - promoção de usuários já aprovados da company_1 ou locais que assinam.
