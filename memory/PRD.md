@@ -495,3 +495,10 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - botão de crédito sem trava;
   - status "processed" de pagamento autorizado;
   - suspenso sem cartão sem opção de cartão.
+
+## 2026-12-12: trava do pagamento e contagem do teste
+- signup_checkout:
+  - trava atômica checkout_lock_until (45 s); os outros cliques esperam e recebem o mesmo link;
+  - _reuse_or_create reaproveita o preapproval pendente e só cria um novo se o antigo não servir mais.
+  - Teste: 4 cliques ao mesmo tempo deram 1 link só.
+- TrialBanner no topo do AppShell, para assinantes em trial: mostra os dias que faltam e "Assinar agora" (só admin, sem cartão). /auth/me agora devolve trial_ends_at e has_card.

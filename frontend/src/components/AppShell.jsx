@@ -1,3 +1,4 @@
+import { TrialBanner } from "@/components/TrialBanner";
 import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useState } from "react";
@@ -125,6 +126,7 @@ export default function AppShell({ children }) {
       {mode === "local" && user?.role === "admin" && <WhatsNew />}
 
       <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
+        <TrialBanner />
         <WaReconnectBanner />
         <OutageBanner />
         <div className="flex-1 min-h-0">{children}</div>

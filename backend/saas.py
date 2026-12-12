@@ -1,4 +1,5 @@
 """Pulse Zoom online (SaaS) — Fase 1: sales sign-up + Mercado Pago subscription (R$ 50/mês, 15 dias grátis)."""
+import asyncio
 import hashlib
 import math
 import hmac
@@ -52,6 +53,20 @@ def _company_out(c: dict) -> dict:
                                                       "trial_ends_at", "mp_status", "last_payment_at", "last_payment_status", "created_at",
                                                       "referred_by_name")},
             "referral_credits": c.get("referral_credits", 0), "referral_given": c.get("referral_given", 0)}
+
+
+async def _reuse_or_create(c: dict) -> str:
+    """Reuses the company's pending Mercado Pago subscription; a new one only if the old one can't be used anymore."""
+    if c.get("mp_preapproval_id") and c.get("init_point"):
+        try:
+            sub = await mp_request("GET", f"/preapproval/{c['mp_preapproval_id']}")
+        except HTTPException:
+            sub = {"status": "pending"}  # unsure: keep the existing link instead of risking a second subscription
+        if sub.get("status") == "pending":
+            return c["init_point"]
+        if sub.get("status") == "authorized":
+            raise HTTPException(409, "A assinatura já está ativa. Para trocar o cartão use o botão Atualizar cartão.")
+    return await _checkout(c)
 
 
 def trial_over(c: dict) -> bool:
@@ -219,8 +234,22 @@ def public_router() -> APIRouter:
             raise HTTPException(404, "Cadastro não encontrado")
         if c.get("mp_status") == "authorized":
             raise HTTPException(409, "A assinatura já está ativa. Para trocar o cartão use o botão Atualizar cartão.")
-        recent = c.get("init_point") and (c.get("checkout_at") or "") > (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat()
-        return {"init_point": c["init_point"] if recent else await _checkout(c)}
+        # one checkout at a time per company: double clicks and parallel tabs wait for the same Mercado Pago link
+        now = datetime.now(timezone.utc)
+        claimed = (await db.companies.update_one(
+            {"_id": cid, "$or": [{"checkout_lock_until": None}, {"checkout_lock_until": {"$lt": now.isoformat()}}]},
+            {"$set": {"checkout_lock_until": (now + timedelta(seconds=45)).isoformat()}})).modified_count
+        if not claimed:
+            for _ in range(20):
+                await asyncio.sleep(1)
+                c = await db.companies.find_one({"_id": cid}, {"init_point": 1, "checkout_lock_until": 1})
+                if not c.get("checkout_lock_until") and c.get("init_point"):
+                    return {"init_point": c["init_point"]}
+            raise HTTPException(409, "Já estamos abrindo o pagamento. Aguarde alguns segundos e tente de novo.")
+        try:
+            return {"init_point": await _reuse_or_create(c)}
+        finally:
+            await db.companies.update_one({"_id": cid}, {"$set": {"checkout_lock_until": None}})
 
     @r.get("/signup/company/{cid}")
     async def signup_status(cid: str):

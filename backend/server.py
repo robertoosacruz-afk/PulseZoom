@@ -93,6 +93,8 @@ class UserOut(BaseModel):
     company_name: Optional[str] = None
     company_status: Optional[str] = None
     platform_owner: bool = False
+    trial_ends_at: Optional[str] = None
+    has_card: bool = False
 
 
 class Conversation(BaseModel):
@@ -325,7 +327,8 @@ async def me(user=Depends(current_user)):
 async def me_out(user: dict) -> UserOut:
     out, cid = user_public(user), company_of(user)
     c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1, "mp_status": 1}) or {}
-    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"),
+    return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "trial_ends_at": c.get("trial_ends_at"),
+                                  "has_card": c.get("mp_status") == "authorized",
                                   "company_status": "expired" if saas.trial_over(c) else c.get("status") or "owner",
                                   "platform_owner": cid == DEFAULT_COMPANY})
 
