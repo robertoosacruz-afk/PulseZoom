@@ -1,0 +1,50 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Building2, RefreshCw, Copy } from "lucide-react";
+import { api } from "@/lib/api";
+
+const ST = { trial: ["Em teste", "bg-sky-500/15 text-sky-300"], active: ["Ativa", "bg-emerald-500/15 text-emerald-300"], pending_payment: ["Aguardando pagamento", "bg-amber-400/15 text-amber-300"],
+  suspended: ["Suspensa", "bg-rose-500/15 text-rose-300"], cancelled: ["Cancelada", "bg-white/[0.06] text-slate-400"] };
+const d = (iso) => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
+
+// Owner panel: companies that signed up for Pulse Zoom online and their Mercado Pago subscription.
+export default function Companies() {
+  const [items, setItems] = useState(null);
+  const load = () => api.get("/admin/companies").then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar as empresas"));
+  useEffect(() => { load(); }, []);
+  const act = (c, action) => api.post(`/admin/companies/${c.id}/action`, { action }).then(load).catch((e) => toast.error(e.response?.data?.detail || "Falhou"));
+  const sync = (c) => api.post(`/admin/companies/${c.id}/sync`).then(() => { toast.success("Atualizado com o Mercado Pago"); load(); }).catch((e) => toast.error(e.response?.data?.detail || "Falhou"));
+  const link = `${window.location.origin}/assinar`;
+  const count = (s) => (items || []).filter((c) => c.status === s).length;
+  return (
+    <div data-testid="companies-page" className="h-full overflow-y-auto"><div className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
+      <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight flex items-center gap-3"><Building2 className="h-8 w-8 text-emerald-400" /> Empresas assinantes</h1>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-400">Link de venda:
+        <code data-testid="companies-link" className="rounded bg-white/[0.05] px-2 py-1 text-emerald-300">{link}</code>
+        <button type="button" data-testid="companies-link-copy" onClick={() => { navigator.clipboard.writeText(link); toast.success("Link copiado"); }} className="text-slate-400 hover:text-slate-200"><Copy className="h-4 w-4" /></button>
+      </div>
+      <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[["trial", "Em teste"], ["active", "Ativas"], ["pending_payment", "Aguardando"], ["suspended", "Suspensas"]].map(([k, l]) => (
+          <div key={k} data-testid={`companies-count-${k}`} className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4"><p className="text-[11px] uppercase tracking-wider text-slate-400">{l}</p><p className="text-2xl font-extrabold mt-1">{count(k)}</p></div>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-slate-500">Receita mensal prevista: <span className="text-emerald-300 font-semibold">R$ {(count("active") * 50).toLocaleString("pt-BR")},00</span> ({count("active")} ativas × R$ 50)</p>
+      <div className="mt-6 rounded-xl border border-white/[0.07] divide-y divide-white/[0.05] bg-[#111622]/90">
+        {items?.length === 0 && <p className="p-6 text-sm text-slate-500">Nenhuma empresa se cadastrou ainda. Divulgue o link de venda.</p>}
+        {(items || []).map((c) => { const [l, cls] = ST[c.status] || [c.status, "bg-white/[0.06]"]; return (
+          <div key={c.id} data-testid={`company-row-${c.id}`} className="p-4 flex flex-wrap items-center gap-3">
+            <div className="flex-1 min-w-[220px]">
+              <p className="font-semibold">{c.company} <span className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${cls}`}>{l}</span></p>
+              <p className="text-xs text-slate-400 mt-0.5">{c.owner_name} · {c.email} · {c.phone}{c.city ? ` · ${c.city}` : ""}</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Cadastro {d(c.created_at)} · teste até {d(c.trial_ends_at)} · último pagamento {d(c.last_payment_at)}{c.last_payment_status ? ` (${c.last_payment_status})` : ""}</p>
+            </div>
+            <button type="button" data-testid={`company-sync-${c.id}`} onClick={() => sync(c)} title="Atualizar com o Mercado Pago" className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-slate-200"><RefreshCw className="h-3.5 w-3.5" /></button>
+            {c.status === "suspended" ? <button type="button" data-testid={`company-reactivate-${c.id}`} onClick={() => act(c, "reactivate")} className="h-8 rounded-md border border-emerald-500/40 px-3 text-xs text-emerald-300">Reativar</button>
+              : c.status !== "cancelled" && <button type="button" data-testid={`company-suspend-${c.id}`} onClick={() => act(c, "suspend")} className="h-8 rounded-md border border-amber-400/40 px-3 text-xs text-amber-300">Suspender</button>}
+            {c.status !== "cancelled" && <button type="button" data-testid={`company-cancel-${c.id}`} onClick={() => window.confirm(`Cancelar a assinatura de ${c.company} no Mercado Pago? Não dá para desfazer.`) && act(c, "cancel")} className="h-8 rounded-md border border-rose-500/40 px-3 text-xs text-rose-300">Cancelar assinatura</button>}
+          </div>
+        ); })}
+      </div>
+    </div></div>
+  );
+}

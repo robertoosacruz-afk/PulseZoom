@@ -43,6 +43,7 @@ import gestao
 import gestao_extra
 import gestao_import
 import gestao_docs
+import saas
 from response_time import day_stats, end_wait, goal_status, response_report
 import hmac
 from fastapi import BackgroundTasks
@@ -2334,6 +2335,8 @@ app.include_router(releases_router)
 app.include_router(releases_admin_router(admin_user))
 app.include_router(system.router(admin_user))
 app.include_router(gestao.router(approved_user))
+app.include_router(saas.public_router())
+app.include_router(saas.admin_router(admin_user))
 app.include_router(gestao_extra.router(approved_user))
 app.include_router(gestao_import.router(approved_user))
 app.include_router(branding.public_router)

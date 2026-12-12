@@ -196,6 +196,11 @@ export const CHAPTERS = [
       { id: "equipe", title: "Equipe", updated: "2026-06-20", steps: [
         "Aprove, recuse ou bloqueie cadastros novos. Cadastre atendentes pelo e-mail e defina o perfil (Administrador ou Atendente).",
       ] },
+      { id: "empresas", title: "Empresas assinantes (venda online)", updated: "2026-12-10", steps: [
+        "Divulgue o link de venda (pulsezoom.online/assinar): a empresa se cadastra e cadastra o pagamento no Mercado Pago — R$ 50/mês com 15 dias grátis.",
+        "Em \"Empresas assinantes\" (só administrador) você vê quem está em teste, ativa, aguardando ou suspensa, e a receita mensal prevista.",
+        "Botões: atualizar com o Mercado Pago, suspender/reativar o acesso e cancelar a assinatura (definitivo).",
+      ] },
       { id: "config", title: "Configurações", updated: "2026-12-10", steps: [
         "Saudação imediata, Alerta de espera e Meta do dia.",
         "Distribuição automática (menos ocupado ou rodízio) e Horário de atendimento com mensagem automática.",

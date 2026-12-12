@@ -401,3 +401,14 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Novo item no menu "Tutorial" (/tutorial): pages/Tutorial.jsx com o conteúdo em lib/tutorialContent.js.
 - São 9 capítulos e 30 seções, com passos numerados e dicas.
 - Tem busca sem acento, índice lateral, "Marcar como lido" com progresso (guardado no navegador) e selo NOVO nas seções atualizadas nos últimos 15 dias.
+
+## 2026-12-10: SaaS Fase 1 (venda online com Mercado Pago)
+- Escolhas do usuário: "Seu próprio Pulse Zoom online" (várias empresas no mesmo pulsezoom.online, cada uma no seu espaço), plano único de R$ 50/mês, 15 dias grátis, Mercado Pago com cobrança automática, mesmo endereço para todos. Fases: 1) venda + pagamento, 2) dados separados por empresa (a atual vira a Empresa 1), 3) um WhatsApp para cada empresa.
+- backend/saas.py:
+  - POST /api/signup/company (público) cria a empresa (companies) e a assinatura no Mercado Pago (POST /preapproval, status pending, 15 dias grátis) e devolve o init_point;
+  - GET /api/signup/company/{id} devolve o status;
+  - POST /api/webhooks/mercadopago confere o HMAC x-signature, evita eventos repetidos (mp_events) e sincroniza com /preapproval e /v1/payments ou /authorized_payments;
+  - admin: GET /api/admin/companies e POST /{id}/action (suspend, reactivate, cancel) e /{id}/sync.
+- Chaves necessárias: MP_ACCESS_TOKEN e MP_WEBHOOK_SECRET. Webhook a cadastrar: https://pulsezoom.online/api/webhooks/mercadopago (tópicos subscription_preapproval, subscription_authorized_payment, payment).
+- Frontend: /assinar (página de venda + cadastro), /assinar/obrigado (status), /empresas (painel do dono, só admin no app hospedado).
+- PENDENTE Fase 2: a empresa ainda não ganha espaço próprio; por enquanto o dono entra em contato com o cliente.

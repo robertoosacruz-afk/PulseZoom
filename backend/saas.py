@@ -1,0 +1,204 @@
+"""Pulse Zoom online (SaaS) — Fase 1: sales sign-up + Mercado Pago subscription (R$ 50/mês, 15 dias grátis)."""
+import hashlib
+import hmac
+import logging
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, EmailStr, Field
+
+from core import db, new_id, now_iso
+
+log = logging.getLogger("saas")
+MP = "https://api.mercadopago.com"
+PRICE = 50.00
+TRIAL_DAYS = 15
+# Mercado Pago status -> company access
+STATUS_MAP = {"authorized": "active", "pending": "pending_payment", "paused": "suspended", "cancelled": "cancelled"}
+
+
+class SignupIn(BaseModel):
+    company: str = Field(min_length=2, max_length=120)
+    document: str = Field("", max_length=20)
+    owner_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone: str = Field(min_length=8, max_length=20)
+    city: str = Field("", max_length=80)
+
+
+def _company_out(c: dict) -> dict:
+    return {"id": c["_id"], **{k: c.get(k) for k in ("company", "document", "owner_name", "email", "phone", "city", "status",
+                                                      "trial_ends_at", "mp_status", "last_payment_at", "last_payment_status", "created_at")}}
+
+
+async def mp_request(method: str, path: str, **kw) -> dict:
+    token = os.environ.get("MP_ACCESS_TOKEN")
+    if not token:
+        raise HTTPException(503, "Pagamento ainda não configurado. Tente novamente mais tarde.")
+    async with httpx.AsyncClient(base_url=MP, timeout=15.0) as c:
+        r = await c.request(method, path, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, **kw)
+    if r.status_code in (401, 403):
+        log.error("mercado pago auth error %s on %s", r.status_code, path)
+        raise HTTPException(424, "Pagamento indisponível no momento (credencial do Mercado Pago inválida).")
+    if r.status_code == 400:
+        log.error("mercado pago 400 on %s: %s", path, r.text[:300])
+        raise HTTPException(400, "O Mercado Pago recusou o cadastro. Confira se o e-mail está correto e tente de novo.")
+    if r.is_error:
+        log.error("mercado pago error %s on %s: %s", r.status_code, path, r.text[:300])
+        raise HTTPException(424, "Não foi possível falar com o Mercado Pago. Tente de novo.")
+    return r.json()
+
+
+def valid_signature(signature: str, request_id: str, data_id: str) -> bool:
+    secret = os.environ.get("MP_WEBHOOK_SECRET")
+    parts = dict(p.strip().split("=", 1) for p in (signature or "").split(",") if "=" in p)
+    ts, received = parts.get("ts"), parts.get("v1")
+    if not (secret and ts and received and request_id and data_id):
+        return False
+    try:
+        t = int(ts) / (1000 if len(ts) > 11 else 1)  # MP sends seconds or milliseconds
+    except ValueError:
+        return False
+    if abs(time.time() - t) > 600:
+        return False
+    manifest = f"id:{data_id.lower() if data_id.isalnum() else data_id};request-id:{request_id};ts:{ts};"
+    return hmac.compare_digest(hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest(), received)
+
+
+async def sync_subscription(preapproval_id: str) -> None:
+    sub = await mp_request("GET", f"/preapproval/{preapproval_id}")
+    cid = sub.get("external_reference")
+    c = await db.companies.find_one({"_id": cid}) if cid else None
+    if not c:
+        return
+    mp_status = sub.get("status")
+    status = STATUS_MAP.get(mp_status, c.get("status"))
+    if status == "active" and c.get("trial_ends_at", "") > now_iso() and not c.get("last_payment_at"):
+        status = "trial"
+    await db.companies.update_one({"_id": cid}, {"$set": {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id,
+                                                          "updated_at": now_iso()}})
+
+
+async def sync_payment(payment_id: str, authorized: bool = False) -> None:
+    p = await mp_request("GET", f"/authorized_payments/{payment_id}" if authorized else f"/v1/payments/{payment_id}")
+    pre = p.get("preapproval_id")
+    c = await db.companies.find_one({"mp_preapproval_id": pre}) if pre else None
+    if not c and p.get("external_reference"):
+        c = await db.companies.find_one({"_id": p["external_reference"]})
+    if not c:
+        return
+    st = p.get("status")
+    patch = {"last_payment_status": st, "updated_at": now_iso()}
+    if st in ("approved", "processed"):
+        patch.update(last_payment_at=now_iso(), status="active")
+    elif st in ("rejected", "cancelled", "refunded", "charged_back") and c.get("trial_ends_at", "") < now_iso():
+        patch["status"] = "suspended"
+    await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
+
+
+async def _process(topic: str, data_id: str, event_id: str) -> None:
+    try:
+        if topic in ("subscription_preapproval", "preapproval"):
+            await sync_subscription(data_id)
+        elif topic == "subscription_authorized_payment":
+            await sync_payment(data_id, authorized=True)
+        elif topic == "payment":
+            await sync_payment(data_id)
+        await db.mp_events.update_one({"_id": event_id}, {"$set": {"processed_at": now_iso()}})
+    except Exception:
+        log.exception("mercado pago webhook %s %s", topic, data_id)
+        await db.mp_events.update_one({"_id": event_id}, {"$set": {"failed": True}})  # MP's retry processes it again
+
+
+def public_router() -> APIRouter:
+    r = APIRouter(prefix="/api")
+
+    @r.post("/signup/company")
+    async def signup(body: SignupIn):
+        email = body.email.lower()
+        if await db.companies.find_one({"email": email, "status": {"$in": ["trial", "active", "pending_payment"]}}, {"_id": 1}):
+            raise HTTPException(409, "Já existe uma empresa com este e-mail. Fale com o suporte se precisar de ajuda.")
+        cid = new_id()
+        trial_end = (datetime.now(timezone.utc) + timedelta(days=TRIAL_DAYS)).isoformat()
+        doc = {"_id": cid, **body.model_dump(), "email": email, "phone": re.sub(r"\D", "", body.phone), "status": "pending_payment",
+               "trial_ends_at": trial_end, "created_at": now_iso()}
+        await db.companies.insert_one(doc)
+        front = os.environ["FRONTEND_URL"].rstrip("/")
+        try:
+            sub = await mp_request("POST", "/preapproval", json={
+                "reason": "Pulse Zoom - plano mensal", "external_reference": cid, "payer_email": email,
+                "auto_recurring": {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL",
+                                   "free_trial": {"frequency": TRIAL_DAYS, "frequency_type": "days"}},
+                "back_url": f"{front}/assinar/obrigado?empresa={cid}", "status": "pending"})
+        except HTTPException:
+            await db.companies.update_one({"_id": cid}, {"$set": {"status": "checkout_error"}})
+            raise
+        await db.companies.update_one({"_id": cid}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status")}})
+        return {"id": cid, "init_point": sub["init_point"]}
+
+    @r.get("/signup/company/{cid}")
+    async def signup_status(cid: str):
+        c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1})
+        if not c:
+            raise HTTPException(404, "Cadastro não encontrado")
+        return {"company": c["company"], "status": c["status"], "trial_ends_at": c["trial_ends_at"]}
+
+    @r.post("/webhooks/mercadopago")
+    async def mp_webhook(request: Request, background: BackgroundTasks, x_signature: str | None = Header(None),
+                         x_request_id: str | None = Header(None)):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        data_id = request.query_params.get("data.id") or str((body.get("data") or {}).get("id") or "")
+        if not valid_signature(x_signature or "", x_request_id or "", data_id):
+            raise HTTPException(401, "invalid signature")
+        topic = body.get("type") or request.query_params.get("type") or ""
+        event_id = f"{topic}:{data_id}:{x_request_id}"
+        try:
+            await db.mp_events.insert_one({"_id": event_id, "topic": topic, "data_id": data_id, "received_at": now_iso(), "processed_at": None})
+        except Exception:  # already received: only a failed one runs again
+            if not (await db.mp_events.update_one({"_id": event_id, "failed": True}, {"$set": {"failed": False}})).modified_count:
+                return {"received": True}
+        background.add_task(_process, topic, data_id, event_id)
+        return {"received": True}
+
+    return r
+
+
+class CompanyAction(BaseModel):
+    action: str = Field(pattern="^(suspend|reactivate|cancel)$")
+
+
+def admin_router(admin_user) -> APIRouter:
+    r = APIRouter(prefix="/api/admin/companies", dependencies=[Depends(admin_user)])
+
+    @r.get("")
+    async def list_companies():
+        docs = await db.companies.find({"status": {"$ne": "checkout_error"}}).sort("created_at", -1).to_list(2000)
+        return [_company_out(d) for d in docs]
+
+    @r.post("/{cid}/action")
+    async def company_action(cid: str, body: CompanyAction):
+        c = await db.companies.find_one({"_id": cid})
+        if not c:
+            raise HTTPException(404, "Empresa não encontrada")
+        if body.action == "cancel" and c.get("mp_preapproval_id"):
+            await mp_request("PUT", f"/preapproval/{c['mp_preapproval_id']}", json={"status": "cancelled"})
+        status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
+        await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "updated_at": now_iso()}})
+        return _company_out(await db.companies.find_one({"_id": cid}))
+
+    @r.post("/{cid}/sync")
+    async def company_sync(cid: str):
+        c = await db.companies.find_one({"_id": cid})
+        if not c or not c.get("mp_preapproval_id"):
+            raise HTTPException(404, "Empresa sem assinatura")
+        await sync_subscription(c["mp_preapproval_id"])
+        return _company_out(await db.companies.find_one({"_id": cid}))
+
+    return r

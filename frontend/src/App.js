@@ -16,6 +16,9 @@ import Links from "@/pages/Links";
 import Lessons from "@/pages/Lessons";
 import Banners from "@/pages/Banners";
 import Tutorial from "@/pages/Tutorial";
+import Signup from "@/pages/saas/Signup";
+import SignupThanks from "@/pages/saas/SignupThanks";
+import Companies from "@/pages/saas/Companies";
 import Gestao from "./pages/Gestao";
 import GClients from "./pages/gestao/GClients";
 import GProducts from "./pages/gestao/GProducts";
@@ -65,6 +68,8 @@ export default function App() {
           <Route path="/sign-in/*" element={<PublicOnly><Login mode="sign-in" /></PublicOnly>} />
           <Route path="/sign-up/*" element={<PublicOnly><Login mode="sign-up" /></PublicOnly>} />
           <Route path="/login" element={<Navigate to="/sign-in" replace />} />
+          <Route path="/assinar" element={<Signup />} />
+          <Route path="/assinar/obrigado" element={<SignupThanks />} />
           <Route path="/" element={<Protected><Inbox /></Protected>} />
           <Route path="/conexao" element={<Protected><QRConnection /></Protected>} />
           <Route path="/respostas" element={<Protected><QuickReplies /></Protected>} />
@@ -87,6 +92,7 @@ export default function App() {
           <Route path="/gestao/despesas" element={<Protected><GExpenses /></Protected>} />
           <Route path="/gestao/importar" element={<Protected><GImport /></Protected>} />
           <Route path="/versoes" element={<Protected><Releases /></Protected>} />
+          <Route path="/empresas" element={<Protected><Companies /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>
