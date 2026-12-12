@@ -73,6 +73,10 @@ class GSettingsIn(BaseModel):
     pix_key: str = Field("", max_length=200)
 
 
+class MediaLabelIn(BaseModel):
+    label: str = Field("", max_length=60)
+
+
 class PlanCostsIn(BaseModel):
     costs: dict[str, int]
 
@@ -381,7 +385,14 @@ def router(approved_user) -> APIRouter:
     @r.get("/media")
     async def media_gallery():
         docs = await db.gestao_media.find({"hidden": {"$ne": True}}).sort("last_used_at", -1).to_list(60)
-        return [{"id": d["_id"], **{k: d.get(k) for k in ("file_id", "kind", "filename", "content_type", "size")}} for d in docs]
+        return [{"id": d["_id"], **{k: d.get(k) for k in ("file_id", "kind", "filename", "content_type", "size", "label")}} for d in docs]
+
+    @r.post("/media/{mid}/label")
+    async def media_label(mid: str, body: MediaLabelIn):
+        res = await db.gestao_media.update_one({"_id": mid}, {"$set": {"label": " ".join(body.label.split())}})
+        if not res.matched_count:
+            raise HTTPException(404, "Mídia não encontrada")
+        return {"ok": True}
 
     @r.post("/media")
     async def media_keep(body: ReminderMediaIn):

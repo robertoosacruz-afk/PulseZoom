@@ -559,3 +559,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - /auth/me agora devolve company_logo_id.
   - O AppShell mostra esse logo no menu lateral. Em Configurações, o assinante tem o CompanyLogoCard.
   - A tela de login continua com a marca da plataforma, porque o endereço é o mesmo para todos.
+- 2026-12-12: nome nas mídias da galeria.
+  - POST /api/gestao/media/{id}/label grava o campo label.
+  - A galeria tem busca pelo nome e um lápis para nomear cada mídia (Enter salva, Esc cancela).
+  - O nome escolhido aparece no anexo.
