@@ -3,7 +3,7 @@ import { api } from "@/lib/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const ALL = "__all";
-const DUES = [["", "Todos"], ["today", "Vence hoje"], ["week", "Vence na semana"], ["overdue", "Vencidos"]];
+const DUES = [["", "Todos"], ["active", "Em dia"], ["overdue", "Vencidos"], ["yesterday", "Venceu ontem"], ["today", "Vence hoje"], ["tomorrow", "Vence amanhã"], ["in2", "Em 2 dias"], ["week", "Vence na semana"]];
 
 const TYPES = ["P2P", "IPTV", "IPTV + P2P"];
 const CELL = { yes: "Com ponto celular", no: "Sem ponto celular" };

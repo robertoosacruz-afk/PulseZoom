@@ -18,10 +18,11 @@ export default function GClients() {
   const [del, setDel] = useState(null);
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState(params.get("abrir"));
-  useEffect(() => { if (params.get("abrir")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (params.get("abrir") || params.get("venc")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
-  const [flt, setFlt] = useState(NO_FILTER);
+  // opened from a Financeiro "Vencimentos" card: ?venc=overdue|today|tomorrow…
+  const [flt, setFlt] = useState(() => ({ ...NO_FILTER, due: params.get("venc") || "" }));
   const [bulk, setBulk] = useState(false);
   const [bulkTick, setBulkTick] = useState(0);
   const load = () => api.get("/gestao/clients", { params: { q, status, ...flt } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));

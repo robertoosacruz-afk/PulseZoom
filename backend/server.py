@@ -2316,7 +2316,7 @@ class GBulkIn(BaseModel):
     status: Literal["active", "cancelled", "all"] = "active"
     plan: str = Field("", max_length=60)
     server: str = Field("", max_length=60)
-    due: Literal["", "week", "today", "overdue"] = ""
+    due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = ""
     ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = ""
     cell: Literal["", "yes", "no"] = ""
     message: str = Field("", max_length=2000)

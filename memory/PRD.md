@@ -603,3 +603,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - Ontem, Hoje, Amanhã e Em 2 dias;
     - para cada grupo: quantidade e soma do valor do plano.
   - Componente DueOverview mostra quantidade, % do total e valor; o olho esconde os valores e a escolha fica salva no navegador.
+- 2026-12-12: cartões clicáveis do painel Vencimentos.
+  - Cada cartão abre /gestao/clientes?venc=<grupo> com a lista já filtrada e o botão "Cobrar pelo WhatsApp".
+  - Novos filtros de vencimento: active, yesterday, tomorrow e in2 (lista e cobrança em massa).
+  - Os totais da lista conferem com os do painel.

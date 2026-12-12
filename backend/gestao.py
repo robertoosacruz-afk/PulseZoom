@@ -220,7 +220,8 @@ async def filter_clients(q: str = "", status: str = "active", plan: str = "", se
          **({"info.client_type": ctype} if ctype else {}), **({"info.has_cell_point": cell == "yes"} if cell else {})}
     if due:
         f["plan.due_date"] = {"week": {"$gte": t, "$lte": (date.fromisoformat(t) + timedelta(days=6)).isoformat()},
-                              "today": t, "overdue": {"$lt": t, "$ne": None}}[due]
+                              "today": t, "overdue": {"$lt": t, "$gt": ""}, "yesterday": add_days(t, -1), "tomorrow": add_days(t, 1),
+                              "in2": add_days(t, 2), "active": {"$gte": t, "$type": "string"}}[due]
     return await db.gestao_clients.find({**search_q(q, ("name", "phone", "phone2", "document", "email")), **st, **f}).sort(
         [("plan.due_date", 1), ("name", 1)] if due else [("name", 1)]).to_list(5000)
 
@@ -353,7 +354,7 @@ def router(approved_user) -> APIRouter:
     # ---------------- Clients ----------------
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",
-                           due: Literal["", "week", "today", "overdue"] = "", ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "",
+                           due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = "", ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "",
                            cell: Literal["", "yes", "no"] = ""):
         return [out(d) for d in await filter_clients(q, status, plan, server, due, ctype, cell)]
 
