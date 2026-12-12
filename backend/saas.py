@@ -69,6 +69,22 @@ async def _reuse_or_create(c: dict) -> str:
     return await _checkout(c)
 
 
+async def _cancel_at_mp(preapproval_id: str) -> None:
+    """Cancels the subscription unless Mercado Pago already has it cancelled (it refuses to modify a cancelled one)."""
+    try:
+        sub = await mp_request("GET", f"/preapproval/{preapproval_id}")
+    except HTTPException as e:
+        raise HTTPException(424, f"Não consegui consultar a assinatura no Mercado Pago ({e.detail}). Nada foi apagado.")
+    if sub.get("status") == "cancelled":
+        return
+    try:
+        await mp_request("PUT", f"/preapproval/{preapproval_id}", json={"status": "cancelled"})
+    except HTTPException as e:
+        again = await mp_request("GET", f"/preapproval/{preapproval_id}")
+        if again.get("status") != "cancelled":
+            raise HTTPException(424, f"Não consegui cancelar a assinatura no Mercado Pago ({e.detail}). Nada foi apagado.")
+
+
 def trial_over(c: dict) -> bool:
     """Free trial ended and no card was registered in Mercado Pago."""
     return c.get("status") == "trial" and (c.get("trial_ends_at") or "") < now_iso() and c.get("mp_status") != "authorized"
@@ -314,7 +330,7 @@ def admin_router(admin_user) -> APIRouter:
                 raise HTTPException(409, "Esta empresa não tem mês grátis a receber")
             return _company_out(await db.companies.find_one({"_id": cid}))
         if body.action == "cancel" and c.get("mp_preapproval_id"):
-            await mp_request("PUT", f"/preapproval/{c['mp_preapproval_id']}", json={"status": "cancelled"})
+            await _cancel_at_mp(c["mp_preapproval_id"])
         status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
         await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso()}})
         return _company_out(await db.companies.find_one({"_id": cid}))
@@ -341,11 +357,8 @@ def admin_router(admin_user) -> APIRouter:
             raise HTTPException(404, "Empresa não encontrada")
         if body.confirm.strip().lower() != (c.get("company") or "").strip().lower():
             raise HTTPException(400, "Digite o nome da empresa exatamente como aparece para confirmar")
-        if c.get("mp_preapproval_id") and c.get("mp_status") not in ("cancelled", None):
-            try:
-                await mp_request("PUT", f"/preapproval/{c['mp_preapproval_id']}", json={"status": "cancelled"})
-            except HTTPException as e:
-                raise HTTPException(424, f"Não consegui cancelar a assinatura no Mercado Pago ({e.detail}). Nada foi apagado.")
+        if c.get("mp_preapproval_id"):
+            await _cancel_at_mp(c["mp_preapproval_id"])
         b = wa_bridge.bridges.pop(cid, None)
         if b:
             try:

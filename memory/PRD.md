@@ -553,3 +553,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Coleção gestao_media (por empresa), com GET/POST /api/gestao/media e POST /api/gestao/media/{id}/hide.
   - O ReminderMedia guarda cada envio na galeria e tem o botão "Galeria" (MediaGallery), para escolher de novo com um toque, nos lembretes, na cobrança em massa e no recibo.
   - drop_file não apaga um arquivo que está na galeria.
+- 2026-12-12 BUG (produção): excluir ou cancelar uma empresa dava erro quando a assinatura dela já estava cancelada no Mercado Pago (o MP responde 400 "You can not modify a cancelled preapproval"). Corrigido com _cancel_at_mp: consulta o status antes e, se já estiver cancelada, segue em frente; se o PUT falhar, consulta de novo. Usado na exclusão e na ação "cancel".
