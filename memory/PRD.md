@@ -475,3 +475,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - PENDENTE:
   - conexão do WhatsApp restrita a admin (hoje qualquer atendente aprovado pode);
   - promoção de usuários já aprovados da company_1 ou locais que assinam.
+
+## 2026-12-12: conexão só para admin, entrada do assinante, e-mail de boas-vindas
+- WhatsApp: start e logout exigem admin_user. Só o admin recebe o qr_image; atendentes veem apenas o status e o aviso wa-admin-only-note.
+- Entrada do assinante: qualquer usuário da company_1 (pendente ou aprovado) que não esteja em ADMIN_EMAIL passa para a empresa ativa que tem o seu e-mail, como admin.
+- saas.send_welcome manda um único e-mail com 5 primeiros passos e o botão de entrar. Dispara quando o sync muda pending_payment para trial ou ativa (welcome_email_at).

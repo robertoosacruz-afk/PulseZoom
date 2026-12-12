@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { QrCode, RefreshCw, CheckCircle2, Smartphone, Phone, Unplug, ShieldCheck, Loader2, CloudCheck } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
+import { useAuth } from "@/context/AuthContext";
 
 function QrImage({ src }) {
   return <img src={src} alt="QR Code do WhatsApp" data-testid="wa-qr-image" className="w-56 h-56 sm:w-64 sm:h-64 [image-rendering:pixelated]" />;
@@ -13,6 +14,7 @@ function QrImage({ src }) {
 export default function QRConnection() {
   const [state, setState] = useState({ status: "disconnected" });
   const [loading, setLoading] = useState(false);
+  const isAdmin = useAuth()?.user?.role === "admin";
 
   const refresh = async () => {
     const r = await api.get("/whatsapp/connection");
@@ -93,10 +95,12 @@ export default function QRConnection() {
                       ? `Conexão salva na nuvem às ${new Date(state.backup_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} — reconecta sozinha após reinício`
                       : "Salvando cópia da conexão na nuvem…"}
                   </p>
-                  <Button data-testid="disconnect-btn" variant="outline" onClick={disconnect}
-                    className="mt-7 border-rose-500/40 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200 bg-transparent">
-                    <Unplug className="h-4 w-4 mr-2" /> Desconectar número
-                  </Button>
+                  {isAdmin && (
+                    <Button data-testid="disconnect-btn" variant="outline" onClick={disconnect}
+                      className="mt-7 border-rose-500/40 text-rose-300 hover:bg-rose-500/10 hover:text-rose-200 bg-transparent">
+                      <Unplug className="h-4 w-4 mr-2" /> Desconectar número
+                    </Button>
+                  )}
                 </motion.div>
               ) : (
                 <motion.div key="qr" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
@@ -116,9 +120,12 @@ export default function QRConnection() {
                     {{
                       waiting_qr: "Aguardando leitura do QR Code… (ele se renova sozinho)",
                       connecting: "Conectando ao WhatsApp…",
-                    }[state.status] || "Clique em “Gerar QR Code” para iniciar."}
+                    }[state.status] || (isAdmin ? "Clique em “Gerar QR Code” para iniciar." : "")}
                   </p>
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  {!isAdmin && (
+                    <p data-testid="wa-admin-only-note" className="mt-3 text-sm text-amber-300">Só um administrador pode conectar ou trocar o WhatsApp da empresa.</p>
+                  )}
+                  <div className={`mt-5 flex flex-wrap items-center justify-center gap-3 ${isAdmin ? "" : "hidden"}`}>
                     <Button data-testid="generate-qr-btn" onClick={generateQr} disabled={loading}
                       className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">
                       <RefreshCw className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`} />

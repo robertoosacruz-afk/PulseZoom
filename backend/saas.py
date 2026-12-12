@@ -109,6 +109,7 @@ async def sync_subscription(preapproval_id: str) -> None:
     await _apply(c, {"mp_status": mp_status, "status": status, "mp_preapproval_id": preapproval_id, "updated_at": now_iso()})
     if status in ("trial", "active") and c.get("status") == "pending_payment":
         await _alert(c, "new")
+        await send_welcome(c)
     elif status in ("suspended", "cancelled") and c.get("status") not in ("suspended", "cancelled"):
         await _alert({**c, "status": status}, "suspended")
 
@@ -296,3 +297,46 @@ async def send_trial_notices() -> int:
             log.exception("trial notice %s", c["_id"])
             await db.companies.update_one({"_id": c["_id"]}, {"$set": {"trial_notice_at": None}})  # next run tries again
     return sent
+
+
+WELCOME_STEPS = [
+    ("Crie seu acesso", "Entre com o mesmo e-mail do cadastro: você já fica como administrador da sua empresa."),
+    ("Conecte o WhatsApp", "Em Conexão, gere o QR Code e leia com o WhatsApp do número da empresa."),
+    ("Convide a equipe", "Em Equipe, cadastre seus atendentes."),
+    ("Traga seus clientes", "Na Gestão, cadastre ou importe sua planilha de clientes."),
+    ("Ajuste o atendimento", "Crie respostas rápidas e configure a saudação e o horário."),
+]
+
+
+def _welcome_email(c: dict, front: str) -> str:
+    end = datetime.fromisoformat(c["trial_ends_at"]).astimezone(timezone(timedelta(hours=-3))).strftime("%d/%m/%Y")
+    steps = "".join(
+        f'<tr><td style="padding:6px 0;font-size:15px;line-height:22px"><strong>{i}. {escape(t)}</strong><br>'
+        f'<span style="color:#52606d">{escape(d)}</span></td></tr>' for i, (t, d) in enumerate(WELCOME_STEPS, 1))
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f8;padding:24px 0">'
+        '<tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" '
+        'style="background:#ffffff;border-radius:12px;font-family:Arial,sans-serif;color:#1f2933">'
+        '<tr><td style="padding:28px 32px">'
+        f'<p style="margin:0 0 12px;font-size:18px;font-weight:bold">Bem-vindo ao Pulse Zoom, {escape(c.get("owner_name") or "")}!</p>'
+        f'<p style="margin:0 0 16px;font-size:15px;line-height:22px">A assinatura da <strong>{escape(c.get("company") or "")}</strong> está ativa. '
+        f'Seu teste grátis vai até <strong>{end}</strong>. Veja os primeiros passos:</p>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps}</table>'
+        f'<a href="{front}/sign-up" style="display:inline-block;margin-top:20px;background:#10b981;color:#06281d;text-decoration:none;'
+        'font-weight:bold;padding:12px 22px;border-radius:8px;font-size:15px">Entrar no meu Pulse Zoom</a>'
+        '<p style="margin:24px 0 0;font-size:12px;color:#7b8794">Enviado por Pulse Zoom. Nunca pedimos sua senha ou os dados do cartão por e-mail. '
+        'Dúvidas? É só responder este e-mail.</p>'
+        '</td></tr></table></td></tr></table>')
+
+
+async def send_welcome(c: dict) -> None:
+    """Once per company, right after the subscription is confirmed."""
+    from emailer import send_email
+    if not (await db.companies.update_one({"_id": c["_id"], "welcome_email_at": None}, {"$set": {"welcome_email_at": now_iso()}})).modified_count:
+        return
+    try:
+        await send_email(to=[c["email"]], subject="Bem-vindo ao Pulse Zoom: seus primeiros passos",
+                         html=_welcome_email(c, os.environ["FRONTEND_URL"].rstrip("/")), idempotency_key=f"welcome-{c['_id']}")
+    except Exception:
+        log.exception("welcome email %s", c["_id"])
+        await db.companies.update_one({"_id": c["_id"]}, {"$set": {"welcome_email_at": None}})

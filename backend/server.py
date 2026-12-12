@@ -178,10 +178,10 @@ async def _owned_company(email: str) -> dict | None:
 
 
 async def _needs_own_company(user: dict) -> bool:
-    """A pending sign-up of Empresa 1, or someone whose company's subscription ended."""
+    """Anyone of Empresa 1 (pending or approved, except the platform owner) or someone whose company's subscription ended."""
     cid = company_of(user)
-    if cid == DEFAULT_COMPANY:
-        return effective_status(user) == "pending"
+    if cid == DEFAULT_COMPANY:  # the platform owner's own admins never move
+        return user.get("email", "").lower() not in admin_emails()
     c = await db.companies.find_one({"_id": cid}, {"status": 1})
     return not c or c.get("status") not in ACTIVE_COMPANY
 
@@ -538,12 +538,14 @@ async def whatsapp_status(user=Depends(approved_user)):
         stale = not updated or datetime.fromisoformat(updated) < datetime.now(timezone.utc) - timedelta(minutes=2)
         if doc.get("status") in ("waiting_qr", "connecting", "connected") and stale:
             doc["status"], qr = "disconnected", None
+    if effective_role(user.get("role")) != "admin":
+        qr = None  # scanning the QR pairs a phone: attendants only see the status
     doc["qr_image"] = segno.make(qr, error="l").png_data_uri(scale=8, border=2) if qr else None
     return doc
 
 
 @api.post("/whatsapp/start")
-async def whatsapp_start(user=Depends(approved_user)):
+async def whatsapp_start(user=Depends(admin_user)):  # only admins pair or replace the number
     await set_wa_state(status="connecting", qr_code=None)
     await enqueue_command("start")  # executed by the replica that owns this company's WhatsApp client
     bridge_for(company_of(user))
@@ -551,7 +553,7 @@ async def whatsapp_start(user=Depends(approved_user)):
 
 
 @api.post("/whatsapp/logout")
-async def whatsapp_logout(user=Depends(approved_user)):
+async def whatsapp_logout(user=Depends(admin_user)):
     await enqueue_command("logout")
     return {"ok": True}
 
