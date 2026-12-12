@@ -43,6 +43,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 <Row k="Captação" v={inf.source} /><Row k="Indicado por" v={inf.referred_by} /><Row k="Dispositivo" v={inf.device} />
                 <Row k="Aplicativo" v={inf.app} /><Row k="Venc. aplicativo" v={fmtDate(inf.app_due)} /><Row k="Mac" v={inf.mac} />
                 <Row k="Device key" v={inf.device_key} />
+                <Row k="Tipo de cliente" v={inf.client_type} /><Row k="Ponto celular" v={inf.has_cell_point == null ? "" : inf.has_cell_point ? "Sim" : "Não"} />
                 <Row k="Cliente desde" v={inf.signup_date ? inf.signup_date.split("-").reverse().join("/") : ""} />
                 <Row k="Mensagens" v={inf.no_messages ? "Não recebe" : inf.no_messages_until ? `Pausadas até ${inf.no_messages_until.split("-").reverse().join("/")}` : ""} />
               </div>

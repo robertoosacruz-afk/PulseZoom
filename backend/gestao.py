@@ -87,6 +87,8 @@ class ClientInfo(BaseModel):
     device_key: str = Field("", max_length=80)
     m3u: str = Field("", max_length=1000)
     signup_date: str | None = Field(None, pattern=DATE_RE)
+    client_type: Literal["P2P", "IPTV", "IPTV + P2P"] | None = None
+    has_cell_point: bool | None = None
     no_messages: bool = False  # client asked not to receive automatic messages
     no_messages_until: str | None = Field(None, pattern=DATE_RE)  # ...or only until this date
 
@@ -249,6 +251,17 @@ async def provision_subscriptions() -> int:
     return added
 
 
+async def copy_contact_types() -> int:
+    """Idempotent: client type / cell point saved in the old chat "Cadastro" fill the Gestão client of the same phone and company."""
+    n = 0
+    async for c in db.contacts.find({"phone_key": {"$ne": None}, "$or": [{"client_type": {"$ne": None}}, {"has_cell_point": {"$ne": None}}]}):
+        q = {"company_id": c.get("company_id", "company_1"), "$or": [{"phone_key": c["phone_key"]}, {"phone2_key": c["phone_key"]}]}
+        for k, field in (("client_type", "info.client_type"), ("has_cell_point", "info.has_cell_point")):
+            if c.get(k) is not None:
+                n += (await db.gestao_clients.update_many({**q, field: None}, {"$set": {field: c[k]}})).modified_count
+    return n
+
+
 async def _get(coll, _id: str, what: str) -> dict:
     d = await coll.find_one({"_id": _id})
     if not d:
@@ -405,8 +418,8 @@ def router(approved_user) -> APIRouter:
                 await db.gestao_quotes.update_one({"_id": quote["_id"], "status": "approving"}, {"$set": {"status": "open"}})
             raise
 
-    async def _insert_sale(body: SaleIn, user: dict, quote: dict | None) -> dict:
-        client = await _get(db.gestao_clients, quote["client_id"] if quote else body.client_id, "Cliente")
+    async def _build_sale(body: SaleIn, client_id: str, sid: str) -> tuple[dict, list[dict]]:
+        client = await _get(db.gestao_clients, client_id, "Cliente")
         if client.get("status") == "cancelled":
             raise HTTPException(400, "Este cliente está com o cadastro cancelado. Reative-o para vender.")
         items, subtotal = await build_items(body.items)
@@ -423,27 +436,65 @@ def router(approved_user) -> APIRouter:
         if prazo and not body.first_due:
             raise HTTPException(400, "Informe o primeiro vencimento")
         n = len(plan) if plan else body.installments if prazo else 1
-        sid = new_id()
         sale = {"_id": sid, "client_id": client["_id"], "client_name": client["name"], "items": items,
                 "subtotal_cents": subtotal, "discount_cents": body.discount_cents, "total_cents": total,
                 "payment_label": body.payment_label.strip(),
                 **({"subscription": {"active": True, "monthly_cents": total, "due_day": int(plan[0]["due_date"][8:])}} if plan and body.subscription else {}),
                 "payment": payment, "installments": n, "first_due": plan[0]["due_date"] if plan else body.first_due if prazo else None,
-                "sale_date": body.sale_date or today(), "status": "active",
-                "created_by": user["_id"], "created_by_name": user.get("name") or user.get("email"), "created_at": now_iso(),
-                "quote_id": body.quote_id}
+                "sale_date": body.sale_date or today(), "status": "active"}
+        recs = []
+        if plan:
+            recs = [receivable_doc(sale, k, 0 if body.subscription else n, row) for k, row in enumerate(plan)]
+        if prazo:
+            base, rest = divmod(total, n)
+            recs = [{"_id": new_id(), "sale_id": sid, "client_id": client["_id"], "client_name": client["name"],
+                     "number": k + 1, "of": n, "amount_cents": base + (rest if k == 0 else 0),
+                     "due_date": add_months(body.first_due, k), "status": "open", "created_at": now_iso()} for k in range(n)]
+        return sale, recs
+
+    async def _insert_sale(body: SaleIn, user: dict, quote: dict | None) -> dict:
+        sid = new_id()
+        sale, recs = await _build_sale(body, quote["client_id"] if quote else body.client_id, sid)
+        sale.update(created_by=user["_id"], created_by_name=user.get("name") or user.get("email"), created_at=now_iso(), quote_id=body.quote_id)
         await db.gestao_sales.insert_one(sale)
         if body.quote_id:
             await db.gestao_quotes.update_one({"_id": body.quote_id}, {"$set": {"status": "approved", "sale_id": sid, "approved_at": now_iso()}})
-        if plan:
-            await db.gestao_receivables.insert_many([receivable_doc(sale, k, 0 if body.subscription else n, row) for k, row in enumerate(plan)])
-        if prazo:
-            base, rest = divmod(total, n)
-            await db.gestao_receivables.insert_many([{
-                "_id": new_id(), "sale_id": sid, "client_id": client["_id"], "client_name": client["name"],
-                "number": k + 1, "of": n, "amount_cents": base + (rest if k == 0 else 0),
-                "due_date": add_months(body.first_due, k), "status": "open", "created_at": now_iso()} for k in range(n)])
+        if recs:
+            await db.gestao_receivables.insert_many(recs)
         return out(sale)
+
+    @r.get("/sales/{sid}")
+    async def get_sale(sid: str):
+        s = await _get(db.gestao_sales, sid, "Venda")
+        recs = await db.gestao_receivables.find({"sale_id": sid, "status": {"$ne": "cancelled"}}).sort([("due_date", 1), ("number", 1)]).to_list(500)
+        return {**out(s), "receivables": [out(x) for x in recs]}
+
+    @r.put("/sales/{sid}")
+    async def update_sale(sid: str, body: SaleIn, user=Depends(approved_user)):
+        old = await _get(db.gestao_sales, sid, "Venda")
+        if old["status"] != "active":
+            raise HTTPException(400, "Venda cancelada não pode ser editada")
+        sale, recs = await _build_sale(body, body.client_id, sid)
+        prev = {x["due_date"]: x for x in await db.gestao_receivables.find({"sale_id": sid, "status": "paid"}).to_list(500)}
+        for x in recs:  # installments already paid keep their real payment date, method and receipt
+            p = prev.pop(x["due_date"], None) if x["status"] == "paid" else None
+            if p:
+                x.update({k: v for k, v in p.items() if k.startswith(("paid_", "receipt_")) or k in ("cash_id",)})
+        keep = {k: old[k] for k in ("created_by", "created_by_name", "created_at", "quote_id", "receipt_sent_at", "company_id") if k in old}
+        await db.gestao_sales.replace_one({"_id": sid}, {**sale, **keep, "updated_at": now_iso(), "updated_by_name": user.get("name") or user.get("email")})
+        await db.gestao_receivables.delete_many({"sale_id": sid})
+        if recs:
+            await db.gestao_receivables.insert_many(recs)
+        return out(await db.gestao_sales.find_one({"_id": sid}))
+
+    @r.delete("/sales/{sid}")
+    async def delete_sale(sid: str):
+        s = await _get(db.gestao_sales, sid, "Venda")
+        await db.gestao_receivables.delete_many({"sale_id": sid})
+        await db.gestao_sales.delete_one({"_id": sid})
+        if s.get("quote_id"):  # the quote can become a sale again
+            await db.gestao_quotes.update_one({"_id": s["quote_id"], "sale_id": sid}, {"$set": {"status": "open"}, "$unset": {"sale_id": "", "approved_at": ""}})
+        return {"ok": True}
 
     @r.post("/sales/{sid}/cancel")
     async def cancel_sale(sid: str):

@@ -13,7 +13,7 @@ import { fieldCls, toCents, centsInput } from "@/components/gestao/shared";
 const EMPTY = { name: "", phone: "", phone2: "", document: "", email: "", birth_date: "", notes: "",
   address: { street: "", number: "", district: "", city: "", state: "", zip: "" } };
 const EMPTY_PLAN = { server: "", plan: "", value: "", payment_method: "", due_date: "", screens: "", total_cost: "", credits: "", pix: "", billing: true };
-const EMPTY_INFO = { source: "", referred_by: "", device: "", app: "", app_due: "", mac: "", device_key: "", m3u: "", signup_date: "", no_messages: false, no_messages_until: "" };
+const EMPTY_INFO = { source: "", referred_by: "", device: "", app: "", app_due: "", mac: "", device_key: "", m3u: "", signup_date: "", no_messages: false, no_messages_until: "", client_type: null, has_cell_point: null };
 
 const planIn = (p = {}) => ({ ...EMPTY_PLAN, ...p, value: p.value_cents == null ? "" : centsInput(p.value_cents), due_date: p.due_date || "",
   total_cost: p.total_cost_cents == null ? "" : centsInput(p.total_cost_cents), screens: p.screens ?? "", billing: p.billing ?? !p.value_cents });

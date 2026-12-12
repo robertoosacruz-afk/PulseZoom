@@ -20,7 +20,7 @@ import { MessageBubble } from "@/components/MessageBubble";
 import { ContactFormDialog, typeTone } from "@/components/ContactFormDialog";
 import { MediaGallery } from "@/components/MediaGallery";
 const TYPE_CHIP = { cyan: "bg-cyan-500/10 text-cyan-300", fuchsia: "bg-fuchsia-500/10 text-fuchsia-300", amber: "bg-amber-500/10 text-amber-300" };
-import { BookUser, ArrowLeft, ClipboardList, Users } from "lucide-react";
+import { ArrowLeft, ClipboardList, Users } from "lucide-react";
 import { PendingNoteDialog } from "@/components/PendingNoteDialog";
 import { ChatSearch } from "@/components/ChatSearch";
 import { PresenceBar } from "@/components/PresenceBar";
@@ -337,12 +337,6 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           <MediaGallery conversationId={conversationId} open={galleryOpen} onOpenChange={setGalleryOpen} triggerClassName="hidden sm:inline-flex" />
           {!conv.is_group && <GestaoChatCard phone={conv.customer_phone || conv.phone_key} conversationId={conv.id} />}
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
-          {!conv.is_group && (
-          <Button data-testid="open-contact-btn" variant="outline" onClick={() => setContactOpen(true)}
-            className={`hidden sm:inline-flex h-9 bg-transparent text-xs ${contact ? "border-white/[0.08]" : "border-emerald-500/40 text-emerald-300"}`}>
-            <BookUser className="h-3.5 w-3.5 mr-1.5" /> {contact ? "Cadastro" : "Cadastrar"}
-          </Button>
-          )}
           <Select value={conv.status} onValueChange={setStatus}>
             <SelectTrigger data-testid="status-select" className="h-9 w-[132px] sm:w-[160px] bg-[#111622] border-white/[0.08] text-xs">
               <SelectValue />
@@ -388,7 +382,6 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
                     <a href={waCallLink(conv.customer_phone)} target="_blank" rel="noopener noreferrer"><PhoneCall className="h-4 w-4 mr-2" /> Ligar pelo WhatsApp</a>
                   </DropdownMenuItem>
                 )}
-                {!conv.is_group && <DropdownMenuItem data-testid="more-contact" onClick={() => setContactOpen(true)}><BookUser className="h-4 w-4 mr-2" /> {contact ? "Cadastro" : "Cadastrar cliente"}</DropdownMenuItem>}
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger data-testid="more-assign"><UserPlus className="h-4 w-4 mr-2" /> {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="bg-[#111622] border-white/[0.08] text-slate-100">

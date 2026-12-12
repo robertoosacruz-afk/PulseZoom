@@ -10,6 +10,9 @@ import { ListManager } from "@/components/gestao/ListManager";
 const MANAGE = "__manage";
 const SUB_MONTHS = 12;
 
+// unchanged inputs since an edited sale was loaded: keep its saved installments
+export const planKey = (f, total) => [f.split, f.qty, f.prazo, f.first_due, f.splitMethod, total].join("|");
+
 export const isSplitMethod = (m) => ["prazo", "assinatura"].includes(methodCode(m));
 
 function MethodSelect({ value, onChange, methods, onManage, testId, small }) {
@@ -60,7 +63,7 @@ export function PaymentSection({ f, setF, subtotal, total, methods, onMethods })
   const [managing, setManaging] = useState(false);
   const subscription = f.split && methodCode(f.splitMethod) === "assinatura";
   useEffect(() => {
-    if (f.split) setF((x) => ({ ...x, plan: buildPlan({ total, qty: x.qty, prazo: x.prazo, firstDue: x.first_due, method: x.splitMethod, subscription }) }));
+    if (f.split) setF((x) => (x.keepPlan === planKey(x, total) ? x : { ...x, plan: buildPlan({ total, qty: x.qty, prazo: x.prazo, firstDue: x.first_due, method: x.splitMethod, subscription }) }));
   }, [f.split, f.qty, f.prazo, f.first_due, f.splitMethod, total, subscription]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // a % discount follows the products: recalculate when the subtotal changes
     if (f.discountPct) setF((x) => ({ ...x, discount: centsInput(Math.round((subtotal * (parseFloat(String(x.discountPct).replace(",", ".")) || 0)) / 100)) }));

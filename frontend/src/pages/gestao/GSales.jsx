@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Plus, Ban, Send } from "lucide-react";
+import { Plus, Ban, Send, Pencil, Trash2 } from "lucide-react";
 import { sendDoc } from "@/components/gestao/sendDoc";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -17,6 +17,16 @@ export default function GSales() {
   const [preset, setPreset] = useState(() => (params.get("cliente") ? { client_id: params.get("cliente"), items: [] } : null));
   useEffect(() => { if (params.get("nova")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [cancel, setCancel] = useState(null);
+  const [del, setDel] = useState(null);
+  const openEdit = async (s) => {
+    try { const r = await api.get(`/gestao/sales/${s.id}`); setPreset({ ...r.data, edit: true }); setOpen(true); }
+    catch (e) { toast.error(e.response?.data?.detail || "Não foi possível abrir a venda"); }
+  };
+  const doDelete = async () => {
+    try { await api.delete(`/gestao/sales/${del.id}`); toast("Venda excluída"); load(); }
+    catch (e) { toast.error(e.response?.data?.detail || "Não foi possível excluir"); }
+    setDel(null);
+  };
   const load = () => api.get("/gestao/sales", { params: { month } }).then((r) => setItems(r.data));
   useEffect(() => { load(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
   const doCancel = async () => {
@@ -40,10 +50,13 @@ export default function GSales() {
             <div className="text-right">
               <p data-testid={`gsale-total-${s.id}`} className="font-bold tabular-nums">{brl(s.total_cents)}</p>
               {s.status !== "cancelled" && <p data-testid={`gsale-profit-${s.id}`} title={s.cost_missing ? "Algum produto está sem preço de custo" : "Total menos o custo dos produtos"} className={`text-[11px] tabular-nums ${s.profit_cents >= 0 ? "text-emerald-300/90" : "text-rose-300"}`}>Lucro {brl(s.profit_cents)}{s.cost_missing ? " *" : ""}</p>}
-              {s.status === "cancelled" ? <p data-testid={`gsale-cancelled-${s.id}`} className="text-[10px] uppercase text-rose-300">Cancelada</p>
+              {s.status === "cancelled" ? <span className="inline-flex items-center gap-2.5"><p data-testid={`gsale-cancelled-${s.id}`} className="text-[10px] uppercase text-rose-300">Cancelada</p>
+                  <button type="button" data-testid={`gsale-delete-${s.id}`} onClick={() => setDel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Trash2 className="h-3 w-3" /> Excluir</button></span>
                 : <span className="inline-flex items-center gap-2.5 mt-0.5">
                   <button type="button" data-testid={`gsale-receipt-${s.id}`} onClick={() => sendDoc(`/gestao/sales/${s.id}/send-receipt`, "Recibo").then(load)} className="text-[11px] text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1"><Send className="h-3 w-3" /> {s.receipt_sent_at ? "Reenviar recibo" : "Recibo no WhatsApp"}</button>
-                  <button type="button" data-testid={`gsale-cancel-${s.id}`} onClick={() => setCancel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Ban className="h-3 w-3" /> Cancelar</button></span>}
+                  <button type="button" data-testid={`gsale-cancel-${s.id}`} onClick={() => setCancel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Ban className="h-3 w-3" /> Cancelar</button>
+                  <button type="button" data-testid={`gsale-edit-${s.id}`} onClick={() => openEdit(s)} className="text-[11px] text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"><Pencil className="h-3 w-3" /> Editar</button>
+                  <button type="button" data-testid={`gsale-delete-${s.id}`} onClick={() => setDel(s)} className="text-[11px] text-slate-500 hover:text-rose-400 inline-flex items-center gap-1"><Trash2 className="h-3 w-3" /> Excluir</button></span>}
             </div>
           </div>
         ))}
@@ -52,6 +65,8 @@ export default function GSales() {
       <SaleForm open={open} source={preset} onOpenChange={(o) => { setOpen(o); if (!o) setPreset(null); }} onSaved={load} />
       <Confirm open={!!cancel} onOpenChange={(o) => !o && setCancel(null)} title="Cancelar venda?" confirmLabel="Cancelar venda"
         description={`Venda de ${brl(cancel?.total_cents)} para ${cancel?.client_name}. As parcelas ainda não pagas saem do Financeiro.`} onConfirm={doCancel} />
+      <Confirm open={!!del} onOpenChange={(o) => !o && setDel(null)} title="Excluir venda?" confirmLabel="Excluir de vez"
+        description={`Venda de ${brl(del?.total_cents)} para ${del?.client_name}. A venda e todas as parcelas dela (pagas ou não) saem do sistema e do Financeiro. Não dá para desfazer.`} onConfirm={doDelete} />
     </GPage>
   );
 }

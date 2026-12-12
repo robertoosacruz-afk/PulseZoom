@@ -563,3 +563,12 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - POST /api/gestao/media/{id}/label grava o campo label.
   - A galeria tem busca pelo nome e um lápis para nomear cada mídia (Enter salva, Esc cancela).
   - O nome escolhido aparece no anexo.
+- 2026-12-12: Vendas — editar e excluir.
+  - PUT /api/gestao/sales/{id} regrava a venda e as parcelas; parcelas já pagas mantêm data, forma e caixa.
+  - DELETE /api/gestao/sales/{id} apaga a venda e as parcelas só dessa venda e reabre o orçamento de origem.
+  - GET /api/gestao/sales/{id} carrega a venda para edição; a edição reaproveita o SaleForm (planKey preserva as parcelas salvas).
+- 2026-12-12: ficha do cliente (Gestão) — Info.
+  - Novos campos: Tipo de cliente (P2P / IPTV / IPTV + P2P) e Possui ponto celular (Sim/Não), salvos em info.client_type e info.has_cell_point.
+  - Os dois aparecem também nos detalhes do cliente.
+  - Saiu do chat o botão/menu "Cadastro"; o aviso de completar contato de ligação continua.
+  - Na inicialização, uma cópia idempotente (copy_contact_types) traz para a ficha da Gestão os tipos já salvos no antigo cadastro do chat, pelo mesmo telefone e empresa.

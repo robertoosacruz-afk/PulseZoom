@@ -66,6 +66,16 @@ export function PlanTab({ plan, setPlan, lists, setLists }) {
   );
 }
 
+// tap again to clear the choice
+const Pills = ({ value, onChange, options, testId }) => (
+  <div className="flex flex-wrap gap-2">
+    {options.map(([v, text]) => (
+      <button key={text} type="button" data-testid={`${testId}-${text.replace(/\W+/g, "-").toLowerCase()}`} onClick={() => onChange(value === v ? null : v)}
+        className={`h-9 px-3 rounded-lg border text-sm transition-colors ${value === v ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-200" : "border-white/[0.08] text-slate-300 hover:border-white/20"}`}>{text}</button>
+    ))}
+  </div>
+);
+
 export function InfoTab({ info, setInfo, lists, setLists }) {
   const set = (k, v) => setInfo({ ...info, [k]: v });
   const inp = (k, extra = {}) => <Input data-testid={`gclient-${k}`} value={info[k] ?? ""} onChange={(e) => set(k, e.target.value)} className={fieldCls} {...extra} />;
@@ -79,6 +89,10 @@ export function InfoTab({ info, setInfo, lists, setLists }) {
       <F label="Vencimento do aplicativo" className="col-span-6 sm:col-span-3">{inp("app_due", { type: "date" })}</F>
       <F label="Mac" className="col-span-6 sm:col-span-3">{inp("mac", { placeholder: "00:00:00:00:00:00 (opcional)" })}</F>
       <F label="Device key ou OTP code" className="col-span-6 sm:col-span-3">{inp("device_key", { placeholder: "Opcional" })}</F>
+      <F label="Tipo de cliente" className="col-span-6 sm:col-span-4"><Pills testId="gclient-type" value={info.client_type} onChange={(v) => set("client_type", v)}
+        options={[["P2P", "P2P"], ["IPTV", "IPTV"], ["IPTV + P2P", "IPTV + P2P"]]} /></F>
+      <F label="Possui ponto celular?" className="col-span-6 sm:col-span-2"><Pills testId="gclient-cell" value={info.has_cell_point} onChange={(v) => set("has_cell_point", v)}
+        options={[[true, "Sim"], [false, "Não"]]} /></F>
       <F label="Data de cadastro" className="col-span-6 sm:col-span-2">{inp("signup_date", { type: "date" })}</F>
       <F label="Receber mensagens automáticas" className="col-span-6 sm:col-span-2">
         <label className="h-9 flex items-center gap-2 text-sm text-slate-300">
