@@ -1,3 +1,4 @@
+import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { MessageSquare, QrCode, Zap, BarChart2, Users, LogOut, Settings, BookUser, Server, PenLine, Link2, Download, GraduationCap, BookOpen, Building2, ImageIcon } from "lucide-react";
@@ -127,6 +128,7 @@ export default function AppShell({ children }) {
         <WaReconnectBanner />
         <OutageBanner />
         <div className="flex-1 min-h-0">{children}</div>
+        <OnboardingChecklist />
       </main>
     </div>
   );

@@ -76,8 +76,9 @@ try:
     f = mdb.files.find_one({"company_id": "company_1", "is_deleted": False})
     if f:
         check("B can't download A media", requests.get(f"{API}/media/{f['_id']}", headers=B).status_code == 404)
-    check("B no whatsapp start", requests.post(f"{API}/whatsapp/start", headers=B).status_code == 409)
-    check("B whatsapp unavailable", j(requests.get(f"{API}/whatsapp/connection", headers=B)).get("unavailable") is True)
+    ob_ = j(requests.get(f"{API}/onboarding", headers=B))
+    check("B onboarding shown", ob_.get("show") is True and len(ob_.get("steps", [])) == 5, ob_)
+    check("A onboarding hidden", j(requests.get(f"{API}/onboarding", headers=A)).get("show") is False)
     check("B not platform admin", requests.get(f"{API}/admin/companies", headers=B).status_code == 403)
     check("B not releases admin", requests.get(f"{API}/releases/admin/settings", headers=B).status_code in (403, 404))
     # cash register per company

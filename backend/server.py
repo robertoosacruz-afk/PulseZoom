@@ -62,7 +62,8 @@ from broadcasts import personalize, router as broadcasts_router, spacing, start_
 from io import BytesIO
 from PIL import Image
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command, enqueue_action
-from wa_bridge import bridge, set_state as set_wa_state
+import wa_bridge
+from wa_bridge import bridge_for, set_state as set_wa_state
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
@@ -248,7 +249,7 @@ COMPANY_SIGNATURE = "PulseZoom"
 
 
 def signed(user: dict, text: str) -> str:
-    company = branding.BRAND["name"] if branding.BRAND["custom"] else COMPANY_SIGNATURE
+    company = _company()
     sig = f"*{signature_name(user)} | {company}:*"
     return f"{sig}\n{text}" if text else sig
 
@@ -490,16 +491,33 @@ async def set_signature(body: SignatureBody, user=Depends(approved_user)):
     return await me_out(await db.users.find_one({"_id": user["_id"]}))
 
 
+# --------------------------- Primeiros passos (new subscribers) -------------
+@api.get("/onboarding")
+async def onboarding(user=Depends(approved_user)):
+    doc = await db.settings.find_one({"_id": "onboarding"}) or {}
+    conn = await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}
+    steps = [
+        {"key": "whatsapp", "label": "Conectar o WhatsApp da empresa", "to": "/conexao", "done": bool(conn.get("paired"))},
+        {"key": "team", "label": "Convidar a sua equipe", "to": "/equipe", "done": await db.users.count_documents({}) > 1},
+        {"key": "clients", "label": "Cadastrar ou importar seus clientes", "to": "/gestao/importar",
+         "done": bool(await db.gestao_clients.find_one({}, {"_id": 1}) or await db.contacts.find_one({}, {"_id": 1}))},
+        {"key": "replies", "label": "Criar respostas rápidas", "to": "/respostas", "done": bool(await db.quick_replies.find_one({}, {"_id": 1}))},
+        {"key": "settings", "label": "Ajustar saudação e horário de atendimento", "to": "/configuracoes",
+         "done": bool(await db.settings.find_one({"_id": "global"}, {"_id": 1}))},
+    ]
+    show = company_of(user) != DEFAULT_COMPANY and not doc.get("dismissed")
+    return {"show": show, "steps": steps}
+
+
+@api.post("/onboarding/dismiss")
+async def onboarding_dismiss(user=Depends(approved_user)):
+    await db.settings.update_one({"_id": "onboarding"}, {"$set": {"dismissed": True, "dismissed_at": now_iso()}}, upsert=True)
+    return {"ok": True}
+
+
 # --------------------------- WhatsApp Connection (real, via QR) --------------
-def _own_whatsapp_only(user: dict) -> None:
-    if company_of(user) != DEFAULT_COMPANY:
-        raise HTTPException(409, "A conexão do WhatsApp da sua empresa chega na próxima atualização.")
-
-
 @api.get("/whatsapp/connection")
 async def whatsapp_status(user=Depends(approved_user)):
-    if company_of(user) != DEFAULT_COMPANY:
-        return {"status": "disconnected", "paired": False, "qr_image": None, "unavailable": True}
     doc = await db.wa_connection.find_one({"_id": "singleton"}) or {"status": "disconnected"}
     doc.pop("_id", None)
     qr = doc.pop("qr_code", None)
@@ -526,15 +544,14 @@ async def whatsapp_status(user=Depends(approved_user)):
 
 @api.post("/whatsapp/start")
 async def whatsapp_start(user=Depends(approved_user)):
-    _own_whatsapp_only(user)
     await set_wa_state(status="connecting", qr_code=None)
-    await enqueue_command("start")  # executed by the replica that owns the WhatsApp client
+    await enqueue_command("start")  # executed by the replica that owns this company's WhatsApp client
+    bridge_for(company_of(user))
     return {"ok": True}
 
 
 @api.post("/whatsapp/logout")
 async def whatsapp_logout(user=Depends(approved_user)):
-    _own_whatsapp_only(user)
     await enqueue_command("logout")
     return {"ok": True}
 
@@ -890,8 +907,6 @@ async def start_conversation(body: ContactCardBody, user=Depends(approved_user))
 async def _open_chat(digits: str, name: str, user: dict) -> dict:
     jid = f"{digits}@s.whatsapp.net"
     pk = phone_key("+" + digits)
-    if company_of(user) != DEFAULT_COMPANY:
-        raise HTTPException(409, "O WhatsApp próprio da sua empresa ainda não está disponível.")
     conv = await db.conversations.find_one({"$or": [{"customer_jid": jid}, {"phone_key": pk, "is_group": {"$ne": True}}]})
     if conv:
         return {"id": conv["_id"], "created": False}
@@ -901,7 +916,7 @@ async def _open_chat(digits: str, name: str, user: dict) -> dict:
         "_id": conv_id, "customer_name": (saved or {}).get("name") or name or "+" + digits, "customer_phone": "+" + digits,
         "phone_key": pk, "customer_jid": jid, "jid_unverified": True, "customer_avatar": None, "is_group": False,
         "status": "in_progress", "assigned_to": str(user["_id"]), "assigned_to_name": user.get("name") or user.get("email"),
-        "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(), "company_id": DEFAULT_COMPANY,
+        "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
     })
     await notify(conv_id)
     return {"id": conv_id, "created": True}
@@ -1333,7 +1348,7 @@ async def get_media(file_id: str, request: Request, user=Depends(approved_user))
 async def refresh_avatar(conv_id: str, user=Depends(approved_user)):
     """Opening a chat refreshes the customer's WhatsApp photo in the background (at most once a day)."""
     await get_conv_or_404(conv_id)
-    asyncio.create_task(bridge.refresh_avatar(conv_id))
+    asyncio.create_task(bridge_for().refresh_avatar(conv_id))
     return {"ok": True}
 
 
@@ -1474,7 +1489,6 @@ async def remove_tag(conv_id: str, tag: str, user=Depends(approved_user)):
 
 @api.post("/conversations/simulate")
 async def simulate_incoming(body: SimulateBody, user=Depends(approved_user)):
-    _own_whatsapp_only(user)
     """Test helper: inject a customer message as if it came from WhatsApp (runs the same automations)."""
     if body.conversation_id:
         conv = await get_conv_or_404(body.conversation_id)
@@ -2070,7 +2084,7 @@ async def init_storage_bg():
 
 async def autostart_whatsapp():
     # the watchdog restores the session from storage if needed, reconnects and keeps backups fresh
-    bridge.start_watchdog()
+    await wa_bridge.start_all()  # runs forever: Empresa 1 plus every active company with a WhatsApp
 
 
 @app.on_event("startup")
@@ -2135,7 +2149,7 @@ async def live_events(request: Request, since: Optional[float] = None, user=Depe
 
 @app.on_event("shutdown")
 async def shutdown():
-    await bridge.shutdown()
+    await wa_bridge.shutdown_all()
     client.close()
 
 
@@ -2390,19 +2404,28 @@ async def gestao_remind_all(user=Depends(approved_user)):
 
 
 async def _cron_gestao_reminders() -> None:
-    """Runs every 15 min: each reminder kind fires once a day, at or after the time chosen for it."""
-    from gestao_plan import provision_plan_charges
-    companies = [DEFAULT_COMPANY] + [c["_id"] for c in await db.companies.find({"status": {"$in": list(ACTIVE_COMPANY)}}, {"_id": 1}).to_list(5000)]
-    for cid in dict.fromkeys(companies):  # each company's subscriptions and plan charges, with its own data
-        token = CURRENT_COMPANY.set(cid)
+    """Runs every 15 min, company by company: provisions charges, and each reminder kind fires once a day at its chosen time."""
+    try:
+        await saas.send_trial_notices()
+    except Exception:
+        log.exception("trial notices")
+    companies = [DEFAULT_COMPANY] + [c["_id"] for c in await db.companies.find({"status": {"$in": list(ACTIVE_COMPANY)}}, {"_id": 1, "company": 1}).to_list(5000)]
+    names = {c["_id"]: c.get("company") for c in await db.companies.find({"_id": {"$in": companies}}, {"company": 1}).to_list(5000)}
+    for cid in dict.fromkeys(companies):
+        token, ntoken = CURRENT_COMPANY.set(cid), COMPANY_NAME.set(None if cid == DEFAULT_COMPANY else names.get(cid))
         try:
-            await gestao.provision_subscriptions()
-            await provision_plan_charges()
+            await _company_gestao_cron()
         except Exception:
-            log.exception("gestao provisioning %s", cid)
+            log.exception("gestao cron %s", cid)
         finally:
             CURRENT_COMPANY.reset(token)
-    CURRENT_COMPANY.set(DEFAULT_COMPANY)  # WhatsApp reminders: only Empresa 1 has a number until Fase 3
+            COMPANY_NAME.reset(ntoken)
+
+
+async def _company_gestao_cron() -> None:
+    from gestao_plan import provision_plan_charges
+    await gestao.provision_subscriptions()
+    await provision_plan_charges()
     rem = await get_gsettings()
     now = datetime.now(gestao.TZ).strftime("%H:%M")
     t = gestao.today()

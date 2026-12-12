@@ -17,10 +17,9 @@ DEFAULT_COMPANY = "company_1"
 # set per request by approved_user; None in background jobs (they work across companies)
 CURRENT_COMPANY: ContextVar[str | None] = ContextVar("current_company", default=None)
 # platform-wide collections, never limited to a company
-GLOBAL = {"companies", "mp_events", "installs", "install_codes", "releases", "release_notes", "wa_lease", "wa_connection", "wa_outbox",
-          "wa_commands", "sessions", "login_attempts", "events", "upload_chunks", "cron_runs"}
+GLOBAL = {"companies", "mp_events", "installs", "install_codes", "releases", "release_notes", "sessions", "login_attempts", "events", "upload_chunks", "cron_runs"}
 # documents with fixed ids ("global", "gestao"...): other companies get "<company>:<id>"
-KEYED = {"settings", "counters"}
+KEYED = {"settings", "counters", "wa_connection", "wa_lease"}  # wa_*: one number per company
 
 
 class _Scoped:

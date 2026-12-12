@@ -29,7 +29,7 @@ from neonize.utils.enum import MediaType
 
 from automation import Inbound, apply_remote_change, apply_remote_reaction, save_caller_contact, get_settings, ingest_customer_message, store_system_message, release_outage_claim
 from contacts import import_entries
-from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, now_iso, phone_key, retire_conversation
+from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, now_iso, phone_key, raw_db, retire_conversation
 from realtime import notify
 from storage import APP_NAME, _put, open_stream, save_file
 
@@ -51,13 +51,18 @@ DELIVERY_ORDER = ["queued", "sent", "delivered", "read"]
 RECEIPT_STATES = {Receipt.DELIVERED: "delivered", Receipt.READ: "read", Receipt.PLAYED: "read"}
 
 
-def _snapshot_sqlite() -> str:
+def session_path(cid: str) -> str:
+    """Empresa 1 keeps its original session file; every other company has its own next to it."""
+    return SESSION_PATH if cid == DEFAULT_COMPANY else str(Path(SESSION_PATH).parent / f"wa-{cid}.db")
+
+
+def _snapshot_sqlite(path: str) -> str:
     """Consistent copy of the live sqlite session (safe while whatsmeow is writing)."""
-    dest = SESSION_PATH + ".snapshot"
+    dest = path + ".snapshot"
     if os.path.exists(dest):
         os.remove(dest)
     try:
-        src, dst = sqlite3.connect(f"file:{SESSION_PATH}?mode=ro", uri=True), sqlite3.connect(dest)
+        src, dst = sqlite3.connect(f"file:{path}?mode=ro", uri=True), sqlite3.connect(dest)
         try:
             src.backup(dst)
         finally:
@@ -65,7 +70,7 @@ def _snapshot_sqlite() -> str:
             src.close()
     except sqlite3.Error as e:
         log.warning("sqlite online backup failed (%s); copying the file", e)
-        shutil.copyfile(SESSION_PATH, dest)
+        shutil.copyfile(path, dest)
     return dest
 
 
@@ -122,7 +127,12 @@ def _edited(kind: str | None, text: str) -> Message:
 
 
 class WhatsAppBridge:
-    def __init__(self):
+    """One WhatsApp number per company: its own session file, lease, connection state, outbox and commands
+    (all of them limited to the company by the scoped db, because every loop and event runs with CURRENT_COMPANY=cid)."""
+
+    def __init__(self, cid: str = DEFAULT_COMPANY):
+        self.cid = cid
+        self.session = session_path(cid)
         self.client: NewAClient | None = None
         self.connected = False
         self._backup_lock = asyncio.Lock()
@@ -145,13 +155,13 @@ class WhatsAppBridge:
         return f"{APP_NAME}/wa-session/{install_id}.db"
 
     async def backup_session(self, force: bool = False) -> None:
-        if not os.path.exists(SESSION_PATH):
+        if not os.path.exists(self.session):
             return
         async with self._backup_lock:
-            mtime = os.path.getmtime(SESSION_PATH)
+            mtime = os.path.getmtime(self.session)
             if not force and mtime <= self._last_backup_mtime:
                 return
-            snap = await asyncio.to_thread(_snapshot_sqlite)
+            snap = await asyncio.to_thread(_snapshot_sqlite, self.session)
             try:
                 with open(snap, "rb") as fh:
                     res = await asyncio.to_thread(_put, await self._backup_object(), fh, "application/octet-stream")
@@ -163,30 +173,46 @@ class WhatsAppBridge:
 
     async def restore_session(self) -> bool:
         """Downloads the saved session if the local file is gone (redeploy/restart)."""
-        if os.path.exists(SESSION_PATH):
+        if os.path.exists(self.session):
             return True
         state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
         if not (state.get("paired") and state.get("backup_path")):
             return False
-        Path(SESSION_PATH).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.session).parent.mkdir(parents=True, exist_ok=True)
         resp = await asyncio.to_thread(open_stream, state["backup_path"])
-        tmp = SESSION_PATH + ".restore"
+        tmp = self.session + ".restore"
         try:
             await asyncio.to_thread(_write_stream, resp, tmp)
-            os.replace(tmp, SESSION_PATH)
+            os.replace(tmp, self.session)
         finally:
             resp.close()
             if os.path.exists(tmp):
                 os.remove(tmp)
-        self._last_backup_mtime = os.path.getmtime(SESSION_PATH)
+        self._last_backup_mtime = os.path.getmtime(self.session)
         log.info("WhatsApp session restored from storage")
         return True
 
     def start_watchdog(self) -> None:
         if not self._watchdog or self._watchdog.done():
-            self._lease_task = asyncio.create_task(self._lease_loop())
-            self._watchdog = asyncio.create_task(self._watchdog_loop())
-            self._outbox_task = asyncio.create_task(self._outbox_loop())
+            self._lease_task = asyncio.create_task(self._in_company(self._lease_loop))
+            self._watchdog = asyncio.create_task(self._in_company(self._watchdog_loop))
+            self._outbox_task = asyncio.create_task(self._in_company(self._outbox_loop))
+
+    async def _in_company(self, fn, *a):
+        CURRENT_COMPANY.set(self.cid)  # this task's own context: every query below belongs to this company
+        return await fn(*a)
+
+    def _h(self, fn):
+        async def handler(c, ev):
+            CURRENT_COMPANY.set(self.cid)
+            return await fn(c, ev)
+        return handler
+
+    async def _company_active(self) -> bool:
+        if self.cid == DEFAULT_COMPANY:
+            return True
+        c = await raw_db.companies.find_one({"_id": self.cid}, {"status": 1})
+        return bool(c) and c.get("status") in ("trial", "active")
 
     def _holds_lease(self) -> bool:
         return self._lease_at is not None and \
@@ -239,6 +265,12 @@ class WhatsAppBridge:
         while True:
             try:
                 owner = self._holds_lease()
+                if owner and not await self._company_active():  # suspended subscriber: number stays paired but offline
+                    if self.client:
+                        log.info("company %s is not active, disconnecting its WhatsApp", self.cid)
+                        await self.stop()
+                    await asyncio.sleep(WATCHDOG_TICK * 3)
+                    continue
                 if not owner:
                     if self.is_owner or self.client:
                         log.info("lost WhatsApp ownership, stopping local client")
@@ -248,8 +280,8 @@ class WhatsAppBridge:
                     if not self.is_owner:
                         self.is_owner = True
                         log.info("this replica now owns the WhatsApp connection")
-                        if os.path.exists(SESSION_PATH) and not self.client:
-                            os.remove(SESSION_PATH)  # always start from the latest shared backup
+                        if os.path.exists(self.session) and not self.client:
+                            os.remove(self.session)  # always start from the latest shared backup
                     await self._run_commands()
                     await self._expire_outbox()
                     state = await db.wa_connection.find_one({"_id": "singleton"}) or {}
@@ -486,17 +518,18 @@ class WhatsAppBridge:
     async def start(self) -> None:
         if self.client:
             return
-        Path(SESSION_PATH).parent.mkdir(parents=True, exist_ok=True)
-        c = NewAClient(SESSION_PATH, uuid="zapflow")
-        c.event.qr(self._on_qr)
-        c.event(ConnectedEv)(self._on_connected)
-        c.event(PairStatusEv)(self._on_paired)
-        c.event(LoggedOutEv)(self._on_logged_out)
-        c.event(DisconnectedEv)(self._on_disconnected)
-        c.event(StreamReplacedEv)(self._on_disconnected)
-        c.event(MessageEv)(self._on_message)
-        c.event(CallOfferEv)(self._on_call)
-        c.event(ReceiptEv)(self._on_receipt)
+        Path(self.session).parent.mkdir(parents=True, exist_ok=True)
+        c = NewAClient(self.session, uuid="zapflow" if self.cid == DEFAULT_COMPANY else f"zapflow-{self.cid}")
+        h = self._h
+        c.event.qr(h(self._on_qr))
+        c.event(ConnectedEv)(h(self._on_connected))
+        c.event(PairStatusEv)(h(self._on_paired))
+        c.event(LoggedOutEv)(h(self._on_logged_out))
+        c.event(DisconnectedEv)(h(self._on_disconnected))
+        c.event(StreamReplacedEv)(h(self._on_disconnected))
+        c.event(MessageEv)(h(self._on_message))
+        c.event(CallOfferEv)(h(self._on_call))
+        c.event(ReceiptEv)(h(self._on_receipt))
         self.client = c
         await set_state(status="connecting", qr_code=None, socket_pod=POD_ID, socket_seen_at=now_iso())
         await c.connect()
@@ -531,8 +564,8 @@ class WhatsAppBridge:
                     pass
             # socket is down: let the next owner connect without waiting for SOCKET_STALE
             await db.wa_connection.update_one({"_id": "singleton", "socket_pod": POD_ID}, {"$set": {"socket_pod": None}})
-        if logout and os.path.exists(SESSION_PATH):
-            os.remove(SESSION_PATH)
+        if logout and os.path.exists(self.session):
+            os.remove(self.session)
         if logout:  # storage has no delete: overwrite the remote copy so no stale session remains
             try:
                 await asyncio.to_thread(_put, await self._backup_object(), b"", "application/octet-stream")
@@ -657,7 +690,6 @@ class WhatsAppBridge:
         return msg
 
     async def _on_message(self, c, ev: MessageEv) -> None:
-        CURRENT_COMPANY.set(DEFAULT_COMPANY)  # this number belongs to Empresa 1 (one number per company in Fase 3)
         if ev.Info.MessageSource.Chat.Server in ("broadcast", "newsletter"):
             return
         try:
@@ -752,7 +784,6 @@ class WhatsAppBridge:
         await notify(conv_id, "update")
 
     async def _on_call(self, c, ev: CallOfferEv) -> None:
-        CURRENT_COMPANY.set(DEFAULT_COMPANY)  # this number belongs to Empresa 1 (one number per company in Fase 3)
         """Every call opens/updates the customer's chat and saves the number in Clientes; rejected if blocking is on."""
         settings = await get_settings()
         block = settings["calls"].get("block")
@@ -787,7 +818,6 @@ class WhatsAppBridge:
         return bool(wa_id)
 
     async def _on_receipt(self, c, ev: ReceiptEv) -> None:
-        CURRENT_COMPANY.set(DEFAULT_COMPANY)  # this number belongs to Empresa 1 (one number per company in Fase 3)
         """Delivered / read receipts turn the ticks of messages we sent."""
         state = RECEIPT_STATES.get(ev.Type)
         if not state or not ev.MessageIDs:
@@ -862,4 +892,38 @@ class WhatsAppBridge:
         return await self._send(jid, msg, job)
 
 
-bridge = WhatsAppBridge()
+bridges: dict[str, WhatsAppBridge] = {}
+
+
+def bridge_for(cid: str | None = None) -> WhatsAppBridge:
+    """The company's bridge on this replica, created and started on first use (the lease decides which replica connects)."""
+    cid = cid or CURRENT_COMPANY.get() or DEFAULT_COMPANY
+    b = bridges.get(cid)
+    if not b:
+        b = bridges[cid] = WhatsAppBridge(cid)
+        b.start_watchdog()
+    return b
+
+
+bridge: WhatsAppBridge | None = None  # Empresa 1's bridge, set by start_all
+
+
+async def start_all() -> None:
+    """Startup + every minute: run a bridge for Empresa 1 and for each active company that has a WhatsApp state."""
+    global bridge
+    bridge = bridge_for(DEFAULT_COMPANY)
+    while True:
+        try:
+            active = {c["_id"] async for c in raw_db.companies.find({"status": {"$in": ["trial", "active"]}}, {"_id": 1})}
+            async for d in raw_db.wa_connection.find({"company_id": {"$in": list(active)}}, {"company_id": 1}):
+                bridge_for(d["company_id"])
+            async for d in raw_db.wa_commands.find({"company_id": {"$in": list(active)}, "status": "queued"}, {"company_id": 1}):
+                bridge_for(d["company_id"])
+        except Exception:
+            log.exception("WhatsApp bridges discovery")
+        await asyncio.sleep(60)
+
+
+async def shutdown_all() -> None:
+    for b in list(bridges.values()):
+        await b.shutdown()

@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import time
+from html import escape
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -242,3 +243,47 @@ def admin_router(admin_user) -> APIRouter:
         return _company_out(await db.companies.find_one({"_id": cid}))
 
     return r
+
+
+def _trial_email(c: dict, front: str) -> str:
+    end = datetime.fromisoformat(c["trial_ends_at"]).astimezone(timezone(timedelta(hours=-3))).strftime("%d/%m/%Y")
+    link = f"{front}/assinatura?empresa={escape(c['_id'])}"
+    price = f"{PRICE:.2f}".replace(".", ",")
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f8;padding:24px 0">'
+        '<tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" '
+        'style="background:#ffffff;border-radius:12px;font-family:Arial,sans-serif;color:#1f2933">'
+        '<tr><td style="padding:28px 32px">'
+        f'<p style="margin:0 0 12px;font-size:18px;font-weight:bold">Olá, {escape(c.get("owner_name") or "")}!</p>'
+        f'<p style="margin:0 0 12px;font-size:15px;line-height:22px">O teste grátis do Pulse Zoom da <strong>{escape(c.get("company") or "")}</strong> '
+        f'termina em <strong>{end}</strong>, daqui a 3 dias.</p>'
+        f'<p style="margin:0 0 12px;font-size:15px;line-height:22px">Depois disso, a assinatura de R$ {price}'
+        ' por mês é cobrada automaticamente no cartão que você cadastrou no Mercado Pago. Não precisa fazer nada para continuar usando.</p>'
+        '<p style="margin:0 0 20px;font-size:15px;line-height:22px">Se quiser conferir a assinatura ou trocar o cartão, use o botão abaixo.</p>'
+        f'<a href="{link}" style="display:inline-block;background:#10b981;color:#06281d;text-decoration:none;font-weight:bold;'
+        'padding:12px 22px;border-radius:8px;font-size:15px">Ver minha assinatura</a>'
+        '<p style="margin:24px 0 0;font-size:12px;color:#7b8794">Enviado por Pulse Zoom. Nunca pedimos sua senha ou os dados do cartão por e-mail. '
+        'Dúvidas? É só responder este e-mail.</p>'
+        '</td></tr></table></td></tr></table>')
+
+
+async def send_trial_notices() -> int:
+    """Once per company: e-mail the owner 3 days before the free trial ends (run by the 15-min cron)."""
+    from emailer import send_email
+    now = datetime.now(timezone.utc)
+    front = os.environ["FRONTEND_URL"].rstrip("/")
+    sent = 0
+    q = {"status": "trial", "trial_notice_at": None,
+         "trial_ends_at": {"$gt": now.isoformat(), "$lte": (now + timedelta(days=3)).isoformat()}}
+    for c in await db.companies.find(q).to_list(500):
+        # claimed first so two replicas never send it twice
+        if not (await db.companies.update_one({"_id": c["_id"], "trial_notice_at": None}, {"$set": {"trial_notice_at": now_iso()}})).modified_count:
+            continue
+        try:
+            await send_email(to=[c["email"]], subject="Seu teste grátis do Pulse Zoom termina em 3 dias",
+                             html=_trial_email(c, front), idempotency_key=f"trial-ending-{c['_id']}")
+            sent += 1
+        except Exception:
+            log.exception("trial notice %s", c["_id"])
+            await db.companies.update_one({"_id": c["_id"]}, {"$set": {"trial_notice_at": None}})  # next run tries again
+    return sent

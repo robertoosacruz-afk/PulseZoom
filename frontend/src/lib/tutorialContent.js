@@ -200,6 +200,8 @@ export const CHAPTERS = [
         "Divulgue o link de venda (pulsezoom.online/assinar): a empresa se cadastra e cadastra o pagamento no Mercado Pago — R$ 50/mês com 15 dias grátis.",
         "Em \"Empresas assinantes\" (só administrador) você vê quem está em teste, ativa, aguardando ou suspensa, e a receita mensal prevista.",
         "Botões: atualizar com o Mercado Pago, suspender/reativar o acesso e cancelar a assinatura (definitivo).",
+        "Cada empresa assinante conecta o próprio WhatsApp em Conexão (QR Code), tem a própria Gestão, clientes e equipe, e vê uma lista de Primeiros passos no primeiro acesso.",
+        "Três dias antes do fim do teste grátis, o dono da empresa recebe um e-mail avisando da cobrança.",
         "Botão de copiar em cada empresa: envia ao cliente o link da página \"Minha assinatura\", onde ele vê o status e atualiza o cartão no Mercado Pago.",
         "Coloque seu número em \"Avisos no WhatsApp\": você recebe uma mensagem quando uma empresa nova assina, quando um pagamento é recusado e quando uma assinatura é suspensa.",
       ] },
