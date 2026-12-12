@@ -66,8 +66,8 @@ export default function GFinance() {
   return (
     <GPage testId="gfinance-page" title="Financeiro" subtitle="Contas a receber das vendas a prazo.">
       <div className="grid grid-cols-2 gap-3">
-        <Stat testId="gfin-open-total" label={`Em aberto (${sum?.open_count ?? 0})`} value={brl(sum?.open_cents)} tone="text-amber-300" />
-        <Stat testId="gfin-received-month" label="Recebido no mês" value={brl(sum?.received_month_cents)} tone="text-emerald-300" />
+        <Stat testId="gfin-open-total" label={sum ? `Em aberto (${sum.open_count})` : "Em aberto"} value={sum ? brl(sum.open_cents) : "…"} tone="text-amber-300" />
+        <Stat testId="gfin-received-month" label="Recebido no mês" value={sum ? brl(sum.received_month_cents) : "…"} tone="text-emerald-300" />
       </div>
       <div className="mt-3"><PlanProfit /></div>
       <div className="mt-3"><ReminderSettings onRun={load} /></div>
