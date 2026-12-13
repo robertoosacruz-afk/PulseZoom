@@ -14,7 +14,7 @@ import { BrandCard } from "@/components/BrandCard";
 import { CompanyLogoCard } from "@/components/CompanyLogoCard";
 import { VersionCard } from "@/components/VersionCard";
 import { OutageReport } from "@/components/OutageReport";
-import { GreetingCard, WaitAlertCard, GoalsCard } from "@/components/AttendSpeedCards";
+import { GreetingCard, PixReplyCard, WaitAlertCard, GoalsCard } from "@/components/AttendSpeedCards";
 import { useAuth } from "@/context/AuthContext";
 
 const DAY_NAMES = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
@@ -195,6 +195,7 @@ export default function Settings() {
 
   const save = async () => {
     if (s.greeting.enabled && !s.greeting.message.trim()) return toast.error("Escreva a mensagem da saudação.");
+    if (s.pix_reply.enabled && (!s.pix_reply.quick_reply_id || !s.pix_reply.keywords.trim())) return toast.error("Escolha a resposta rápida do PIX e as palavras que disparam.");
     if (!s.business_hours.message.trim() || !s.calls.message.trim() || !s.outage.message.trim() || !s.outage.back_message.trim()) return toast.error("As mensagens automáticas não podem ficar vazias.");
     if (s.business_hours.days.some((d) => d.open && d.start >= d.end)) return toast.error("O horário de início precisa ser antes do fim.");
     setSaving(true);
@@ -234,6 +235,7 @@ export default function Settings() {
         <div className="mt-8 space-y-6">
           <OutageCard value={s.outage} onChange={(outage) => setS({ ...s, outage })} onToggle={toggleOutage} onPersist={persistOutage} />
           <GreetingCard value={s.greeting} onChange={(greeting) => setS({ ...s, greeting })} />
+          <PixReplyCard value={s.pix_reply} onChange={(pix_reply) => setS({ ...s, pix_reply })} />
           <WaitAlertCard value={s.wait_alert} onChange={(wait_alert) => setS({ ...s, wait_alert })} />
           <GoalsCard value={s.goals} limit={s.wait_alert.minutes} onChange={(goals) => setS({ ...s, goals })} />
           <DistributionCard value={s.distribution} onChange={(distribution) => setS({ ...s, distribution })} />

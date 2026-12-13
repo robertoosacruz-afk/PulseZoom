@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { brl, toCents, centsInput, fieldCls, todayISO, methodCode, addMonths } from "@/components/gestao/shared";
+import { ClientSearchField } from "@/components/gestao/ClientSearchField";
 import { PaymentSection, planKey } from "@/components/gestao/PaymentSection";
 
 const START = () => ({ client_id: "", items: [], discount: "", discountPct: "", method: "PIX", split: false, splitMethod: "Parcelamento", qty: 2, prazo: 30,
@@ -101,7 +102,8 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
         <DialogHeader><DialogTitle>{isQuote ? (source?.id ? `Editar orçamento nº ${source.number}` : "Novo orçamento") : source?.edit ? "Editar venda" : source?.quote ? `Venda do orçamento nº ${source.number}` : "Nova venda"}</DialogTitle></DialogHeader>
         <div className="space-y-4">
           <div className="grid sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2"><Label className="text-xs text-slate-400">Cliente *</Label><div className="mt-1"><Pick testId="gsale-client" value={f.client_id} onChange={(client_id) => setF({ ...f, client_id })} items={clients} placeholder={clients.length ? "Escolha o cliente" : "Cadastre um cliente antes"} label={(c) => c.name} /></div></div>
+            <div className="sm:col-span-2"><Label className="text-xs text-slate-400">Cliente *</Label><div className="mt-1"><ClientSearchField testId="gsale-client" strict value={clients.find((c) => c.id === f.client_id)?.name || (f.client_id && source?.client_name) || ""}
+              onPick={(c) => setF({ ...f, client_id: c?.id || "" })} placeholder={clients.length ? "Digite o nome do cliente…" : "Cadastre um cliente antes"} /></div></div>
             {isQuote ? <div><Label className="text-xs text-slate-400">Válido até</Label><Input data-testid="gquote-valid" type="date" value={f.valid_until} onChange={(e) => setF({ ...f, valid_until: e.target.value })} className={`${fieldCls} mt-1`} /></div>
               : <div><Label className="text-xs text-slate-400">Data da venda</Label><Input data-testid="gsale-date" type="date" value={f.sale_date} onChange={(e) => setF({ ...f, sale_date: e.target.value })} className={`${fieldCls} mt-1`} /></div>}
           </div>

@@ -13,6 +13,7 @@ from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso, phone_ke
 from realtime import notify
 
 AUTO_REPLY_COOLDOWN = timedelta(hours=12)
+PIX_COOLDOWN = timedelta(minutes=30)
 _rng = secrets.SystemRandom()
 
 DEFAULT_SETTINGS = {
@@ -36,6 +37,7 @@ DEFAULT_SETTINGS = {
         ],
     },
     "greeting": {"enabled": False, "message": "Oi! Já vamos te atender."},
+    "pix_reply": {"enabled": False, "quick_reply_id": None, "keywords": "pix"},
     "wait_alert": {"enabled": True, "minutes": 5},
     "goals": {"fast": {"enabled": True, "pct": 90}, "avg": {"enabled": True, "minutes": 5}, "count": {"enabled": True, "n": 30}},
     "calls": {
@@ -280,9 +282,37 @@ async def _outage_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | N
     return out["message"]
 
 
+def _fold(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+def asks_pix(text: str, keywords: str) -> bool:
+    words = [w for w in (_fold(k).strip() for k in (keywords or "").split(",")) if w]
+    t = _fold(text)
+    return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t) for w in words)
+
+
+async def _pix_reply_for(conv: dict, msg: Inbound, settings: dict) -> str | None:
+    """Customer asks for the Pix: send the chosen quick reply's text (at most once every 30 min per chat)."""
+    p = settings.get("pix_reply") or {}
+    if not (msg.allow_auto_reply and p.get("enabled") and p.get("quick_reply_id") and asks_pix(msg.text, p.get("keywords"))):
+        return None
+    q = await db.quick_replies.find_one({"_id": p["quick_reply_id"]}, {"content": 1})
+    if not (q and (q.get("content") or "").strip()):
+        return None
+    since = (datetime.now(timezone.utc) - PIX_COOLDOWN).isoformat()
+    res = await db.conversations.update_one({"_id": conv["_id"], "$or": [{"last_pix_reply_at": {"$exists": False}}, {"last_pix_reply_at": {"$lt": since}}]},
+                                            {"$set": {"last_pix_reply_at": now_iso()}})
+    return q["content"].strip() if res.modified_count else None
+
+
 async def _auto_reply_for(conv: dict, msg: Inbound, settings: dict, greet: bool = False) -> str | None:
     if settings["outage"].get("enabled"):
         return await _outage_reply_for(conv, msg, settings)
+    pix = await _pix_reply_for(conv, msg, settings)
+    if pix:
+        return pix
     bh = settings["business_hours"]
     if not (msg.allow_auto_reply and bh.get("enabled") and not is_open_now(bh)):
         g = settings["greeting"]  # instant "we'll be right with you" on a fresh contact, during opening hours

@@ -1661,6 +1661,12 @@ class GreetingSettings(BaseModel):
     message: str = Field("Oi! Já vamos te atender.", max_length=1000)
 
 
+class PixReplySettings(BaseModel):
+    enabled: bool = False
+    quick_reply_id: Optional[str] = None
+    keywords: str = Field("pix", max_length=300)
+
+
 class WaitAlertSettings(BaseModel):
     enabled: bool = True
     minutes: int = Field(5, ge=1, le=240)
@@ -1690,6 +1696,7 @@ class GoalSettings(BaseModel):
 class SettingsIn(BaseModel):
     goals: GoalSettings = Field(default_factory=GoalSettings)
     greeting: GreetingSettings = Field(default_factory=GreetingSettings)
+    pix_reply: PixReplySettings = Field(default_factory=PixReplySettings)
     wait_alert: WaitAlertSettings = Field(default_factory=WaitAlertSettings)
     distribution: DistributionSettings
     business_hours: BusinessHours

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
 from core import db, new_id, now_iso, phone_key
+from realtime import notify
 from outbox import enqueue_command
 
 router = APIRouter(prefix="/contacts")
@@ -82,6 +83,31 @@ async def _link_conversation(conversation_id: str | None, body: ContactIn, k: st
     q = {"_id": conversation_id, "is_group": {"$ne": True}}
     await db.conversations.update_one(q, {"$set": {"customer_name": body.name}})
     await db.conversations.update_one({**q, "customer_phone": {"$in": [None, ""]}}, {"$set": {"customer_phone": body.phone, "phone_key": k}})
+
+
+class RenameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+@router.put("/rename-chat/{conversation_id}")
+async def rename_chat(conversation_id: str, body: RenameIn):
+    """Edit only the name from the chat header: the contact (created if missing) and every chat of that number."""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "Escreva o nome")
+    conv = await db.conversations.find_one({"_id": conversation_id}, {"phone_key": 1, "customer_phone": 1, "is_group": 1})
+    if not conv:
+        raise HTTPException(404, "Conversa não encontrada")
+    k = conv.get("phone_key")
+    if k and not conv.get("is_group"):
+        res = await db.contacts.update_one({"phone_key": k}, {"$set": {"name": name, "reviewed": True, "updated_at": now_iso()}})
+        if not res.matched_count:
+            doc = ContactIn(name=name, phone=conv.get("customer_phone") or k).model_dump()
+            await db.contacts.insert_one({"_id": new_id(), **doc, "phone_key": k, "source": "chat", "created_at": now_iso(), "updated_at": now_iso()})
+        await sync_conversation_names({k: name})
+    await db.conversations.update_one({"_id": conversation_id}, {"$set": {"customer_name": name}})
+    await notify(conversation_id, "contact")
+    return {"name": name}
 
 
 @router.post("")

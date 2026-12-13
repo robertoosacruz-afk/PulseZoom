@@ -607,3 +607,11 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Cada cartão abre /gestao/clientes?venc=<grupo> com a lista já filtrada e o botão "Cobrar pelo WhatsApp".
   - Novos filtros de vencimento: active, yesterday, tomorrow e in2 (lista e cobrança em massa).
   - Os totais da lista conferem com os do painel.
+- 2026-12-13: PIX automático, nome no chat, busca na venda e abas no Financeiro.
+  - PIX automático: settings.pix_reply {enabled, quick_reply_id, keywords}.
+    - Quando a mensagem do cliente tem uma das palavras (sem diferença de acento ou maiúscula, palavra inteira), envia o texto da resposta rápida escolhida.
+    - No máximo 1 vez a cada 30 min por conversa (last_pix_reply_at); tem prioridade sobre saudação e horário, mas não sobre o aviso de instabilidade.
+    - Configuração no card "PIX automático" em Configurações.
+  - Nome no chat: tocar no nome do cabeçalho permite editar só o nome (PUT /api/contacts/rename-chat/{conv}); o contato é criado se não existir e todas as conversas do número são atualizadas.
+  - Nova venda: o cliente é escolhido por busca pelo nome (ClientSearchField em modo strict).
+  - Financeiro em abas: Resumo (em aberto, recebido e Vencimentos), Lucro por plano, Lembretes automáticos e Contas (filtros e lista); a última aba aberta fica salva.

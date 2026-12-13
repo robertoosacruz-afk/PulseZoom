@@ -1,3 +1,4 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PlanProfit } from "@/components/gestao/PlanProfit";
 import { DueOverview } from "@/components/gestao/DueOverview";
 import { useEffect, useState } from "react";
@@ -11,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls, methodCode } from "@/components/gestao/shared";
+const TABS = [["resumo", "Resumo"], ["lucro", "Lucro por plano"], ["lembretes", "Lembretes automáticos"], ["contas", "Contas"]];
 
 const FILTERS = [["open", "Todas em aberto"], ["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
 
@@ -58,6 +60,7 @@ export default function GFinance() {
   const [items, setItems] = useState([]);
   const [sum, setSum] = useState(null);
   const [pay, setPay] = useState(null);
+  const [tab, setTab] = useState(() => localStorage.getItem("gfin-tab") || "resumo");
   const load = () => {
     api.get("/gestao/receivables", { params: { filter } }).then((r) => setItems(r.data));
     api.get("/gestao/summary").then((r) => setSum(r.data));
@@ -66,14 +69,21 @@ export default function GFinance() {
   const t = todayISO();
   return (
     <GPage testId="gfinance-page" title="Financeiro" subtitle="Contas a receber das vendas a prazo.">
+      <Tabs value={tab} onValueChange={(v) => { setTab(v); localStorage.setItem("gfin-tab", v); }}>
+        <TabsList data-testid="gfin-tabs" className="bg-[#111622] border border-white/[0.08] h-auto flex-wrap justify-start gap-1 p-1">
+          {TABS.map(([id, label]) => <TabsTrigger key={id} value={id} data-testid={`gfin-tab-${id}`} className="text-xs sm:text-sm data-[state=active]:bg-emerald-500/15 data-[state=active]:text-emerald-300">{label}</TabsTrigger>)}
+        </TabsList>
+        <TabsContent value="resumo" className="mt-4">
       <div className="grid grid-cols-2 gap-3">
         <Stat testId="gfin-open-total" label={sum ? `Em aberto (${sum.open_count})` : "Em aberto"} value={sum ? brl(sum.open_cents) : "…"} tone="text-amber-300" />
         <Stat testId="gfin-received-month" label="Recebido no mês" value={sum ? brl(sum.received_month_cents) : "…"} tone="text-emerald-300" />
       </div>
       <div className="mt-3"><DueOverview /></div>
-      <div className="mt-3"><PlanProfit /></div>
-      <div className="mt-3"><ReminderSettings onRun={load} /></div>
-      <div className="mt-4 flex gap-2 flex-wrap">
+        </TabsContent>
+        <TabsContent value="lucro" className="mt-4"><PlanProfit /></TabsContent>
+        <TabsContent value="lembretes" className="mt-4"><ReminderSettings onRun={load} /></TabsContent>
+        <TabsContent value="contas" className="mt-4">
+      <div className="flex gap-2 flex-wrap">
         {FILTERS.map(([id, label]) => (
           <button key={id} type="button" data-testid={`gfin-filter-${id}`} onClick={() => setFilter(id)}
             className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${filter === id ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>
@@ -102,6 +112,8 @@ export default function GFinance() {
         ))}
       </div>
       {items.length === 0 && <Empty testId="gfin-empty">Nada por aqui.</Empty>}
+        </TabsContent>
+      </Tabs>
       <PayDialog rec={pay} onOpenChange={(o) => !o && setPay(null)} onDone={load} />
     </GPage>
   );

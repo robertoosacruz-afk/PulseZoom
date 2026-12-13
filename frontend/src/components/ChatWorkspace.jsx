@@ -17,6 +17,7 @@ import { Send, Zap, MessageCircle, StickyNote, Phone, PhoneCall, MoreVertical, T
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MessageBubble } from "@/components/MessageBubble";
+import { ChatNameEdit } from "@/components/ChatNameEdit";
 import { ContactFormDialog, typeTone } from "@/components/ContactFormDialog";
 import { MediaGallery } from "@/components/MediaGallery";
 const TYPE_CHIP = { cyan: "bg-cyan-500/10 text-cyan-300", fuchsia: "bg-fuchsia-500/10 text-fuchsia-300", amber: "bg-amber-500/10 text-amber-300" };
@@ -317,7 +318,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             <AvatarFallback className="bg-slate-800 text-slate-300 text-xs">{initials(conv.customer_name)}</AvatarFallback>
           </Avatar>
           <div className="min-w-0">
-            <p className="font-semibold truncate">{conv.customer_name}</p>
+            <ChatNameEdit conv={conv} onSaved={() => { load(); onChange?.(); }} />
             <p className="text-xs text-slate-400 flex items-center gap-1.5 truncate">
               {conv.is_group ? <><Users className="h-3 w-3" /> Grupo do WhatsApp</> : <><Phone className="h-3 w-3" /> {conv.customer_phone}</>}
               {contact?.client_type && <span data-testid="chat-contact-type" className={`ml-1 px-1.5 rounded text-[10px] ${TYPE_CHIP[typeTone(contact.client_type)]}`}>{contact.client_type}{contact.points ? ` · ${contact.points} pt${contact.points > 1 ? "s" : ""}` : ""}</span>}
