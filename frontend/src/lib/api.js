@@ -29,5 +29,14 @@ api.interceptors.response.use(undefined, (error) => {
     config._freshToken = true;
     return api.request(config);
   }
+  // Brief server restarts (e.g. while publishing a new version): retry reads quietly, explain the rest in plain words.
+  const st = error.response?.status;
+  const transient = config && !axios.isCancel(error) && (!error.response || [502, 503, 504, 520, 521, 522, 523, 524, 525, 526].includes(st));
+  if (transient) {
+    const safe = ["get", "head"].includes((config.method || "get").toLowerCase());
+    config._tries = (config._tries || 0) + 1;
+    if (safe && config._tries <= 3) return new Promise((r) => setTimeout(r, 1000 * 2 ** (config._tries - 1))).then(() => api.request(config));
+    if (error.response) error.response.data = { detail: "O servidor está reiniciando. Tente de novo em alguns segundos." };
+  }
   return Promise.reject(error);
 });
