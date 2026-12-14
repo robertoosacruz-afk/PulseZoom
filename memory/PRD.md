@@ -615,3 +615,16 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - Nome no chat: tocar no nome do cabeçalho permite editar só o nome (PUT /api/contacts/rename-chat/{conv}); o contato é criado se não existir e todas as conversas do número são atualizadas.
   - Nova venda: o cliente é escolhido por busca pelo nome (ClientSearchField em modo strict).
   - Financeiro em abas: Resumo (em aberto, recebido e Vencimentos), Lucro por plano, Lembretes automáticos e Contas (filtros e lista); a última aba aberta fica salva.
+- 2026-12-14: desconto de indicação, status no WhatsApp e notificação no celular.
+  - Desconto de indicação (cartão da Gestão no chat → POST /api/gestao/clients/{id}/discount {cents, note, when: now|next}):
+    - "now" baixa o valor da mensalidade em aberto e grava discount_cents e discount_note;
+    - "next" salva client.discount_next, aplicado uma vez na próxima mensalidade criada;
+    - depois da baixa, a mensalidade volta ao valor normal; tudo entra no histórico do cliente.
+  - Status no WhatsApp (wa_status.py, só admin; cartão na página Conexão):
+    - texto sobre fundo colorido, ou foto/vídeo com legenda, enviado para status@broadcast pela fila de envio;
+    - histórico das postagens em wa_status_posts.
+  - Notificação no celular (Web Push com pywebpush; chaves VAPID no backend/.env; push.py):
+    - botão "Ativar notificações" na barra lateral, por aparelho;
+    - mensagem nova de cliente avisa o atendente da conversa, ou toda a equipe se ninguém pegou;
+    - tocar abre a conversa; os aparelhos que desligaram são removidos.
+  - O envio real de status e de notificação ainda não foi testado em aparelho, porque o WhatsApp do preview está desconectado e não há celular para o teste.

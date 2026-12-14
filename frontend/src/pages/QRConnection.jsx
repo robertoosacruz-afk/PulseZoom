@@ -6,6 +6,7 @@ import { QrCode, RefreshCw, CheckCircle2, Smartphone, Phone, Unplug, ShieldCheck
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
+import { StatusPoster } from "@/components/StatusPoster";
 
 function QrImage({ src }) {
   return <img src={src} alt="QR Code do WhatsApp" data-testid="wa-qr-image" className="w-56 h-56 sm:w-64 sm:h-64 [image-rendering:pixelated]" />;
@@ -161,6 +162,7 @@ export default function QRConnection() {
             </div>
           </aside>
         </div>
+        {isAdmin && <StatusPoster connected={state.status === "connected"} />}
       </div>
     </div>
   );

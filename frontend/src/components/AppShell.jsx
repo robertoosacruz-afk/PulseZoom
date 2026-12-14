@@ -35,6 +35,7 @@ import { WaReconnectBanner } from "@/components/WaReconnectBanner";
 import { OutageBanner } from "@/components/OutageBanner";
 import { WaitAlertWatcher } from "@/components/WaitAlertWatcher";
 import { GoalBadge } from "@/components/GoalBadge";
+import { PushToggle } from "@/components/PushToggle";
 
 export default function AppShell({ children }) {
   const { canInstall, install } = useInstallPrompt();
@@ -91,6 +92,7 @@ export default function AppShell({ children }) {
             </button>
           )}
           <GoalBadge />
+          <PushToggle />
           <label className="flex items-center justify-between gap-2 px-2 py-2 rounded-lg hover:bg-white/[0.03] cursor-pointer" title="Disponível para receber conversas novas">
             <span className="hidden md:inline text-xs text-slate-400">Disponível</span>
             <Switch data-testid="availability-toggle" checked={user?.available !== false} onCheckedChange={toggleAvailable} className="scale-90" />

@@ -40,6 +40,8 @@ import branding
 from releases import STALE_HOURS, releases_origin, admin_router as releases_admin_router, client_message, router as releases_router
 import system
 import gestao
+import wa_status
+import push
 import gestao_extra
 import gestao_import
 import gestao_docs
@@ -539,6 +541,10 @@ async def check_whatsapp(body: PhoneCheckIn, user=Depends(approved_user)):
 
 
 # --------------------------- Logotipo de cada empresa assinante --------------
+api.include_router(wa_status.router(admin_user))
+api.include_router(push.router(approved_user))
+
+
 @api.post("/company/logo")
 async def company_logo(file: UploadFile = File(...), user=Depends(admin_user)):
     """The subscriber's own logo, shown in its sidebar (the shared login page keeps the platform brand)."""

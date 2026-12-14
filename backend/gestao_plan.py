@@ -58,7 +58,7 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
             await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso()}})
         return
     if cur and cur.get("sale_id"):
-        if cur["due_date"] == p["due_date"] and cur["amount_cents"] == p["value_cents"]:
+        if cur["due_date"] == p["due_date"] and cur["amount_cents"] + (cur.get("discount_cents") or 0) == p["value_cents"]:
             return
         await _release(cur)
         cur = None
@@ -70,12 +70,14 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
             await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "merged_into": inst["_id"]}})
         try:
             await db.gestao_receivables.update_one({"_id": inst["_id"], "status": "open"}, {"$set": {"plan_client_id": cid, "plan_label": p.get("plan") or "Plano"}})
+            await _use_pending_discount(c, inst["_id"], inst["amount_cents"])
         except DuplicateKeyError:
             pass
         return
     fields = {"amount_cents": p["value_cents"], "due_date": p["due_date"], "method_label": p.get("payment_method") or "",
               "client_name": c["name"], "plan_label": p.get("plan") or "Plano"}
     if cur:
+        fields["amount_cents"] -= cur.get("discount_cents") or 0  # this month's one-off discount stays until the baixa
         await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": fields})
         return
     if not allow_past and p["due_date"] < today():
@@ -88,11 +90,28 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
             await sync_plan_charge(cid, allow_past)
         return
     n = await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": {"$ne": "cancelled"}}) + 1
+    rid = new_id()
     try:
-        await db.gestao_receivables.insert_one({"_id": new_id(), "sale_id": None, "plan_client_id": cid, "client_id": cid, "number": n, "of": 0,
+        await db.gestao_receivables.insert_one({"_id": rid, "sale_id": None, "plan_client_id": cid, "client_id": cid, "number": n, "of": 0,
                                                 "status": "open", "created_at": now_iso(), **fields})
+        await _use_pending_discount(c, rid, fields["amount_cents"])
     except DuplicateKeyError:
         pass
+
+
+async def set_discount(rid: str, base_cents: int, cents: int, note: str, by: str) -> None:
+    """One-off discount on one charge (e.g. referral): amount = full value - discount; 0 restores the full value."""
+    await db.gestao_receivables.update_one({"_id": rid, "status": "open"}, {
+        "$set": {"amount_cents": base_cents - cents, **({"discount_cents": cents, "discount_note": note, "discount_by_name": by} if cents else {})},
+        **({} if cents else {"$unset": {"discount_cents": "", "discount_note": "", "discount_by_name": ""}})})
+
+
+async def _use_pending_discount(c: dict, rid: str, base_cents: int) -> None:
+    """A discount saved for "the next monthly charge" is applied once to the new charge, then cleared."""
+    d = c.get("discount_next")
+    if d and d.get("cents") and d["cents"] < base_cents:
+        await set_discount(rid, base_cents, d["cents"], d.get("note") or "Desconto", d.get("by_name") or "")
+        await db.gestao_clients.update_one({"_id": c["_id"]}, {"$unset": {"discount_next": ""}})
 
 
 async def _release(rec: dict) -> None:

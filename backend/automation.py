@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import re
 from dataclasses import dataclass
@@ -340,6 +341,9 @@ async def ingest_customer_message(msg: Inbound) -> tuple[str, str | None]:
         if not conv.get("assigned_to"):
             await auto_assign(conv["_id"], settings)
         auto_reply = await _auto_reply_for(conv, msg, settings, greet=new_wait and fresh)
+        from push import notify_new_message
+        fresh_conv = await db.conversations.find_one({"_id": conv["_id"]}, {"assigned_to": 1, "customer_name": 1}) or conv
+        asyncio.create_task(notify_new_message(fresh_conv, _preview(msg)))
     await notify(conv["_id"], "message", "attendant" if msg.from_me else "customer")
     return conv["_id"], auto_reply
 

@@ -78,6 +78,12 @@ class ClientPlan(BaseModel):
     billing: bool = False
 
 
+class DiscountIn(BaseModel):
+    cents: int = Field(ge=0)  # 0 = remove
+    note: str = Field("Indicação", max_length=120)
+    when: Literal["now", "next"] = "now"  # this open monthly charge, or saved for the next one
+
+
 class MuteIn(BaseModel):
     forever: bool = False
     until: str | None = Field(None, pattern=DATE_RE)  # both empty = receive messages again
@@ -423,6 +429,30 @@ def router(approved_user) -> APIRouter:
         hist = await db.gestao_client_history.find({"client_id": cid}).sort("at", -1).to_list(100)
         return {**out(c), "sales": [out(s) for s in sales], "owed_cents": sum(x["amount_cents"] for x in owed),
                 "plan_charge": out(charge) if charge else None, "history": [out(h) for h in hist]}
+
+    @r.post("/clients/{cid}/discount")
+    async def plan_discount(cid: str, body: DiscountIn, user=Depends(approved_user)):
+        from gestao_plan import set_discount
+        c = await _get(db.gestao_clients, cid, "Cliente")
+        value = (c.get("plan") or {}).get("value_cents") or 0
+        note = body.note.strip() or "Desconto"
+        if body.when == "next":
+            if body.cents and body.cents >= value:
+                raise HTTPException(400, "O desconto precisa ser menor que o valor do plano")
+            await db.gestao_clients.update_one({"_id": cid}, {"$set": {"discount_next": {"cents": body.cents, "note": note, "by_name": who(user), "at": now_iso()}}}
+                                               if body.cents else {"$unset": {"discount_next": ""}})
+            what = f"Desconto salvo para a próxima mensalidade ({note})" if body.cents else "Desconto da próxima mensalidade removido"
+        else:
+            ch = await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "open"})
+            if not ch:
+                raise HTTPException(400, "Não há mensalidade em aberto. Use \"Na próxima mensalidade\".")
+            base = ch["amount_cents"] + (ch.get("discount_cents") or 0)
+            if body.cents >= base:
+                raise HTTPException(400, "O desconto precisa ser menor que o valor da mensalidade")
+            await set_discount(ch["_id"], base, body.cents, note, who(user))
+            what = f"Desconto nesta mensalidade ({note})" if body.cents else "Desconto da mensalidade removido"
+        await log_history(cid, who(user), what, [{"field": "Desconto", "old": "—", "new": fmt_val("x_cents", body.cents)}] if body.cents else [])
+        return {"ok": True}
 
     @r.post("/clients/{cid}/mute")
     async def mute_client(cid: str, body: MuteIn, user=Depends(approved_user)):

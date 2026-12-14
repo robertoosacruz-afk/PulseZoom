@@ -408,6 +408,9 @@ class WhatsAppBridge:
                         sent_id = await self.send_contact_card(job["jid"], job["contact"], job)
                     elif job.get("attachment"):
                         sent_id = await self._send_stored_file(job)
+                    elif job.get("status_bg"):  # WhatsApp Status in text: white letters on a colored background
+                        sent_id = await self._send(job["jid"], Message(extendedTextMessage=ExtendedTextMessage(
+                            text=job["text"], backgroundArgb=job["status_bg"], textArgb=0xFFFFFFFF, font=1)), None)
                     else:
                         sent_id = await self.send_text(job["jid"], job["text"], job)
             except Exception as e:
@@ -424,6 +427,9 @@ class WhatsAppBridge:
             elif sent_id and sent_id != "sent":
                 patch["wa_id"] = sent_id  # lets delivery/read receipts find this message
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": delivery, "sent_at": now_iso(), "finished_at": datetime.now(timezone.utc)}})
+            if job.get("status_post_id"):
+                await db.wa_status_posts.update_one({"_id": job["status_post_id"]}, {"$set": {"status": delivery, "sent_at": now_iso()}})
+                continue
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": patch})
             await notify(job.get("conversation_id"), "delivery")
 

@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { CheckCircle2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { brl, fmtDate, todayISO, addMonths } from "@/components/gestao/shared";
+import { ChatDiscount } from "@/components/gestao/ChatDiscount";
 import { ChatReceiptBox } from "@/components/gestao/ChatReceiptBox";
 
 const PERIOD = (plan = "") => { const n = plan.toLowerCase(); return n.includes("anual") ? 12 : n.includes("semestr") ? 6 : n.includes("trimestr") ? 3 : n.includes("bimestr") ? 2 : 1; };
@@ -47,6 +48,7 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
           </button>
         </div>
       ) : paid ? null : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
+      {p.billing && !paid && <ChatDiscount client={client} charge={charge} onDone={onPaid} />}
       {paid && <ChatReceiptBox paid={paid} onClose={() => setPaid(null)} />}
     </div>
   );
