@@ -685,3 +685,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Nova venda: botão "Dividir igualmente" (gsale-split-equal) reparte o total entre as parcelas (centavos restantes na 1ª).
 - Visualizador de fotos do chat: setas, teclas ←/→ e deslizar entre todas as fotos da conversa, contador "N de M".
 - Visualizador de fotos: zoom (pinça, toque/clique duplo, roda do mouse, botões +/-), arrastar quando ampliado; galeria do cliente (chat-gallery-btn) agora navega com setas entre as fotos.
+- Instalador VPS: perguntas no início; detecta o terminal real (console web Hostinger com /dev/tty inutilizável travava em "Configurando"); sem terminal mostra comando com DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD.

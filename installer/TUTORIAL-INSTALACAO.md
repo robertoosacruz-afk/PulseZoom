@@ -87,7 +87,7 @@ O instalador confere o servidor (sistema, memória, disco e internet) e baixa o 
 
 O resto é automático: instala o Docker, libera as portas do site, cria memória extra se o servidor tiver pouca, gera o cadeado (HTTPS) e liga o sistema.
 
-> A instalação leva **de 5 a 15 minutos**. Na etapa **"Configurando"** ela **para e espera você responder** as 3 perguntas acima: digite cada resposta e aperte Enter.
+> A instalação leva **de 5 a 15 minutos**. **Logo no começo** ela faz as 3 perguntas acima: digite cada resposta e aperte Enter. Depois disso não precisa digitar mais nada.
 
 > **A conexão caiu?** (ex.: no terminal do navegador da Hostinger aparece "Could not reconnect – your session has ended"). A instalação **continua rodando**. Entre de novo na VPS e digite `tmux attach -t pulsezoom` para voltar à tela dela. Se preferir, rode o comando de instalação de novo: ele continua de onde parou.
 

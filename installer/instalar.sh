@@ -21,26 +21,71 @@ ok()    { echo -e "${VERDE}✔ $*${NC}"; }
 info()  { ETAPA="$*"; echo -e "\n${AMARELO}➜ $*${NC}"; relatar "$*" running; }
 aviso() { echo -e "${AMARELO}! $*${NC}"; }
 erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; relatar "$ETAPA: $*" failed; exit 1; }
-# Questions are written straight to the terminal: through the log pipe a line without "Enter" may never show up,
-# and the install looked frozen at "Configurando" while it was waiting for the answer.
-# Reads one answer key by key so both Enter codes end it: some web consoles (e.g. Hostinger's) send only "\r",
-# which a normal `read` never takes as Enter. hide=1 for passwords.
+# Finds the terminal the person is typing in. Some web consoles (e.g. Hostinger's) have a /dev/tty that cannot be used:
+# questions written there never show up and the install sits forever at "Configurando". Use the real screen device instead.
+achar_tty() {
+  local fd p
+  [ -n "${PZ_TTY:-}" ] && [ -c "$PZ_TTY" ] && [ -w "$PZ_TTY" ] && { echo "$PZ_TTY"; return 0; }
+  for fd in 0 1 2; do
+    p=$(readlink -f "/proc/$$/fd/$fd" 2>/dev/null) || continue
+    case "$p" in /dev/pts/*|/dev/tty[0-9]*|/dev/ttyS*|/dev/hvc*|/dev/console) [ -r "$p" ] && [ -w "$p" ] && { echo "$p"; return 0; } ;; esac
+  done
+  tty -s </dev/tty 2>/dev/null && { echo /dev/tty; return 0; }
+  return 1
+}
+TTY=$(achar_tty || true)
+# Reads one answer key by key so both Enter codes end it (some web consoles send only "\r"). hide=1 for passwords.
+# Gives up after 30 min without typing, so the install never hangs forever.
 _ler() {
   local hide=$1 v="" c
-  while IFS= read -r -s -n1 c < /dev/tty; do
+  [ -n "$TTY" ] || return 1
+  while true; do
+    IFS= read -r -s -n1 -t 1800 c < "$TTY" || return 1
     case "$c" in
       ""|$'\r'|$'\n') break ;;
-      $'\177'|$'\b') [ -n "$v" ] && { v=${v%?}; printf '\b \b' > /dev/tty; } ;;
-      *) v+=$c; [ "$hide" = 1 ] && printf '*' > /dev/tty || printf '%s' "$c" > /dev/tty ;;
+      $'\177'|$'\b') [ -n "$v" ] && { v=${v%?}; printf '\b \b' > "$TTY"; } ;;
+      *) v+=$c; [ "$hide" = 1 ] && printf '*' > "$TTY" || printf '%s' "$c" > "$TTY" ;;
     esac
   done
-  printf '\n' > /dev/tty
+  printf '\n' > "$TTY"
   echo "$v"
 }
-pergunta() { printf '\n\033[1;36m%s\033[0m' "$1" > /dev/tty; _ler 0; }
-senha()    { printf '\033[1;36m%s\033[0m' "$1" > /dev/tty; _ler 1; }
+pergunta() { [ -n "$TTY" ] || return 1; printf '\n\033[1;36m%s\033[0m' "$1" > "$TTY"; _ler 0; }
+senha()    { [ -n "$TTY" ] || return 1; printf '\033[1;36m%s\033[0m' "$1" > "$TTY"; _ler 1; }
+sem_terminal() {
+  echo -e "\n${VERMELHO}✖ Não consegui ler as respostas neste terminal.${NC}"
+  echo "Rode o comando de novo já com as respostas, tudo numa linha (troque pelos seus dados):"
+  echo "  curl -fsSL ${ORIGEM:-https://SEU-DOMINIO}/api/releases/instalar | sudo DOMAIN=atendimento.suaempresa.com.br ADMIN_EMAIL=voce@email.com ADMIN_PASSWORD='SuaSenha123' bash -s ${CODIGO:-SEU-CODIGO}"
+  relatar "Configurando: terminal sem resposta" failed
+  exit 1
+}
 
 [ "$(id -u)" -eq 0 ] || erro "Rode como administrador: sudo bash instalar.sh"
+# ---------- 0. Perguntas (antes das etapas demoradas) ----------
+if [ ! -f .env ]; then
+  [ -n "$TTY" ] && stty sane < "$TTY" 2>/dev/null || true  # Enter must end the answer even if a previous step left the terminal in raw mode
+  [ -n "${DOMAIN:-}" ] || { [ -n "$TTY" ] || sem_terminal; echo -e "${AMARELO}Antes de começar, responda as perguntas abaixo (digite e aperte Enter):${NC}" > "$TTY"; }
+  DOMAIN=${DOMAIN:-$(pergunta "Domínio do sistema (ex.: atendimento.suaempresa.com.br): " || echo __SEM__)}
+  [ "$DOMAIN" != __SEM__ ] || sem_terminal
+  DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')
+  [[ "$DOMAIN" == *.* ]] || erro "Domínio inválido: '$DOMAIN'."
+  ADMIN_EMAIL=${ADMIN_EMAIL:-$(pergunta "E-mail do administrador: " || echo __SEM__)}
+  [ "$ADMIN_EMAIL" != __SEM__ ] || sem_terminal
+  ADMIN_EMAIL=$(echo "$ADMIN_EMAIL" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+  [[ "$ADMIN_EMAIL" == *@*.* ]] || erro "E-mail inválido: '$ADMIN_EMAIL'."
+  if [ -z "${ADMIN_PASSWORD:-}" ]; then
+    while true; do
+      P1=$(senha "Senha do administrador (mínimo 8 caracteres): ") || sem_terminal
+      P2=$(senha "Repita a senha: ") || sem_terminal
+      [ "$P1" = "$P2" ] || { echo "As senhas não conferem, tente de novo." > "$TTY"; continue; }
+      [ "${#P1}" -ge 8 ] || { echo "A senha precisa de pelo menos 8 caracteres." > "$TTY"; continue; }
+      break
+    done
+    ADMIN_PASSWORD=$P1
+  fi
+  [ "${#ADMIN_PASSWORD}" -ge 8 ] || erro "A senha precisa de pelo menos 8 caracteres."
+fi
+
 touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
 trap 'relatar "$ETAPA" failed; echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
 
@@ -111,25 +156,6 @@ if [ -f .env ]; then
   ok "Configuração anterior encontrada: mantendo domínio e senhas."
   DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
 else
-  stty sane < /dev/tty 2>/dev/null || true  # Enter must end the answer even if a previous step left the terminal in raw mode
-  [ -n "${DOMAIN:-}" ] || echo -e "${AMARELO}Responda as perguntas abaixo (digite e aperte Enter):${NC}" > /dev/tty
-  DOMAIN=${DOMAIN:-$(pergunta "Domínio do sistema (ex.: atendimento.suaempresa.com.br): ")}
-  DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')
-  [[ "$DOMAIN" == *.* ]] || erro "Domínio inválido: '$DOMAIN'."
-  ADMIN_EMAIL=${ADMIN_EMAIL:-$(pergunta "E-mail do administrador: ")}
-  ADMIN_EMAIL=$(echo "$ADMIN_EMAIL" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
-  [[ "$ADMIN_EMAIL" == *@*.* ]] || erro "E-mail inválido: '$ADMIN_EMAIL'."
-  if [ -z "${ADMIN_PASSWORD:-}" ]; then
-    while true; do
-      P1=$(senha "Senha do administrador (mínimo 8 caracteres): ")
-      P2=$(senha "Repita a senha: ")
-      [ "$P1" = "$P2" ] || { echo "As senhas não conferem, tente de novo."; continue; }
-      [ "${#P1}" -ge 8 ] || { echo "A senha precisa de pelo menos 8 caracteres."; continue; }
-      break
-    done
-    ADMIN_PASSWORD=$P1
-  fi
-  [ "${#ADMIN_PASSWORD}" -ge 8 ] || erro "A senha precisa de pelo menos 8 caracteres."
   if grep -qw avx /proc/cpuinfo; then MONGO_IMAGE=mongo:7; else MONGO_IMAGE=mongo:4.4; fi
   {
     echo "DOMAIN=$DOMAIN"
