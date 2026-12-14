@@ -646,3 +646,12 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - conteúdo: vencem hoje, vencem amanhã, vencidos e em dia, com quantidade e valor;
     - só envia com o WhatsApp da empresa pareado.
   - Galeria no status: "Da galeria" escolhe uma foto ou vídeo de gestao_media (campo gallery_id em POST /api/whatsapp/status); funciona para postar agora, agendar ou repetir.
+- 2026-12-14: correção do instalador da VPS (Hostinger, Ubuntu 26.04).
+  - Problema relatado pelo usuário: a instalação ficou mais de 1 h parada em "Configurando" e terminou com "Could not reconnect - your session has ended".
+  - Causa: as perguntas (domínio, e-mail, senha) passavam pelo canal do log e não apareciam na tela; o instalador esperava a resposta sem mostrar nada, até o terminal do navegador expirar.
+  - Correção:
+    - as perguntas são escritas direto no terminal (/dev/tty), em destaque;
+    - o bootstrap roda a instalação dentro do tmux (para voltar: tmux attach -t pulsezoom);
+    - o tutorial explica a etapa e mostra como passar DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD já no comando.
+  - Problema encontrado no mesmo pacote: faltava pywebpush (e aiohttp, http-ece, py-vapid) no installer/requirements.txt, e o sistema não iniciaria na VPS. As bibliotecas foram adicionadas.
+  - As chaves VAPID passam a ser geradas uma vez e guardadas no banco (app_secrets) quando não existem no ambiente.

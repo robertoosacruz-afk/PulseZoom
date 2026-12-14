@@ -8,9 +8,35 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from pywebpush import WebPushException, webpush
 
-from core import db, new_id, now_iso
+from core import db, new_id, now_iso, raw_db
 
 log = logging.getLogger("zapflow.push")
+
+
+_KEYS: dict = {}
+
+
+async def vapid() -> dict:
+    """VAPID keys: from the environment, or generated once and kept in the database (VPS installs)."""
+    if not _KEYS:
+        if os.environ.get("VAPID_PUBLIC_KEY") and os.environ.get("VAPID_PRIVATE_KEY"):
+            _KEYS.update(pub=os.environ["VAPID_PUBLIC_KEY"], priv=os.environ["VAPID_PRIVATE_KEY"])
+        else:
+            doc = await raw_db.app_secrets.find_one({"_id": "vapid"})
+            if not doc:
+                import base64
+                from cryptography.hazmat.primitives import serialization
+                from py_vapid import Vapid01
+                v = Vapid01()
+                v.generate_keys()
+                b = lambda x: base64.urlsafe_b64encode(x).decode().rstrip("=")  # noqa: E731
+                doc = {"_id": "vapid", "pub": b(v.public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)),
+                       "priv": b(v.private_key.private_numbers().private_value.to_bytes(32, "big"))}
+                await raw_db.app_secrets.update_one({"_id": "vapid"}, {"$setOnInsert": doc}, upsert=True)
+                doc = await raw_db.app_secrets.find_one({"_id": "vapid"})
+            _KEYS.update(pub=doc["pub"], priv=doc["priv"])
+        _KEYS["sub"] = os.environ.get("VAPID_SUBJECT") or f"mailto:admin@{os.environ.get('DOMAIN') or 'pulsezoom.online'}"
+    return _KEYS
 
 
 class SubIn(BaseModel):
@@ -27,7 +53,7 @@ def router(approved_user) -> APIRouter:
 
     @r.get("/key")
     async def key():
-        return {"public_key": os.environ["VAPID_PUBLIC_KEY"]}
+        return {"public_key": (await vapid())["pub"]}
 
     @r.post("/subscribe")
     async def subscribe(body: SubIn, user=Depends(approved_user)):
@@ -48,10 +74,10 @@ def router(approved_user) -> APIRouter:
     return r
 
 
-def _push(sub: dict, payload: dict) -> int | None:
+def _push(sub: dict, payload: dict, keys: dict) -> int | None:
     try:
-        webpush({"endpoint": sub["endpoint"], "keys": sub["keys"]}, json.dumps(payload), vapid_private_key=os.environ["VAPID_PRIVATE_KEY"],
-                vapid_claims={"sub": os.environ["VAPID_SUBJECT"]}, ttl=3600)
+        webpush({"endpoint": sub["endpoint"], "keys": sub["keys"]}, json.dumps(payload), vapid_private_key=keys["priv"],
+                vapid_claims={"sub": keys["sub"]}, ttl=3600)
         return 201
     except WebPushException as e:
         return getattr(e.response, "status_code", 0)
@@ -61,9 +87,9 @@ def _push(sub: dict, payload: dict) -> int | None:
 
 
 async def send_to_users(user_ids: list[str], payload: dict) -> int:
-    sent = 0
+    sent, keys = 0, await vapid()
     async for sub in db.push_subs.find({"user_id": {"$in": user_ids}}):
-        code = await asyncio.to_thread(_push, sub, payload)
+        code = await asyncio.to_thread(_push, sub, payload, keys)
         if code in (404, 410):  # this phone/browser turned notifications off: forget it
             await db.push_subs.delete_one({"_id": sub["_id"]})
         sent += code == 201

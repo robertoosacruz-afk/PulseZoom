@@ -87,7 +87,14 @@ O instalador confere o servidor (sistema, memória, disco e internet) e baixa o 
 
 O resto é automático: instala o Docker, libera as portas do site, cria memória extra se o servidor tiver pouca, gera o cadeado (HTTPS) e liga o sistema.
 
-> A instalação leva **de 5 a 15 minutos**. Não feche a janela.
+> A instalação leva **de 5 a 15 minutos**. Na etapa **"Configurando"** ela **para e espera você responder** as 3 perguntas acima: digite cada resposta e aperte Enter.
+
+> **A conexão caiu?** (ex.: no terminal do navegador da Hostinger aparece "Could not reconnect – your session has ended"). A instalação **continua rodando**. Entre de novo na VPS e digite `tmux attach -t pulsezoom` para voltar à tela dela. Se preferir, rode o comando de instalação de novo: ele continua de onde parou.
+
+> **Dica:** dá para já mandar as respostas no comando e não precisar digitar nada (troque pelos seus dados):
+> ```bash
+> curl -fsSL https://pulsezoom.online/api/releases/instalar | sudo DOMAIN=atendimento.suaempresa.com.br ADMIN_EMAIL=voce@email.com ADMIN_PASSWORD='SuaSenha123' bash -s SEU-CODIGO
+> ```
 
 No final, aparece:
 

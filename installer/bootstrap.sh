@@ -27,4 +27,17 @@ for f in "$DESTINO/atualizacao.conf" "$DESTINO/backend/atualizacao.conf"; do
   printf 'UPDATE_URL=%s\nUPDATE_TOKEN=%s\n' "$ORIGEM" "$CODIGO" > "$f"
 done
 echo "Sistema salvo em $DESTINO"
+# The install takes a while: run it inside tmux so a dropped SSH / web-console session does not stop it.
+command -v tmux >/dev/null || apt-get install -y -qq tmux >/dev/null 2>&1 || true
+if command -v tmux >/dev/null && [ -z "${TMUX:-}" ] && [ -t 0 -o -e /dev/tty ]; then
+  tmux kill-session -t pulsezoom 2>/dev/null || true
+  echo
+  echo "A instalação vai rodar numa sessão protegida. Se a conexão cair, entre de novo na VPS e digite:"
+  echo "    tmux attach -t pulsezoom"
+  echo "(o andamento também fica em /var/log/pulsezoom-instalacao.log)"
+  sleep 4
+  tmux new-session -s pulsezoom "bash '$DESTINO/instalar.sh'; echo; echo 'Pressione Enter para sair'; read -r _" </dev/tty >/dev/tty 2>&1 \
+    || exec bash "$DESTINO/instalar.sh"
+  exit 0
+fi
 exec bash "$DESTINO/instalar.sh"

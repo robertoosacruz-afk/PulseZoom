@@ -21,8 +21,10 @@ ok()    { echo -e "${VERDE}✔ $*${NC}"; }
 info()  { ETAPA="$*"; echo -e "\n${AMARELO}➜ $*${NC}"; relatar "$*" running; }
 aviso() { echo -e "${AMARELO}! $*${NC}"; }
 erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; relatar "$ETAPA: $*" failed; exit 1; }
-pergunta() { local v; read -r -p "$1" v < /dev/tty; echo "$v"; }
-senha()    { local v; read -r -s -p "$1" v < /dev/tty; echo >&2; echo "$v"; }
+# Questions are written straight to the terminal: through the log pipe a line without "Enter" may never show up,
+# and the install looked frozen at "Configurando" while it was waiting for the answer.
+pergunta() { local v; printf '\n\033[1;36m%s\033[0m' "$1" > /dev/tty; read -r v < /dev/tty; echo "$v"; }
+senha()    { local v; printf '\033[1;36m%s\033[0m' "$1" > /dev/tty; read -r -s v < /dev/tty; printf '\n' > /dev/tty; echo "$v"; }
 
 [ "$(id -u)" -eq 0 ] || erro "Rode como administrador: sudo bash instalar.sh"
 touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
@@ -95,6 +97,7 @@ if [ -f .env ]; then
   ok "Configuração anterior encontrada: mantendo domínio e senhas."
   DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
 else
+  [ -n "${DOMAIN:-}" ] || echo -e "${AMARELO}Responda as perguntas abaixo (digite e aperte Enter):${NC}" > /dev/tty
   DOMAIN=${DOMAIN:-$(pergunta "Domínio do sistema (ex.: atendimento.suaempresa.com.br): ")}
   DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')
   [[ "$DOMAIN" == *.* ]] || erro "Domínio inválido: '$DOMAIN'."
