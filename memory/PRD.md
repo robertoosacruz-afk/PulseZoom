@@ -682,3 +682,5 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Nova venda: 1º vencimento das parcelas (campo ou linha 1) move os demais meses para o mesmo dia, mantendo valores.
 - Ficha do cliente aberta pelo chat volta ao mesmo chat ao fechar (?chat=).
 - Corrigido: fechar foto no chat trocava o cliente (Inbox agora limpa location.state.open após aplicar).
+- Nova venda: botão "Dividir igualmente" (gsale-split-equal) reparte o total entre as parcelas (centavos restantes na 1ª).
+- Visualizador de fotos do chat: setas, teclas ←/→ e deslizar entre todas as fotos da conversa, contador "N de M".

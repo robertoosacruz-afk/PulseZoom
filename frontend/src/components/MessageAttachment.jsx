@@ -8,15 +8,19 @@ import { FileDetails, formatSize } from "@/components/FileDetails";
 import { downloadMedia } from "@/lib/downloadMedia";
 import { toast } from "sonner";
 
+// every photo shown in the open chat, in screen order, so the viewer can move between them
+const chatPhotos = () => [...document.querySelectorAll("[data-photo-src]")].map((b) => ({ src: b.dataset.photoSrc, fileId: b.dataset.photoFile, filename: b.dataset.photoName }));
+
 const ImageThumb = ({ a, url }) => {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [open, setOpen] = useState(null);
+  const close = useCallback(() => setOpen(null), []);
+  const show = () => { const items = chatPhotos(); setOpen({ items, index: Math.max(0, items.findIndex((p) => p.fileId === a.file_id)) }); };
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} data-testid={`attachment-image-${a.file_id}`} className="block max-w-full cursor-zoom-in">
+      <button type="button" onClick={show} data-testid={`attachment-image-${a.file_id}`} data-photo-src={url} data-photo-file={a.file_id} data-photo-name={a.filename || ""} className="block max-w-full cursor-zoom-in">
         <img src={url} alt={a.filename} className="rounded-lg max-h-72 max-w-full w-auto h-auto object-contain bg-black/20" />
       </button>
-      {open && <ImageLightbox src={url} fileId={a.file_id} filename={a.filename} onClose={close} />}
+      {open && <ImageLightbox src={url} fileId={a.file_id} filename={a.filename} items={open.items} index={open.index} onClose={close} />}
     </>
   );
 };

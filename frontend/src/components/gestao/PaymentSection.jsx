@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Settings2 } from "lucide-react";
+import { Settings2, Divide } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -72,6 +72,10 @@ export function PaymentSection({ f, setF, subtotal, total, methods, onMethods })
     if (f.discountPct) setF((x) => ({ ...x, discount: centsInput(Math.round((subtotal * (parseFloat(String(x.discountPct).replace(",", ".")) || 0)) / 100)) }));
   }, [subtotal]); // eslint-disable-line react-hooks/exhaustive-deps
   const planSum = (f.plan || []).reduce((t, r) => t + toCents(r.amount), 0);
+  const splitEqual = () => setF((x) => { // same value in every installment; leftover cents go to the first
+    const n = (x.plan || []).length, base = Math.floor(total / n), rest = total - base * n;
+    return { ...x, plan: x.plan.map((r, k) => ({ ...r, amount: centsInput(base + (k === 0 ? rest : 0)) })) };
+  });
   const setFirstDue = (first_due) => { if (!first_due) return; setF((x) => { const n = { ...x, first_due, plan: shiftDates(x.plan || [], first_due, subscription ? 30 : x.prazo) }; return { ...n, keepPlan: planKey(n, total) }; }); };
   const pickMain = (method) => setF({ ...f, method, ...(isSplitMethod(method) ? { split: true, splitMethod: method } : {}) });
   const setPct = (pct) => setF({ ...f, discountPct: pct, discount: pct ? centsInput(Math.round((subtotal * (parseFloat(String(pct).replace(",", ".")) || 0)) / 100)) : "" });
@@ -99,7 +103,11 @@ export function PaymentSection({ f, setF, subtotal, total, methods, onMethods })
           </div>
           {subscription
             ? <p data-testid="gsale-subscription-info" className="text-xs text-amber-200/90 mt-3">Assinatura de <b>{brl(total)}</b> por mês, sem data para acabar. Os próximos 12 meses ficam previstos no Financeiro e, perto do fim, o sistema gera mais 12 sozinho. Para parar, cancele a venda.</p>
-            : <p data-testid="gsale-plan-sum" className={`text-xs mt-3 ${planSum === total ? "text-emerald-300" : "text-rose-300"}`}>Soma das parcelas: {brl(planSum)}{planSum !== total ? ` · falta ajustar ${brl(total - planSum)}` : " ✓"}</p>}
+            : <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                <p data-testid="gsale-plan-sum" className={`text-xs ${planSum === total ? "text-emerald-300" : "text-rose-300"}`}>Soma das parcelas: {brl(planSum)}{planSum !== total ? ` · falta ajustar ${brl(total - planSum)}` : " ✓"}</p>
+                <button type="button" data-testid="gsale-split-equal" onClick={splitEqual} disabled={!total || !(f.plan || []).length}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/40 px-3 py-1 text-xs text-amber-200 hover:bg-amber-300/10 disabled:opacity-40 transition-colors"><Divide className="h-3.5 w-3.5" /> Dividir igualmente</button>
+              </div>}
           <PlanTable rows={f.plan || []} onRows={(plan) => setF({ ...f, plan })} methods={methods} onFirstDue={setFirstDue} />
         </div>
       )}
