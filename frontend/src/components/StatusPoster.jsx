@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 const COLORS = [["verde", "#128C7E"], ["azul", "#1E6FD9"], ["roxo", "#7E57C2"], ["vermelho", "#C62828"], ["laranja", "#EF6C00"], ["preto", "#111111"]];
 const LABEL = { queued: "Enviando…", sending: "Enviando…", sent: "Publicado", failed: "Falhou" };
 
-// Post a WhatsApp Status (text on a color, or photo/video with caption) from the company's number. Admins only.
+// Post a WhatsApp Status (text on a color, or photo/video with caption) from the company's number. Whole team (admins and attendants).
 export function StatusPoster({ connected }) {
   const [text, setText] = useState("");
   const [color, setColor] = useState("verde");

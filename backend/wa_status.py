@@ -10,7 +10,7 @@ COLORS = {"verde": 0xFF128C7E, "azul": 0xFF1E6FD9, "roxo": 0xFF7E57C2, "vermelho
 MEDIA = ("image/", "video/")
 
 
-def router(admin_user) -> APIRouter:
+def router(team_user) -> APIRouter:
     r = APIRouter(prefix="/whatsapp/status")
 
     @r.get("")
@@ -19,7 +19,7 @@ def router(admin_user) -> APIRouter:
         return [{**{k: v for k, v in p.items() if k != "_id"}, "id": p["_id"]} for p in posts]
 
     @r.post("")
-    async def post_status(text: str = Form("", max_length=700), color: str = Form("verde"), file: UploadFile | None = File(None), user=Depends(admin_user)):
+    async def post_status(text: str = Form("", max_length=700), color: str = Form("verde"), file: UploadFile | None = File(None), user=Depends(team_user)):
         text = text.strip()
         conn = await db.wa_connection.find_one({"_id": "singleton"}) or {}
         if conn.get("status") != "connected":

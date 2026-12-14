@@ -162,7 +162,7 @@ export default function QRConnection() {
             </div>
           </aside>
         </div>
-        {isAdmin && <StatusPoster connected={state.status === "connected"} />}
+        <StatusPoster connected={state.status === "connected"} />
       </div>
     </div>
   );

@@ -541,7 +541,7 @@ async def check_whatsapp(body: PhoneCheckIn, user=Depends(approved_user)):
 
 
 # --------------------------- Logotipo de cada empresa assinante --------------
-api.include_router(wa_status.router(admin_user))
+api.include_router(wa_status.router(approved_user))
 api.include_router(push.router(approved_user))
 
 

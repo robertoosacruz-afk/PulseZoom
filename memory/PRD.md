@@ -620,7 +620,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - "now" baixa o valor da mensalidade em aberto e grava discount_cents e discount_note;
     - "next" salva client.discount_next, aplicado uma vez na próxima mensalidade criada;
     - depois da baixa, a mensalidade volta ao valor normal; tudo entra no histórico do cliente.
-  - Status no WhatsApp (wa_status.py, só admin; cartão na página Conexão):
+  - Status no WhatsApp (wa_status.py, toda a equipe da empresa desde 14/12; cartão na página Conexão):
     - texto sobre fundo colorido, ou foto/vídeo com legenda, enviado para status@broadcast pela fila de envio;
     - histórico das postagens em wa_status_posts.
   - Notificação no celular (Web Push com pywebpush; chaves VAPID no backend/.env; push.py):
