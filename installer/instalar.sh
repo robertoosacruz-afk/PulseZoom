@@ -23,8 +23,22 @@ aviso() { echo -e "${AMARELO}! $*${NC}"; }
 erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; relatar "$ETAPA: $*" failed; exit 1; }
 # Questions are written straight to the terminal: through the log pipe a line without "Enter" may never show up,
 # and the install looked frozen at "Configurando" while it was waiting for the answer.
-pergunta() { local v; printf '\n\033[1;36m%s\033[0m' "$1" > /dev/tty; read -r v < /dev/tty; echo "$v"; }
-senha()    { local v; printf '\033[1;36m%s\033[0m' "$1" > /dev/tty; read -r -s v < /dev/tty; printf '\n' > /dev/tty; echo "$v"; }
+# Reads one answer key by key so both Enter codes end it: some web consoles (e.g. Hostinger's) send only "\r",
+# which a normal `read` never takes as Enter. hide=1 for passwords.
+_ler() {
+  local hide=$1 v="" c
+  while IFS= read -r -s -n1 c < /dev/tty; do
+    case "$c" in
+      ""|$'\r'|$'\n') break ;;
+      $'\177'|$'\b') [ -n "$v" ] && { v=${v%?}; printf '\b \b' > /dev/tty; } ;;
+      *) v+=$c; [ "$hide" = 1 ] && printf '*' > /dev/tty || printf '%s' "$c" > /dev/tty ;;
+    esac
+  done
+  printf '\n' > /dev/tty
+  echo "$v"
+}
+pergunta() { printf '\n\033[1;36m%s\033[0m' "$1" > /dev/tty; _ler 0; }
+senha()    { printf '\033[1;36m%s\033[0m' "$1" > /dev/tty; _ler 1; }
 
 [ "$(id -u)" -eq 0 ] || erro "Rode como administrador: sudo bash instalar.sh"
 touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
@@ -97,6 +111,7 @@ if [ -f .env ]; then
   ok "Configuração anterior encontrada: mantendo domínio e senhas."
   DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
 else
+  stty sane < /dev/tty 2>/dev/null || true  # Enter must end the answer even if a previous step left the terminal in raw mode
   [ -n "${DOMAIN:-}" ] || echo -e "${AMARELO}Responda as perguntas abaixo (digite e aperte Enter):${NC}" > /dev/tty
   DOMAIN=${DOMAIN:-$(pergunta "Domínio do sistema (ex.: atendimento.suaempresa.com.br): ")}
   DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')

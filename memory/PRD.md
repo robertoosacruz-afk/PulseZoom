@@ -655,3 +655,6 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - o tutorial explica a etapa e mostra como passar DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD já no comando.
   - Problema encontrado no mesmo pacote: faltava pywebpush (e aiohttp, http-ece, py-vapid) no installer/requirements.txt, e o sistema não iniciaria na VPS. As bibliotecas foram adicionadas.
   - As chaves VAPID passam a ser geradas uma vez e guardadas no banco (app_secrets) quando não existem no ambiente.
+- 2026-12-14 (2): o instalador ainda travou na 1ª pergunta (o Enter não avançava no terminal do navegador da Hostinger).
+  - Correção: as respostas são lidas tecla por tecla (aceita \\r e \\n, com backspace; testado num pseudo-terminal), há stty sane antes das perguntas, e o bootstrap passa DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD para dentro da sessão tmux.
+  - Recomendado: instalar mandando as respostas já no comando, sem digitar nada.

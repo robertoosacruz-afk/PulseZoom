@@ -36,7 +36,9 @@ if command -v tmux >/dev/null && [ -z "${TMUX:-}" ] && [ -t 0 -o -e /dev/tty ]; 
   echo "    tmux attach -t pulsezoom"
   echo "(o andamento também fica em /var/log/pulsezoom-instalacao.log)"
   sleep 4
-  tmux new-session -s pulsezoom "bash '$DESTINO/instalar.sh'; echo; echo 'Pressione Enter para sair'; read -r _" </dev/tty >/dev/tty 2>&1 \
+  ENVS=""  # answers given in the command (DOMAIN=... ADMIN_EMAIL=... ADMIN_PASSWORD=...) must reach the tmux session too
+  for v in DOMAIN ADMIN_EMAIL ADMIN_PASSWORD; do [ -n "${!v:-}" ] && ENVS="$ENVS $v=$(printf '%q' "${!v}")"; done
+  tmux new-session -s pulsezoom "env$ENVS bash '$DESTINO/instalar.sh'; echo; echo 'Pressione Enter para sair'; read -r _" </dev/tty >/dev/tty 2>&1 \
     || exec bash "$DESTINO/instalar.sh"
   exit 0
 fi
