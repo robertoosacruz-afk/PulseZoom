@@ -149,6 +149,40 @@ async def on_charge_paid(rec: dict) -> None:
     await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt, "plan.due_day": day}})
     await sync_plan_charge(cid)
     await notify_client_chats(cid)
+    await credit_referrer(cid)
+
+
+async def credit_referrer(cid: str) -> None:
+    """First monthly charge paid by a referred client: the client who referred them gets the automatic referral discount (once)."""
+    cfg = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})
+    if not (cfg.get("enabled") and cfg.get("cents")):
+        return
+    c = await db.gestao_clients.find_one({"_id": cid}, {"name": 1, "info.referred_by": 1, "referral_credited": 1})
+    ref = ((c or {}).get("info") or {}).get("referred_by", "").strip()
+    if not ref or c.get("referral_credited"):
+        return
+    if await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": "paid"}) != 1:
+        return  # only on the first monthly charge
+    import re
+    from gestao import fmt_val, log_history
+    r = await db.gestao_clients.find_one({"_id": {"$ne": cid}, "status": {"$ne": "cancelled"}, "name": {"$regex": f"^{re.escape(ref)}$", "$options": "i"}})
+    if not r:
+        return
+    if (await db.gestao_clients.update_one({"_id": cid, "referral_credited": None}, {"$set": {"referral_credited": {"referrer_id": r["_id"], "cents": cfg["cents"], "at": now_iso()}}})).modified_count == 0:
+        return
+    note = f"Indicação de {c['name']}"
+    ch = await db.gestao_receivables.find_one({"plan_client_id": r["_id"], "status": "open"})
+    base = ch and ch["amount_cents"] + (ch.get("discount_cents") or 0)
+    if ch and not ch.get("discount_cents") and cfg["cents"] < base:
+        await set_discount(ch["_id"], base, cfg["cents"], note, "Automático")
+        where = "nesta mensalidade"
+    else:  # already discounted (or no open charge): it goes to the next one, adding up with any pending discount
+        pend = (r.get("discount_next") or {}).get("cents") or 0
+        await db.gestao_clients.update_one({"_id": r["_id"]}, {"$set": {"discount_next": {"cents": pend + cfg["cents"], "note": note, "by_name": "Automático", "at": now_iso()}}})
+        where = "na próxima mensalidade"
+    await log_history(r["_id"], "Automático", f"Desconto de indicação {where} ({c['name']} pagou a 1ª mensalidade)",
+                      [{"field": "Desconto", "old": "—", "new": fmt_val("x_cents", cfg["cents"])}])
+    await notify_client_chats(r["_id"])
 
 
 async def notify_client_chats(cid: str) -> None:

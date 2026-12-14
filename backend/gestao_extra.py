@@ -73,6 +73,11 @@ class GSettingsIn(BaseModel):
     pix_key: str = Field("", max_length=200)
 
 
+class ReferralIn(BaseModel):
+    enabled: bool = False
+    cents: int = Field(0, ge=0, le=10_000_000)
+
+
 class MediaLabelIn(BaseModel):
     label: str = Field("", max_length=60)
 
@@ -377,6 +382,17 @@ def router(approved_user) -> APIRouter:
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items()},
                                                                   "pix_key": body.pix_key.strip(), "updated_at": now_iso()}}, upsert=True)
         return await get_gsettings()
+
+    @r.get("/referral-settings")
+    async def read_referral():
+        return {"enabled": False, "cents": 0, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
+
+    @r.put("/referral-settings")
+    async def save_referral(body: ReferralIn):
+        if body.enabled and not body.cents:
+            raise HTTPException(400, "Informe o valor do desconto")
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"referral": body.model_dump(), "updated_at": now_iso()}}, upsert=True)
+        return body.model_dump()
 
     @r.get("/plan-costs")
     async def read_plan_costs():

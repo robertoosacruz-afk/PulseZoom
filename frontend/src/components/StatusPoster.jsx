@@ -4,7 +4,8 @@ import { CircleDashed, ImagePlus, X, Send } from "lucide-react";
 import { api } from "@/lib/api";
 
 const COLORS = [["verde", "#128C7E"], ["azul", "#1E6FD9"], ["roxo", "#7E57C2"], ["vermelho", "#C62828"], ["laranja", "#EF6C00"], ["preto", "#111111"]];
-const LABEL = { queued: "Enviando…", sending: "Enviando…", sent: "Publicado", failed: "Falhou" };
+const LABEL = { queued: "Enviando…", sending: "Enviando…", sent: "Publicado", failed: "Falhou", scheduled: "Agendado", cancelled: "Cancelado" };
+const fmtWhen = (iso) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 // Post a WhatsApp Status (text on a color, or photo/video with caption) from the company's number. Whole team (admins and attendants).
 export function StatusPoster({ connected }) {
@@ -12,6 +13,7 @@ export function StatusPoster({ connected }) {
   const [color, setColor] = useState("verde");
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [at, setAt] = useState("");
   const [posts, setPosts] = useState([]);
   const input = useRef(null);
   const load = () => api.get("/whatsapp/status").then((r) => setPosts(r.data)).catch(() => {});
@@ -21,8 +23,9 @@ export function StatusPoster({ connected }) {
     const fd = new FormData();
     fd.append("text", text); fd.append("color", color);
     if (file) fd.append("file", file);
+    if (at) fd.append("at", new Date(at).toISOString());
     setBusy(true);
-    try { await api.post("/whatsapp/status", fd); toast.success("Status enviado para o WhatsApp"); setText(""); setFile(null); load(); }
+    try { await api.post("/whatsapp/status", fd); toast.success(at ? `Status agendado para ${fmtWhen(new Date(at).toISOString())}` : "Status enviado para o WhatsApp"); setText(""); setFile(null); setAt(""); load(); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível postar o status"); }
     setBusy(false);
   };
@@ -41,10 +44,15 @@ export function StatusPoster({ connected }) {
           <div className="flex gap-2">
             <input ref={input} type="file" accept="image/*,video/*" className="hidden" data-testid="status-file" onChange={(e) => setFile(e.target.files?.[0] || null)} />
             <button type="button" data-testid="status-pick-file" onClick={() => input.current?.click()} className="h-9 px-3 rounded-lg border border-white/[0.1] text-xs text-slate-300 flex items-center gap-1.5 hover:bg-white/[0.04]"><ImagePlus className="h-4 w-4" /> Foto ou vídeo</button>
-            <button type="button" data-testid="status-post" disabled={busy || !connected || (!text.trim() && !file)} onClick={post}
-              className="h-9 px-4 rounded-lg bg-emerald-500 text-emerald-950 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40"><Send className="h-3.5 w-3.5" /> Postar status</button>
+            <button type="button" data-testid="status-post" disabled={busy || (!connected && !at) || (!text.trim() && !file)} onClick={post}
+              className="h-9 px-4 rounded-lg bg-emerald-500 text-emerald-950 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40"><Send className="h-3.5 w-3.5" /> {at ? "Agendar status" : "Postar status"}</button>
           </div>
-          {!connected && <p className="text-[11px] text-amber-300">Conecte o WhatsApp acima para postar.</p>}
+          <label className="flex items-center gap-2 text-[11px] text-slate-400">Agendar para
+            <input data-testid="status-at" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)}
+              className="h-8 rounded-md bg-[#1A2130] border border-white/[0.08] px-2 text-xs text-slate-200 [color-scheme:dark]" />
+            {at && <button type="button" data-testid="status-at-clear" onClick={() => setAt("")} className="text-slate-500 hover:text-slate-300">postar agora</button>}
+          </label>
+          {!connected && <p className="text-[11px] text-amber-300">{at ? "O WhatsApp precisa estar conectado no horário agendado." : "Conecte o WhatsApp acima para postar (ou agende)."}</p>}
         </div>
         <div data-testid="status-preview" className="aspect-[9/16] max-h-64 rounded-xl overflow-hidden grid place-items-center relative text-center p-3"
           style={{ background: file ? "#000" : COLORS.find(([c]) => c === color)[1] }}>
@@ -55,11 +63,13 @@ export function StatusPoster({ connected }) {
       </div>
       {posts.length > 0 && (
         <ul data-testid="status-history" className="mt-4 space-y-1.5">
-          {posts.slice(0, 6).map((p) => (
+          {posts.slice(0, 10).map((p) => (
             <li key={p.id} data-testid={`status-post-${p.id}`} className="text-xs text-slate-400 flex gap-2">
-              <span className={p.status === "sent" ? "text-emerald-300" : p.status === "failed" ? "text-rose-300" : "text-amber-300"}>{LABEL[p.status] || p.status}</span>
+              <span className={p.status === "sent" ? "text-emerald-300" : p.status === "failed" ? "text-rose-300" : p.status === "scheduled" ? "text-sky-300" : p.status === "cancelled" ? "text-slate-500" : "text-amber-300"}>{LABEL[p.status] || p.status}</span>
               <span className="truncate flex-1">{p.kind === "text" ? p.text : `${p.kind === "video" ? "Vídeo" : "Foto"}${p.text ? ` · ${p.text}` : ""}`}</span>
-              <span className="text-slate-500">{p.created_by_name} · {new Date(p.created_at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+              <span className="text-slate-500">{p.created_by_name} · {p.scheduled_for ? `para ${fmtWhen(p.scheduled_for)}` : fmtWhen(p.created_at)}</span>
+              {p.status === "scheduled" && <button type="button" data-testid={`status-cancel-${p.id}`} onClick={() => api.delete(`/whatsapp/status/${p.id}`).then(load).catch((e) => toast.error(e.response?.data?.detail || "Não foi possível cancelar"))}
+                className="text-rose-300 hover:text-rose-200">cancelar</button>}
             </li>
           ))}
         </ul>

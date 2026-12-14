@@ -1,5 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PlanProfit } from "@/components/gestao/PlanProfit";
+import { ReferralSettings } from "@/components/gestao/ReferralSettings";
 import { DueOverview } from "@/components/gestao/DueOverview";
 import { useEffect, useState } from "react";
 import { CheckCircle2, BellRing } from "lucide-react";
@@ -81,7 +82,7 @@ export default function GFinance() {
       <div className="mt-3"><DueOverview /></div>
         </TabsContent>
         <TabsContent value="lucro" className="mt-4"><PlanProfit /></TabsContent>
-        <TabsContent value="lembretes" className="mt-4"><ReminderSettings onRun={load} /></TabsContent>
+        <TabsContent value="lembretes" className="mt-4"><ReminderSettings onRun={load} /><ReferralSettings /></TabsContent>
         <TabsContent value="contas" className="mt-4">
       <div className="flex gap-2 flex-wrap">
         {FILTERS.map(([id, label]) => (

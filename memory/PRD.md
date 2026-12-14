@@ -628,3 +628,12 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - mensagem nova de cliente avisa o atendente da conversa, ou toda a equipe se ninguém pegou;
     - tocar abre a conversa; os aparelhos que desligaram são removidos.
   - O envio real de status e de notificação ainda não foi testado em aparelho, porque o WhatsApp do preview está desconectado e não há celular para o teste.
+- 2026-12-14: status agendado, indicação automática e contador no ícone.
+  - Status agendado: o formulário aceita "at" (ISO); o envio fica na fila com created_at no futuro (a fila só envia quando chega a hora).
+    - Situações: scheduled, depois sent/failed; dá para cancelar (DELETE /api/whatsapp/status/{id}).
+    - O WhatsApp precisa estar conectado na hora marcada; a tolerância é de 10 min, depois falha.
+  - Indicação automática (settings gestao.referral {enabled, cents}; cartão na aba Lembretes do Financeiro):
+    - na 1ª mensalidade paga do cliente indicado, quem consta em "Indicado por" (nome exato, sem diferenciar maiúsculas) ganha o desconto;
+    - vai na mensalidade em aberto ou, se ela já tem desconto ou não existe, soma ao desconto da próxima;
+    - acontece uma vez por cliente (marca referral_credited) e entra no histórico de quem ganhou.
+  - Contador no ícone: GET /api/conversations/unread-count + navigator.setAppBadge (AppBadge, a cada 20 s e ao voltar para o app).

@@ -373,8 +373,11 @@ class WhatsAppBridge:
 
     async def _expire_outbox(self) -> None:
         cutoff = (datetime.now(timezone.utc) - OUTBOX_MAX_AGE).isoformat()
-        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1, "conversation_id": 1, "action": 1}):
+        async for job in db.wa_outbox.find({"status": {"$in": ["queued", "sending"]}, "created_at": {"$lt": cutoff}}, {"message_id": 1, "conversation_id": 1, "action": 1, "status_post_id": 1}):
             await db.wa_outbox.update_one({"_id": job["_id"]}, {"$set": {"status": "failed", "finished_at": datetime.now(timezone.utc)}})
+            if job.get("status_post_id"):
+                await db.wa_status_posts.update_one({"_id": job["status_post_id"]}, {"$set": {"status": "failed"}})
+                continue
             field = f"{job['action']}_delivery" if job.get("action") else "delivery"
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": {field: "failed"}})
             await notify(job.get("conversation_id"), "delivery")

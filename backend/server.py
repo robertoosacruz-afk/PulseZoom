@@ -730,6 +730,14 @@ async def due_counts(status: Optional[str] = None, assigned: Optional[str] = Non
     return counts
 
 
+@api.get("/conversations/unread-count")
+async def unread_count(user=Depends(approved_user)):
+    """Unread customer messages in the chats this user can see (app icon badge)."""
+    q = {**_list_query(None, None, None, user), "status": {"$ne": "resolved"}, "unread": {"$gt": 0}}
+    r = await db.conversations.aggregate([{"$match": q}, {"$group": {"_id": None, "n": {"$sum": "$unread"}}}]).to_list(1)
+    return {"unread": r[0]["n"] if r else 0}
+
+
 @api.get("/conversations/status-counts")
 async def status_counts(assigned: Optional[str] = None, search: Optional[str] = None, user=Depends(approved_user)):
     """Conversations per status under the current tab/search (ignores the status filter itself)."""

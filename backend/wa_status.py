@@ -1,4 +1,6 @@
 """Post a WhatsApp Status (text, photo or video) from the company's connected number."""
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from core import db, new_id, now_iso
@@ -19,15 +21,27 @@ def router(team_user) -> APIRouter:
         return [{**{k: v for k, v in p.items() if k != "_id"}, "id": p["_id"]} for p in posts]
 
     @r.post("")
-    async def post_status(text: str = Form("", max_length=700), color: str = Form("verde"), file: UploadFile | None = File(None), user=Depends(team_user)):
+    async def post_status(text: str = Form("", max_length=700), color: str = Form("verde"), file: UploadFile | None = File(None),
+                          at: str = Form(""), user=Depends(team_user)):
+        """at: ISO date-time with offset (empty = now). Scheduled posts wait in the send queue until that moment."""
         text = text.strip()
+        when = None
+        if at:
+            try:
+                when = datetime.fromisoformat(at).astimezone(timezone.utc)
+            except ValueError:
+                raise HTTPException(422, "Data e hora inválidas")
+            if when <= datetime.now(timezone.utc):
+                raise HTTPException(400, "Escolha um horário no futuro")
         conn = await db.wa_connection.find_one({"_id": "singleton"}) or {}
-        if conn.get("status") != "connected":
+        if not when and conn.get("status") != "connected":
             raise HTTPException(400, "Conecte o WhatsApp da empresa (menu Conexão) para postar status.")
         if not text and not file:
             raise HTTPException(422, "Escreva um texto ou escolha uma foto ou vídeo")
         pid = new_id()
-        doc = {"_id": pid, "text": text, "kind": "text", "status": "queued", "created_at": now_iso(), "created_by_name": user.get("name") or user.get("email")}
+        sched = {"created_at": when.isoformat()} if when else {}
+        doc = {"_id": pid, "text": text, "kind": "text", "status": "scheduled" if when else "queued", "created_at": now_iso(),
+               "scheduled_for": when.isoformat() if when else None, "created_by_name": user.get("name") or user.get("email")}
         if file:
             if not (file.content_type or "").startswith(MEDIA):
                 raise HTTPException(415, "Envie uma foto ou um vídeo")
@@ -37,10 +51,18 @@ def router(team_user) -> APIRouter:
             att = await save_file(data, file.filename or "status", file.content_type, uploaded_by=str(user["_id"]))
             doc.update(kind=att["kind"], attachment=att)
             await db.wa_status_posts.insert_one(doc)
-            await enqueue_file(None, None, STATUS_JID, att, text, status_post_id=pid)
+            await enqueue_file(None, None, STATUS_JID, att, text, status_post_id=pid, **sched)
         else:
             await db.wa_status_posts.insert_one({**doc, "color": color if color in COLORS else "verde"})
-            await enqueue_text(None, None, STATUS_JID, text, status_post_id=pid, status_bg=COLORS.get(color, COLORS["verde"]))
-        return {"id": pid, "status": "queued"}
+            await enqueue_text(None, None, STATUS_JID, text, status_post_id=pid, status_bg=COLORS.get(color, COLORS["verde"]), **sched)
+        return {"id": pid, "status": doc["status"]}
+
+    @r.delete("/{pid}")
+    async def cancel_scheduled(pid: str, user=Depends(team_user)):
+        res = await db.wa_status_posts.update_one({"_id": pid, "status": "scheduled"}, {"$set": {"status": "cancelled"}})
+        if not res.modified_count:
+            raise HTTPException(400, "Só dá para cancelar um status que ainda está agendado")
+        await db.wa_outbox.update_many({"status_post_id": pid, "status": "queued"}, {"$set": {"status": "cancelled"}})
+        return {"ok": True}
 
     return r
