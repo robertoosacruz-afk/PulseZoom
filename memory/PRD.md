@@ -637,3 +637,6 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - vai na mensalidade em aberto ou, se ela já tem desconto ou não existe, soma ao desconto da próxima;
     - acontece uma vez por cliente (marca referral_credited) e entra no histórico de quem ganhou.
   - Contador no ícone: GET /api/conversations/unread-count + navigator.setAppBadge (AppBadge, a cada 20 s e ao voltar para o app).
+- 2026-12-14: status repetido toda semana (wa_status_repeats: dias da semana, hora em horário de Brasília, conteúdo, ativo).
+  - Cada repetição tem sempre a próxima postagem agendada na fila; o cron de 15 min (ensure_repeats) agenda a seguinte depois de cada envio ou falha.
+  - "Parar" desativa a repetição e cancela a postagem agendada.
