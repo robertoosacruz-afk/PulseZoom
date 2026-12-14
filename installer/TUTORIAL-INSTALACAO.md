@@ -89,7 +89,7 @@ O resto é automático: instala o Docker, libera as portas do site, cria memóri
 
 > A instalação leva **de 5 a 15 minutos**. **Logo no começo** ela faz as 3 perguntas acima: digite cada resposta e aperte Enter. Depois disso não precisa digitar mais nada.
 
-> **A conexão caiu?** (ex.: no terminal do navegador da Hostinger aparece "Could not reconnect – your session has ended"). A instalação **continua rodando**. Entre de novo na VPS e digite `tmux attach -t pulsezoom` para voltar à tela dela. Se preferir, rode o comando de instalação de novo: ele continua de onde parou.
+> **A conexão caiu?** (ex.: no terminal do navegador da Hostinger aparece "Could not reconnect – your session has ended"). A instalação **continua rodando**. Entre de novo na VPS e digite `tail -f /var/log/pulsezoom-instalacao.log` para voltar a acompanhar. Se preferir, rode o comando de instalação de novo: ele continua de onde parou.
 
 > **Dica:** dá para já mandar as respostas no comando e não precisar digitar nada (troque pelos seus dados):
 > ```bash

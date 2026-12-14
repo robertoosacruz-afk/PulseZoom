@@ -30,7 +30,7 @@ achar_tty() {
     p=$(readlink -f "/proc/$$/fd/$fd" 2>/dev/null) || continue
     case "$p" in /dev/pts/*|/dev/tty[0-9]*|/dev/ttyS*|/dev/hvc*|/dev/console) [ -r "$p" ] && [ -w "$p" ] && { echo "$p"; return 0; } ;; esac
   done
-  tty -s </dev/tty 2>/dev/null && { echo /dev/tty; return 0; }
+  tty -s 2>/dev/null </dev/tty && { echo /dev/tty; return 0; }
   return 1
 }
 TTY=$(achar_tty || true)
@@ -52,6 +52,7 @@ _ler() {
 }
 pergunta() { [ -n "$TTY" ] || return 1; printf '\n\033[1;36m%s\033[0m' "$1" > "$TTY"; _ler 0; }
 senha()    { [ -n "$TTY" ] || return 1; printf '\033[1;36m%s\033[0m' "$1" > "$TTY"; _ler 1; }
+rnd() { openssl rand -hex "$1" 2>/dev/null || head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 sem_terminal() {
   echo -e "\n${VERMELHO}✖ Não consegui ler as respostas neste terminal.${NC}"
   echo "Rode o comando de novo já com as respostas, tudo numa linha (troque pelos seus dados):"
@@ -84,7 +85,20 @@ if [ ! -f .env ]; then
     ADMIN_PASSWORD=$P1
   fi
   [ "${#ADMIN_PASSWORD}" -ge 8 ] || erro "A senha precisa de pelo menos 8 caracteres."
+  if grep -qw avx /proc/cpuinfo; then MONGO_IMAGE=mongo:7; else MONGO_IMAGE=mongo:4.4; fi
+  {
+    echo "DOMAIN=$DOMAIN"
+    echo "ADMIN_EMAIL=$ADMIN_EMAIL"
+    echo "ADMIN_PASSWORD=${ADMIN_PASSWORD//\$/\$\$}"
+    echo "JWT_SECRET=$(rnd 32)"
+    echo "WEBHOOK_CRON_SECRET=$(rnd 24)"
+    echo "MONGO_IMAGE=$MONGO_IMAGE"
+    echo "TZ=America/Sao_Paulo"
+  } > .env
+  chmod 600 .env
+  ok "Configuração salva em $DIR/.env"
 fi
+[ "${1:-}" = "--perguntas" ] && exit 0  # bootstrap: only the questions, the rest runs in the background
 
 touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
 trap 'relatar "$ETAPA" failed; echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
@@ -152,23 +166,9 @@ ok "Docker $(docker --version | awk '{print $3}' | tr -d ,) pronto"
 
 # ---------- 4. Configuração ----------
 info "Configurando"
-if [ -f .env ]; then
-  ok "Configuração anterior encontrada: mantendo domínio e senhas."
-  DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
-else
-  if grep -qw avx /proc/cpuinfo; then MONGO_IMAGE=mongo:7; else MONGO_IMAGE=mongo:4.4; fi
-  {
-    echo "DOMAIN=$DOMAIN"
-    echo "ADMIN_EMAIL=$ADMIN_EMAIL"
-    echo "ADMIN_PASSWORD=${ADMIN_PASSWORD//\$/\$\$}"
-    echo "JWT_SECRET=$(openssl rand -hex 32)"
-    echo "WEBHOOK_CRON_SECRET=$(openssl rand -hex 24)"
-    echo "MONGO_IMAGE=$MONGO_IMAGE"
-    echo "TZ=America/Sao_Paulo"
-  } > .env
-  chmod 600 .env
-  ok "Configuração salva em $DIR/.env"
-fi
+[ -f .env ] || erro "Configuração não encontrada. Rode o comando de instalação de novo."
+DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
+ok "Domínio: $DOMAIN"
 
 IP_SERVIDOR=$(curl -fsS --max-time 10 https://api.ipify.org || true)
 IP_DOMINIO=$(dig +short "$DOMAIN" A | grep -E '^[0-9.]+$' | tail -n1 || true)

@@ -33,21 +33,20 @@ for fd in 0 1 2; do
   p=$(readlink -f "/proc/$$/fd/$fd" 2>/dev/null) || continue
   case "$p" in /dev/pts/*|/dev/tty[0-9]*|/dev/ttyS*|/dev/hvc*|/dev/console) [ -r "$p" ] && [ -w "$p" ] && { PZ_TTY=$p; break; } ;; esac
 done
-[ -n "$PZ_TTY" ] || { tty -s </dev/tty 2>/dev/null && PZ_TTY=/dev/tty; }
+[ -n "$PZ_TTY" ] || { tty -s 2>/dev/null </dev/tty && PZ_TTY=/dev/tty; }
 export PZ_TTY
-# The install takes a while: run it inside tmux so a dropped SSH / web-console session does not stop it.
-command -v tmux >/dev/null || apt-get install -y -qq tmux >/dev/null 2>&1 || true
-if command -v tmux >/dev/null && [ -z "${TMUX:-}" ] && [ -n "$PZ_TTY" ]; then
-  tmux kill-session -t pulsezoom 2>/dev/null || true
-  echo
-  echo "A instalação vai rodar numa sessão protegida. Se a conexão cair, entre de novo na VPS e digite:"
-  echo "    tmux attach -t pulsezoom"
-  echo "(o andamento também fica em /var/log/pulsezoom-instalacao.log)"
-  sleep 4
-  ENVS=""  # answers given in the command (DOMAIN=... ADMIN_EMAIL=... ADMIN_PASSWORD=...) must reach the tmux session too
-  for v in DOMAIN ADMIN_EMAIL ADMIN_PASSWORD; do [ -n "${!v:-}" ] && ENVS="$ENVS $v=$(printf '%q' "${!v}")"; done
-  if tmux new-session -s pulsezoom "env PZ_TTY=\$(tty)$ENVS bash '$DESTINO/instalar.sh'; echo; echo 'Pressione Enter para sair'; read -r _" <"$PZ_TTY" >"$PZ_TTY" 2>&1; then exit 0; fi
-  echo "Sessão protegida indisponível neste terminal; instalando direto (não feche esta janela)."
-fi
-if [ -n "$PZ_TTY" ]; then exec bash "$DESTINO/instalar.sh" <"$PZ_TTY"; fi
-exec bash "$DESTINO/instalar.sh"
+# 1) Questions now, on screen. 2) The long part runs in the background (a dropped web-console session cannot stop it)
+# while this screen follows the log. tmux is not used: some web consoles (Hostinger) never show its screen.
+LOG=/var/log/pulsezoom-instalacao.log
+tmux kill-session -t pulsezoom 2>/dev/null || true  # an older stuck attempt
+pkill -f "bash $DESTINO/instalar.sh" 2>/dev/null || true
+if [ -n "$PZ_TTY" ]; then bash "$DESTINO/instalar.sh" --perguntas <"$PZ_TTY"; else bash "$DESTINO/instalar.sh" --perguntas </dev/null; fi
+: > "$LOG"
+setsid nohup bash "$DESTINO/instalar.sh" </dev/null >/dev/null 2>&1 &
+PID=$!
+echo
+echo "Instalando... (leva de 5 a 15 minutos, não precisa digitar nada)"
+echo "Se a conexão cair, a instalação continua. Para acompanhar de novo, digite:"
+echo "    tail -f $LOG"
+echo
+tail -n +1 --pid="$PID" -f "$LOG" 2>/dev/null || wait "$PID"
