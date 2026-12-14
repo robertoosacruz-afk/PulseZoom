@@ -18,6 +18,7 @@ export default function GClients() {
   const [del, setDel] = useState(null);
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState(params.get("abrir"));
+  const [backChat] = useState(() => params.get("chat")); // opened from a chat: closing the ficha returns to that chat
   useEffect(() => { if (params.get("abrir") || params.get("venc")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
@@ -91,7 +92,7 @@ export default function GClients() {
       </div>
       {items.length === 0 && <Empty testId="gclient-empty">{status === "cancelled" ? "Nenhum cadastro cancelado." : "Nenhum cliente encontrado."}</Empty>}
       <ClientForm open={form.open} client={form.client} onOpenChange={(open) => setForm({ ...form, open })} onSaved={load} />
-      <ClientDetail clientId={view} onOpenChange={(o) => !o && setView(null)} />
+      <ClientDetail clientId={view} onOpenChange={(o) => { if (o) return; setView(null); if (backChat) navigate("/", { state: { open: backChat } }); }} />
       <Confirm open={!!cancel} onOpenChange={(o) => !o && setCancel(null)} title="Cancelar cadastro?" confirmLabel="Cancelar cadastro"
         description={`"${cancel?.name}" sai da contagem e da lista de vendas, mas o histórico continua guardado. Você pode reativar quando quiser.`} onConfirm={doCancel} />
       <Confirm open={!!del} onOpenChange={(o) => !o && setDel(null)} title="Excluir cliente?" description={`"${del?.name}" será apagado de vez da Gestão. Se quiser só tirar da contagem, use "Cancelar cadastro".`} onConfirm={remove} />

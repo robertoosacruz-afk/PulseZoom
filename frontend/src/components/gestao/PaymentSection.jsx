@@ -38,8 +38,11 @@ export function buildPlan({ total, qty, prazo, firstDue, method, subscription })
   }));
 }
 
-function PlanTable({ rows, onRows, methods }) {
-  const set = (i, patch) => onRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+// changing the 1st due date moves the next installments to the same day, keeping the edited amounts
+const shiftDates = (rows, first, prazo) => rows.map((r, k) => ({ ...r, due_date: Number(prazo) === 30 ? addMonths(first, k) : addDays(first, k * Math.max(1, Number(prazo) || 30)) }));
+
+function PlanTable({ rows, onRows, methods, onFirstDue }) {
+  const set = (i, patch) => (i === 0 && patch.due_date ? onFirstDue(patch.due_date) : onRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r))));
   return (
     <div className="mt-3 overflow-x-auto">
       <div className="min-w-[460px] space-y-1.5">
@@ -69,6 +72,7 @@ export function PaymentSection({ f, setF, subtotal, total, methods, onMethods })
     if (f.discountPct) setF((x) => ({ ...x, discount: centsInput(Math.round((subtotal * (parseFloat(String(x.discountPct).replace(",", ".")) || 0)) / 100)) }));
   }, [subtotal]); // eslint-disable-line react-hooks/exhaustive-deps
   const planSum = (f.plan || []).reduce((t, r) => t + toCents(r.amount), 0);
+  const setFirstDue = (first_due) => { if (!first_due) return; setF((x) => { const n = { ...x, first_due, plan: shiftDates(x.plan || [], first_due, subscription ? 30 : x.prazo) }; return { ...n, keepPlan: planKey(n, total) }; }); };
   const pickMain = (method) => setF({ ...f, method, ...(isSplitMethod(method) ? { split: true, splitMethod: method } : {}) });
   const setPct = (pct) => setF({ ...f, discountPct: pct, discount: pct ? centsInput(Math.round((subtotal * (parseFloat(String(pct).replace(",", ".")) || 0)) / 100)) : "" });
   return (
@@ -91,12 +95,12 @@ export function PaymentSection({ f, setF, subtotal, total, methods, onMethods })
             <div className="col-span-2 sm:col-span-1"><Label className="text-[11px] text-slate-400">Pagamento</Label><div className="mt-1"><MethodSelect testId="gsale-split-method" value={f.splitMethod} onChange={(splitMethod) => setF({ ...f, splitMethod })} methods={methods} onManage={() => setManaging(true)} small /></div></div>
             {!subscription && <div><Label className="text-[11px] text-slate-400">Quantidade</Label><Input data-testid="gsale-installments" type="number" min={1} max={120} value={f.qty} onChange={(e) => setF({ ...f, qty: Math.min(120, Math.max(1, Number(e.target.value) || 1)) })} className={`${fieldCls} h-9 mt-1`} /></div>}
             {!subscription && <div><Label className="text-[11px] text-slate-400">Prazo (dias)</Label><Input data-testid="gsale-prazo" type="number" min={1} value={f.prazo} onChange={(e) => setF({ ...f, prazo: Math.max(1, Number(e.target.value) || 30) })} className={`${fieldCls} h-9 mt-1`} /></div>}
-            <div className={subscription ? "col-span-2 sm:col-span-3" : "col-span-2 sm:col-span-1"}><Label className="text-[11px] text-slate-400">1º vencimento</Label><Input data-testid="gsale-first-due" type="date" value={f.first_due} onChange={(e) => setF({ ...f, first_due: e.target.value })} className={`${fieldCls} h-9 mt-1`} /></div>
+            <div className={subscription ? "col-span-2 sm:col-span-3" : "col-span-2 sm:col-span-1"}><Label className="text-[11px] text-slate-400">1º vencimento</Label><Input data-testid="gsale-first-due" type="date" value={f.first_due} onChange={(e) => setFirstDue(e.target.value)} className={`${fieldCls} h-9 mt-1`} /></div>
           </div>
           {subscription
             ? <p data-testid="gsale-subscription-info" className="text-xs text-amber-200/90 mt-3">Assinatura de <b>{brl(total)}</b> por mês, sem data para acabar. Os próximos 12 meses ficam previstos no Financeiro e, perto do fim, o sistema gera mais 12 sozinho. Para parar, cancele a venda.</p>
             : <p data-testid="gsale-plan-sum" className={`text-xs mt-3 ${planSum === total ? "text-emerald-300" : "text-rose-300"}`}>Soma das parcelas: {brl(planSum)}{planSum !== total ? ` · falta ajustar ${brl(total - planSum)}` : " ✓"}</p>}
-          <PlanTable rows={f.plan || []} onRows={(plan) => setF({ ...f, plan })} methods={methods} />
+          <PlanTable rows={f.plan || []} onRows={(plan) => setF({ ...f, plan })} methods={methods} onFirstDue={setFirstDue} />
         </div>
       )}
       <ListManager open={managing} onOpenChange={setManaging} title="Formas de pagamento" endpoint="/gestao/payment-methods" testId="gpay-methods-manager"

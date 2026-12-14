@@ -677,3 +677,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
   - "Lançar venda" pelo cartão do chat volta para a conversa ao salvar ou fechar (param chat=).
   - A Inbox abre ?c=<conversa> (usado pelas notificações do celular).
   - Vídeo no chat: /api/media responde por pedaços (Range 206, cópia local em /tmp/pz-video-cache) para avançar e voltar; botão Expandir (tela cheia).
+
+## 2026-12-14
+- Nova venda: 1º vencimento das parcelas (campo ou linha 1) move os demais meses para o mesmo dia, mantendo valores.
+- Ficha do cliente aberta pelo chat volta ao mesmo chat ao fechar (?chat=).
+- Corrigido: fechar foto no chat trocava o cliente (Inbox agora limpa location.state.open após aplicar).

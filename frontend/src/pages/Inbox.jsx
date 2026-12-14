@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import ConversationList from "@/components/ConversationList";
 import ChatWorkspace from "@/components/ChatWorkspace";
 import { api } from "@/lib/api";
@@ -12,8 +12,13 @@ import { Label } from "@/components/ui/label";
 
 export default function Inbox() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [activeId, setActiveId] = useState(() => location.state?.open || new URLSearchParams(location.search).get("c") || null); // ?c= from phone notifications
-  useEffect(() => { if (location.state?.open) setActiveId(location.state.open); }, [location.state]);
+  useEffect(() => { // apply once, then clear: closing a photo goes back in history and must not reopen an older chat
+    if (!location.state?.open) return;
+    setActiveId(location.state.open);
+    navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [location.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const [refreshKey, setRefreshKey] = useState(0);
   const [simOpen, setSimOpen] = useState(false);
   const [sim, setSim] = useState({ customer_name: "", customer_phone: "", text: "" });

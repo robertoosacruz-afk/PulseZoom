@@ -55,7 +55,7 @@ export function GestaoChatCard({ phone, conversationId }) {
         <div data-testid="chat-gestao-body" className={switching ? "pointer-events-none opacity-40" : ""}>
         <ChatPlanBox key={d.client.id} conversationId={conversationId} client={d.client} charge={d.plan_charge} onPaid={() => setTick((n) => n + 1)} />
         <div className="grid grid-cols-2 gap-2 mt-3">
-          <button type="button" data-testid="chat-gestao-open-client" onClick={() => navigate(`/gestao/clientes?abrir=${d.client.id}`)}
+          <button type="button" data-testid="chat-gestao-open-client" onClick={() => navigate(`/gestao/clientes?abrir=${d.client.id}&chat=${conversationId}`)}
             className="h-9 rounded-lg border border-white/[0.1] text-xs flex items-center justify-center gap-1.5 hover:border-emerald-500/50 hover:text-emerald-300"><UserRound className="h-3.5 w-3.5" /> Abrir ficha</button>
           <button type="button" data-testid="chat-gestao-new-sale" disabled={d.client.status === "cancelled"} onClick={() => navigate(`/gestao/vendas?nova=1&cliente=${d.client.id}&chat=${conversationId}`)}
             className="h-9 rounded-lg bg-emerald-500 text-emerald-950 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-400 disabled:opacity-40"><ShoppingCart className="h-3.5 w-3.5" /> Lançar venda</button>
