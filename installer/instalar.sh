@@ -53,6 +53,27 @@ _ler() {
 pergunta() { [ -n "$TTY" ] || return 1; printf '\n\033[1;36m%s\033[0m' "$1" > "$TTY"; _ler 0; }
 senha()    { [ -n "$TTY" ] || return 1; printf '\033[1;36m%s\033[0m' "$1" > "$TTY"; _ler 1; }
 rnd() { openssl rand -hex "$1" 2>/dev/null || head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+# Asks the hosted panel whether $DOMAIN already points to this VPS; prints plain-language fixes. Sets DOM_STATUS.
+testar_dominio() {
+  DOM_STATUS=""
+  [ -n "$CODIGO" ] && [ -n "$ORIGEM" ] || return 0
+  local ip r
+  ip=$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
+  r=$(curl -fsS --max-time 25 -X POST -H "Authorization: Bearer $CODIGO" -H 'Content-Type: application/json' \
+      -d "{\"domain\":\"$DOMAIN\",\"ip\":\"$ip\"}" "$ORIGEM/api/releases/domain-check?text=true" 2>/dev/null) || return 0
+  DOM_STATUS=$(printf '%s\n' "$r" | head -n1)
+  printf '%s\n' "$r" | tail -n +2
+}
+conferir_dominio() {
+  echo -e "\n${AMARELO}Testando se o domínio $DOMAIN já aponta para este servidor...${NC}"
+  while true; do
+    testar_dominio
+    [ "$DOM_STATUS" = fail ] || return 0
+    [ -n "$TTY" ] || { echo "A instalação continua; o cadeado (HTTPS) sai sozinho quando o domínio for corrigido."; return 0; }
+    local r; r=$(pergunta "Corrija e aperte Enter para testar de novo, ou digite C e Enter para continuar assim: ") || return 0
+    [[ "$r" =~ ^[cC] ]] && { echo "Continuando. O cadeado (HTTPS) sai sozinho quando o domínio for corrigido."; return 0; }
+  done
+}
 sem_terminal() {
   echo -e "\n${VERMELHO}✖ Não consegui ler as respostas neste terminal.${NC}"
   echo "Rode o comando de novo já com as respostas, tudo numa linha (troque pelos seus dados):"
@@ -70,6 +91,7 @@ if [ ! -f .env ]; then
   [ "$DOMAIN" != __SEM__ ] || sem_terminal
   DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')
   [[ "$DOMAIN" == *.* ]] || erro "Domínio inválido: '$DOMAIN'."
+  conferir_dominio
   ADMIN_EMAIL=${ADMIN_EMAIL:-$(pergunta "E-mail do administrador: " || echo __SEM__)}
   [ "$ADMIN_EMAIL" != __SEM__ ] || sem_terminal
   ADMIN_EMAIL=$(echo "$ADMIN_EMAIL" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
@@ -107,6 +129,7 @@ echo -e "${VERDE}=============================================="
 echo "   Instalação do Sistema de Multiatendimento  "
 echo -e "==============================================${NC}"
 echo "Registro completo em: $LOG"
+relatar "Instalação iniciada" running
 
 # ---------- 1. Conferências do servidor ----------
 info "Conferindo o servidor"

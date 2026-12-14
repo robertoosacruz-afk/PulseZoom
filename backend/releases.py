@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from core import db, new_id, now_iso
 from local_auth import local_mode
 from vps_check import VpsReport, evaluate
+from domain_check import as_text as domain_text, check_domain
 
 RELEASE_DIR = Path(__file__).parent / "release"
 router = APIRouter(prefix="/api/releases")
@@ -136,8 +137,27 @@ async def report(body: StageIn, request: Request):
     """Installer progress, so the seller sees where an installation stopped."""
     code = await _auth(request)
     if code:
-        await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_status": {**body.model_dump(), "at": now_iso()}}})
+        step = {**body.model_dump(), "at": now_iso()}
+        if body.stage == "Instalação iniciada":  # a new attempt starts a fresh timeline
+            await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_status": step, "install_log": [step]}})
+        else:
+            await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_status": step}, "$push": {"install_log": {"$each": [step], "$slice": -40}}})
     return {"ok": True}
+
+
+class DomainIn(BaseModel):
+    domain: str = Field(max_length=200)
+    ip: str = Field("", max_length=45)
+
+
+@router.post("/domain-check")
+async def domain_check(body: DomainIn, request: Request, text: bool = False):
+    """Run by the installer before the long steps: does the domain already point to this VPS?"""
+    code = await _auth(request)
+    result = {**await check_domain(body.domain, body.ip), "at": now_iso(), "source": "instalador"}
+    if code:
+        await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"domain_check": result}})
+    return PlainTextResponse(result["status"] + "\n" + domain_text(result)) if text else result
 
 
 class Checkin(BaseModel):
@@ -191,6 +211,7 @@ def _code_out(c: dict, origin: str) -> dict:
             "expires_at": c.get("expires_at"), "expired": expired(c), "phone": c.get("phone", ""), "sent_at": c.get("sent_at"),
             "created_at": c.get("created_at"), "last_used_at": c.get("last_used_at"), "install_id": c.get("install_id"),
             "domain": c.get("domain"), "precheck": c.get("precheck"), "install_status": c.get("install_status"),
+            "install_log": c.get("install_log", []), "domain_check": c.get("domain_check"),
             "install_command": f"curl -fsSL {origin}/api/releases/instalar | sudo bash -s {c['code']}",
             "check_command": f"curl -fsSL {origin}/api/releases/verificar | sudo bash -s {c['code']}"}
 
@@ -233,6 +254,15 @@ def admin_router(admin_dep) -> APIRouter:
                 "installs": [{"id": i["_id"], "client": names.get(i.get("code_id")),
                               **{k: i.get(k) for k in ("domain", "brand", "version", "updated_at", "users", "last_seen", "first_seen")}}
                              for i in installs]}
+
+    @r.post("/codes/{code_id}/domain-check")
+    async def admin_domain_check(code_id: str, body: DomainIn):
+        _hosted_only()
+        if not await db.install_codes.find_one({"_id": code_id}, {"_id": 1}):
+            raise HTTPException(404, "Código não encontrado")
+        result = {**await check_domain(body.domain, body.ip), "at": now_iso(), "source": "painel"}
+        await db.install_codes.update_one({"_id": code_id}, {"$set": {"domain_check": result}})
+        return result
 
     @r.post("/codes")
     async def create_code(body: CodeIn, request: Request):

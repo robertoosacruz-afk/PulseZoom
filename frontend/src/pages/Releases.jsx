@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isLive } from "@/components/InstallTracking";
 import dayjs from "dayjs";
 import { Loader2, Save, Server, FileText, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -68,6 +69,12 @@ export default function Releases() {
   const [data, setData] = useState(null);
   const load = () => api.get("/releases/admin").then((r) => setData(r.data)).catch(() => toast.error("Não foi possível carregar"));
   useEffect(() => { load(); }, []);
+  const live = (data?.codes || []).some((c) => isLive(c.install_status));
+  useEffect(() => { // follow installations in real time while one is running
+    if (!live) return undefined;
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!data) return <div className="p-10 text-slate-400 text-sm">Carregando…</div>;
   const upToDate = data.installs.filter((i) => i.version === data.latest).length;
   return (

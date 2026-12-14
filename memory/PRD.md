@@ -688,3 +688,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Instalador VPS: perguntas no início; detecta o terminal real (console web Hostinger com /dev/tty inutilizável travava em "Configurando"); sem terminal mostra comando com DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD.
 - Instalador: sem tmux (console Hostinger não exibia a tela). Perguntas em primeiro plano (instalar.sh --perguntas grava .env), instalação em segundo plano com setsid/nohup e acompanhamento por tail -f do log.
 - Instalador: backend.Dockerfile instala libmagic1 (neonize importa python-magic; build falhava "failed to find libmagic").
+- Painel Revenda (/versoes): andamento da instalação ao vivo (install_log, atualiza a cada 10s, aviso de travada após 15 min sem novidade) e Teste de domínio (POST /api/releases/admin/codes/{id}/domain-check; instalador chama /api/releases/domain-check antes das etapas longas, detecta sem registro A, IP diferente, Cloudflare laranja).
