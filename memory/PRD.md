@@ -687,3 +687,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Visualizador de fotos: zoom (pinça, toque/clique duplo, roda do mouse, botões +/-), arrastar quando ampliado; galeria do cliente (chat-gallery-btn) agora navega com setas entre as fotos.
 - Instalador VPS: perguntas no início; detecta o terminal real (console web Hostinger com /dev/tty inutilizável travava em "Configurando"); sem terminal mostra comando com DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD.
 - Instalador: sem tmux (console Hostinger não exibia a tela). Perguntas em primeiro plano (instalar.sh --perguntas grava .env), instalação em segundo plano com setsid/nohup e acompanhamento por tail -f do log.
+- Instalador: backend.Dockerfile instala libmagic1 (neonize importa python-magic; build falhava "failed to find libmagic").
