@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Plus, Pencil, Trash2, Phone, UserX, UserCheck } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Plus, Pencil, Trash2, Phone, UserX, UserCheck, Upload, Download } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,14 @@ export default function GClients() {
   const [status, setStatus] = useState("active");
   const [cancel, setCancel] = useState(null);
   // opened from a Financeiro "Vencimentos" card: ?venc=overdue|today|tomorrow…
+  const navigate = useNavigate();
+  const exportCsv = async () => {
+    try {
+      const r = await api.get("/gestao/clients/export", { params: { q, ...flt, status: status === "all" ? "all" : status }, responseType: "blob" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(r.data); a.download = `clientes-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+      toast.success("Planilha de clientes baixada");
+    } catch { toast.error("Não foi possível exportar"); }
+  };
   const [flt, setFlt] = useState(() => ({ ...NO_FILTER, due: params.get("venc") || "" }));
   const [bulk, setBulk] = useState(false);
   const [bulkTick, setBulkTick] = useState(0);
@@ -42,7 +50,11 @@ export default function GClients() {
   };
   return (
     <GPage testId="gclients-page" title="Clientes" subtitle="Base de clientes da Gestão (separada do atendimento)."
-      action={<Button data-testid="gclient-new" onClick={() => setForm({ open: true, client: null })} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Plus className="h-4 w-4 mr-1.5" /> Novo cliente</Button>}>
+      action={<div className="flex gap-2 flex-wrap">
+        <Button data-testid="gclient-import" variant="outline" onClick={() => navigate("/gestao/importar")} className="bg-transparent border-white/[0.1]"><Upload className="h-4 w-4 mr-1.5" /> Importar</Button>
+        <Button data-testid="gclient-export" variant="outline" onClick={exportCsv} className="bg-transparent border-white/[0.1]"><Download className="h-4 w-4 mr-1.5" /> Exportar</Button>
+        <Button data-testid="gclient-new" onClick={() => setForm({ open: true, client: null })} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Plus className="h-4 w-4 mr-1.5" /> Novo cliente</Button>
+      </div>}>
       <div className="flex gap-2 mb-3">
         {[["active", "Ativos"], ["cancelled", "Cancelados"]].map(([id, label]) => (
           <button key={id} type="button" data-testid={`gclient-tab-${id}`} onClick={() => setStatus(id)}

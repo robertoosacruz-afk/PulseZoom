@@ -358,6 +358,33 @@ def router(approved_user) -> APIRouter:
     r = APIRouter(prefix="/api/gestao", dependencies=[Depends(approved_user)])
 
     # ---------------- Clients ----------------
+    @r.get("/clients/export")
+    async def export_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "all", plan: str = "", server: str = "",
+                             due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = "",
+                             ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "", cell: Literal["", "yes", "no"] = ""):
+        """Spreadsheet (CSV for Excel, ; separated) of the clients in the current filter; same columns the import understands."""
+        import csv
+        import io
+        from fastapi.responses import Response
+        cols = [("Nome", "name"), ("Telefone", "phone"), ("Telefone 2", "phone2"), ("CPF/CNPJ", "document"), ("E-mail", "email"),
+                ("Plano", "plan.plan"), ("Valor", "plan.value_cents"), ("Vencimento", "plan.due_date"), ("Servidor", "plan.server"),
+                ("Telas", "plan.screens"), ("Tipo de cliente", "info.client_type"), ("Ponto celular", "info.has_cell_point"),
+                ("Indicado por", "info.referred_by"), ("Aplicativo", "info.app"), ("Dispositivo", "info.device"), ("Observações", "notes"), ("Situação", "status")]
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow([c for c, _ in cols])
+        for d in await filter_clients(q, status, plan, server, due, ctype, cell):
+            f = _flat(d)
+            row = []
+            for _, k in cols:
+                v = f.get(k)
+                v = ("Cancelado" if v == "cancelled" else "Ativo") if k == "status" else (f"{v / 100:.2f}".replace(".", ",") if k.endswith("_cents") and isinstance(v, int)
+                     else fmt_val(k, v).replace("—", "") if v is not None else "")
+                row.append(v)
+            w.writerow(row)
+        name = f"clientes-{today()}.csv"
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",
                            due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = "", ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "",

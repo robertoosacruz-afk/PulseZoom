@@ -664,3 +664,16 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
     - push com timeout de 10 s, pool próprio de 2 threads e no máximo 4 envios simultâneos (acima disso, pula em vez de enfileirar);
     - pool padrão de threads ampliado para 32.
   - Pendente com o usuário: conferir se o mesmo número não está conectado em outro lugar ao mesmo tempo (VPS, outro aparelho com WhatsApp Web), que é a causa clássica do 515.
+- 2026-12-15: lembretes, indicação, exportação de clientes, venda pelo chat e vídeo.
+  - Meus lembretes (settings gestao.custom_reminders; GET/PUT /api/gestao/custom-reminders):
+    - nome, dias antes ou depois do vencimento (offset), hora, mensagem, mídia e liga/desliga;
+    - rodam no mesmo motor dos avisos (chave c_<id>: cron, prévia e "enviar agora");
+    - cartões com Info (quando envia e prévia com a mídia), Editar e Apagar.
+  - Avisos padrão: botão "Salvar mensagem" em cada aviso, erro detalhado ao salvar, e a prévia mostra a foto ou o vídeo.
+  - Indicação: desconto por telas do plano de quem indicou (cents = 1 tela, cents_multi = 2 ou mais).
+    - A cada bonus_every indicações (padrão 3) cria gestao_referral_bonus pendente e manda WhatsApp ao número do Resumo diário (send_owner_text).
+    - "Pix pago" marca o bônus como pago e registra no histórico do cliente.
+  - Clientes: botões Exportar (GET /api/gestao/clients/export, CSV ";" com BOM, respeita os filtros) e Importar (abre /gestao/importar).
+  - "Lançar venda" pelo cartão do chat volta para a conversa ao salvar ou fechar (param chat=).
+  - A Inbox abre ?c=<conversa> (usado pelas notificações do celular).
+  - Vídeo no chat: /api/media responde por pedaços (Range 206, cópia local em /tmp/pz-video-cache) para avançar e voltar; botão Expandir (tela cheia).

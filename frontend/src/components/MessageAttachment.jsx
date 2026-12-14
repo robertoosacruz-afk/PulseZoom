@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { FileText, Download } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { FileText, Download, Maximize2 } from "lucide-react";
 import { API } from "@/lib/api";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { AudioPlayer } from "@/components/AudioPlayer";
@@ -52,7 +52,24 @@ export const MessageAttachment = ({ a }) => {
     return <img data-testid={`attachment-sticker-${a.file_id}`} src={url} alt="Figurinha" className="h-36 w-36 object-contain" />;
   if (a.kind === "image") return <ImageThumb a={a} url={url} />;
   if (a.kind === "video")
-    return <video data-testid={`attachment-video-${a.file_id}`} src={url} controls className="rounded-lg max-h-72 w-full bg-black/40" />;
+    return <ChatVideo id={a.file_id} url={url} />;
   if (a.kind === "audio") return <AudioPlayer src={url} id={a.file_id} seconds={a.seconds} />;
   return <DocCard a={a} />;
 };
+
+// Video with seek bar (the server answers byte ranges) and an expand button for full screen.
+function ChatVideo({ id, url }) {
+  const ref = useRef(null);
+  const expand = () => {
+    const v = ref.current;
+    if (!v) return;
+    (v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen)?.call(v);
+  };
+  return (
+    <div className="relative group">
+      <video ref={ref} data-testid={`attachment-video-${id}`} src={url} controls playsInline preload="metadata" className="rounded-lg max-h-72 w-full bg-black/40" />
+      <button type="button" data-testid={`attachment-video-expand-${id}`} onClick={expand} title="Expandir"
+        className="absolute top-2 right-2 h-8 w-8 grid place-items-center rounded-full bg-black/60 text-white hover:bg-black/80"><Maximize2 className="h-4 w-4" /></button>
+    </div>
+  );
+}

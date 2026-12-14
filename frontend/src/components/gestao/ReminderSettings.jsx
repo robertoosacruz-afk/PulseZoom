@@ -12,7 +12,9 @@ import { fieldCls } from "@/components/gestao/shared";
 
 const KINDS = [["before", "Vence em 3 dias", "Aviso antecipado"], ["today", "Vence hoje", "No dia do vencimento"], ["overdue", "Vencidos", "Todo dia até pagar"]];
 
-function Preview({ p, id }) {
+const MEDIA_URL = (m) => `${process.env.REACT_APP_BACKEND_URL}/api/media/${m.file_id}`;
+
+export function Preview({ p, id, media }) {
   if (!p) return null;
   return (
     <div data-testid={`greminder-${id}-preview`} className="mt-3 rounded-lg bg-[#0b141a] p-3">
@@ -22,6 +24,9 @@ function Preview({ p, id }) {
       </p>
       {p.sample ? (
         <div className="ml-auto max-w-[90%] w-fit rounded-lg rounded-tr-none bg-[#005c4b] px-3 py-2 text-[13px] text-white whitespace-pre-wrap shadow">
+          {media && (media.kind === "video"
+            ? <video data-testid={`greminder-${id}-preview-media`} src={MEDIA_URL(media)} controls className="mb-2 max-h-56 rounded-md" />
+            : <img data-testid={`greminder-${id}-preview-media`} src={MEDIA_URL(media)} alt="" className="mb-2 max-h-56 rounded-md object-contain" />)}
           {p.sample.text}<p className="text-[10px] text-white/60 text-right mt-1">para {p.sample.client}</p>
         </div>
       ) : <p className="text-[11px] text-slate-500">A prévia aparece quando houver um cliente nesse aviso.</p>}
@@ -29,7 +34,7 @@ function Preview({ p, id }) {
   );
 }
 
-function KindRow({ id, label, hint, cfg, onChange, preview }) {
+function KindRow({ id, label, hint, cfg, onChange, preview, onSave, dirty }) {
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState(false);
   const ta = useRef(null);
@@ -43,12 +48,13 @@ function KindRow({ id, label, hint, cfg, onChange, preview }) {
         <button type="button" data-testid={`greminder-${id}-preview-btn`} onClick={() => setShow(!show)} className={`text-xs flex items-center gap-1 ${show ? "text-emerald-300" : "text-slate-400 hover:text-slate-200"}`}><Eye className="h-3.5 w-3.5" /> Prévia</button>
         <button type="button" data-testid={`greminder-${id}-edit`} onClick={() => setOpen(!open)} className="text-xs text-slate-400 hover:text-slate-200 flex items-center">Mensagem <ChevronDown className={`h-3.5 w-3.5 ml-0.5 transition-transform ${open ? "rotate-180" : ""}`} /></button>
       </div>
-      {show && <Preview p={preview} id={id} />}
+      {show && <Preview p={preview} id={id} media={cfg.media} />}
       {open && (
         <>
           <Textarea ref={ta} data-testid={`greminder-${id}-template`} rows={4} value={cfg.template} onChange={(e) => onChange({ ...cfg, template: e.target.value })} className={`${fieldCls} mt-3`} />
           <TagChips id={id} textareaRef={ta} value={cfg.template} onChange={(template) => onChange({ ...cfg, template })} />
           <ReminderMedia id={id} media={cfg.media} onChange={(media) => onChange({ ...cfg, media })} />
+          <div className="mt-2 flex justify-end"><Button data-testid={`greminder-${id}-save`} size="sm" disabled={!dirty} onClick={onSave} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar mensagem</Button></div>
         </>
       )}
     </div>
@@ -67,7 +73,7 @@ export function ReminderSettings({ onRun }) {
   const change = (id, cfg) => { setS({ ...s, [id]: cfg }); setDirty(true); };
   const save = async () => {
     if (Object.values(s).some((k) => !k.template.trim() || !k.time)) return toast.error("Preencha o horário e a mensagem de cada aviso");
-    try { setS((await api.put("/gestao/settings", { reminders: s, pix_key: pix })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch { toast.error("Não foi possível salvar"); }
+    try { setS((await api.put("/gestao/settings", { reminders: s, pix_key: pix })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch (e) { const d = e.response?.data?.detail; toast.error(typeof d === "string" ? d : "Não foi possível salvar: confira se a mensagem não passou de 2000 letras"); }
   };
   const runNow = async () => {
     setBusy(true);
@@ -83,7 +89,7 @@ export function ReminderSettings({ onRun }) {
     <div data-testid="greminder-card" className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4">
       <p className="text-sm font-semibold flex items-center gap-2"><BellRing className="h-4 w-4 text-emerald-400" /> Lembretes automáticos no WhatsApp</p>
       <p className="text-[11px] text-slate-400 mt-0.5">Escolha o horário de cada aviso. Cada parcela recebe no máximo um lembrete por dia.</p>
-      <div className="mt-3 space-y-2">{KINDS.map(([id, label, hint]) => <KindRow key={id} id={id} label={label} hint={hint} cfg={s[id]} preview={preview[id]} onChange={(c) => change(id, c)} />)}</div>
+      <div className="mt-3 space-y-2">{KINDS.map(([id, label, hint]) => <KindRow key={id} id={id} label={label} hint={hint} cfg={s[id]} preview={preview[id]} onChange={(c) => change(id, c)} onSave={save} dirty={dirty} />)}</div>
       <p className="text-[11px] text-slate-500 mt-2">Abra "Mensagem" e toque nas etiquetas para colocar nome, valor, vencimento, dia, plano, Pix, parcelas ou empresa.</p>
       <div className="mt-3 max-w-md">
         <p className="text-xs text-slate-400">Chave Pix usada na etiqueta Pix</p>

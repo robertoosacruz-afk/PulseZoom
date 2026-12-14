@@ -1420,6 +1420,60 @@ async def _ranged_response(resp, request: Request, ctype: str, headers: dict) ->
     return Response(body[start:end + 1], status_code=206, media_type=ctype, headers=headers)
 
 
+VIDEO_CACHE = "/tmp/pz-video-cache"
+
+
+def _cache_video(record: dict) -> str:
+    """Local copy of a video (downloaded once); old copies are pruned after a day."""
+    os.makedirs(VIDEO_CACHE, exist_ok=True)
+    path = os.path.join(VIDEO_CACHE, record["_id"])
+    if not os.path.exists(path):
+        cut = time.time() - 86400
+        for f in os.listdir(VIDEO_CACHE):
+            fp = os.path.join(VIDEO_CACHE, f)
+            if os.path.getmtime(fp) < cut:
+                os.remove(fp)
+        tmp = f"{path}.{uuid.uuid4().hex}.part"
+        r = open_stream(record["storage_path"])
+        with open(tmp, "wb") as fh:
+            for chunk in r.iter_content(chunk_size=1024 * 512):
+                fh.write(chunk)
+        r.close()
+        os.replace(tmp, path)
+    return path
+
+
+async def _video_response(record: dict, request: Request, ctype: str, headers: dict):
+    path = await asyncio.to_thread(_cache_video, record)
+    size = os.path.getsize(path)
+    start, end = 0, size - 1
+    m = re.match(r"bytes=(\d*)-(\d*)", request.headers.get("range", ""))
+    if m and (m.group(1) or m.group(2)):
+        if m.group(1):
+            start, end = int(m.group(1)), int(m.group(2)) if m.group(2) else size - 1
+        else:
+            start = max(0, size - int(m.group(2)))
+        end = min(end, size - 1)
+        if start > end:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+
+    def body():
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = fh.read(min(1024 * 256, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                yield chunk
+    h = {**headers, "Accept-Ranges": "bytes", "Content-Length": str(end - start + 1)}
+    if m and (m.group(1) or m.group(2)):
+        h["Content-Range"] = f"bytes {start}-{end}/{size}"
+        return StreamingResponse(body(), status_code=206, media_type=ctype, headers=h)
+    return StreamingResponse(body(), media_type=ctype, headers=h)
+
+
 @api.get("/media/{file_id}")
 async def get_media(file_id: str, request: Request, user=Depends(approved_user)):
     record = await db.files.find_one({"_id": file_id, "is_deleted": False})
@@ -1431,6 +1485,9 @@ async def get_media(file_id: str, request: Request, user=Depends(approved_user))
     headers = _media_headers(record, ctype, inline_ok)
     if ctype.startswith("audio/") and (record.get("size") or 0) <= MAX_RANGED_AUDIO:
         return await _ranged_response(resp, request, ctype, headers)
+    if ctype.startswith("video/"):  # seeking (advance / go back) needs byte ranges: serve from a local copy
+        getattr(resp, "close", lambda: None)()
+        return await _video_response(record, request, ctype, headers)
     return StreamingResponse(resp.iter_content(chunk_size=1024 * 256),
                              media_type=ctype if inline_ok else "application/octet-stream", headers=headers)
 
@@ -2486,7 +2543,7 @@ async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
     rem = gs["reminders"]
     stats: dict = {}
     for kind in kinds:
-        for cid, recs in (await due_by_client(kind)).items():
+        for cid, recs in (await due_by_client(kind, rem[kind].get("offset"))).items():
             st = await _remind_client(cid, recs, user, rem[kind], gs["pix_key"])
             stats[st] = stats.get(st, 0) + 1
     return stats
@@ -2514,7 +2571,7 @@ async def gestao_remind_preview(user=Depends(approved_user)):
     t = gestao.today()
     out = {}
     for kind, cfg in rem.items():
-        groups = await due_by_client(kind)
+        groups = await due_by_client(kind, cfg.get("offset"))
         pending = {cid: [r for r in recs if r.get("reminded_on") != t] for cid, recs in groups.items()}
         pending = {cid: recs for cid, recs in pending.items() if recs}
         clients = {c["_id"]: c for c in await db.gestao_clients.find({"_id": {"$in": list(groups)}}).to_list(5000)}
@@ -2565,6 +2622,14 @@ async def _daily_summary(admin: dict | None, now: str, t: str) -> None:
     text = gestao_extra.daily_summary_text(await gestao_extra.due_overview_data(), COMPANY_NAME.get())
     chat = await _open_chat(intl_digits(cfg["phone"]), "Resumo diário", admin)
     await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+
+
+async def send_owner_text(phone: str, text: str) -> None:
+    """WhatsApp from the company number to the owner (alerts)."""
+    admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+    if admin:
+        chat = await _open_chat(intl_digits(phone), "Avisos do sistema", admin)
+        await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
 
 
 async def _company_gestao_cron() -> None:

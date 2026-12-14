@@ -1,5 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PlanProfit } from "@/components/gestao/PlanProfit";
+import { CustomReminders } from "@/components/gestao/CustomReminders";
 import { DailySummarySettings } from "@/components/gestao/DailySummarySettings";
 import { ReferralSettings } from "@/components/gestao/ReferralSettings";
 import { DueOverview } from "@/components/gestao/DueOverview";
@@ -83,7 +84,7 @@ export default function GFinance() {
       <div className="mt-3"><DueOverview /></div>
         </TabsContent>
         <TabsContent value="lucro" className="mt-4"><PlanProfit /></TabsContent>
-        <TabsContent value="lembretes" className="mt-4"><ReminderSettings onRun={load} /><DailySummarySettings /><ReferralSettings /></TabsContent>
+        <TabsContent value="lembretes" className="mt-4"><ReminderSettings onRun={load} /><CustomReminders /><DailySummarySettings /><ReferralSettings /></TabsContent>
         <TabsContent value="contas" className="mt-4">
       <div className="flex gap-2 flex-wrap">
         {FILTERS.map(([id, label]) => (

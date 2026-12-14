@@ -69,14 +69,27 @@ class ReminderKindIn(BaseModel):
     media: ReminderMediaIn | None = None  # photo or video sent with the message (the text becomes its caption)
 
 
+class CustomReminderIn(ReminderKindIn):
+    id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=60)
+    offset: int = Field(ge=-60, le=365)  # days after the due date (negative = before)
+
+
+class CustomRemindersIn(BaseModel):
+    items: list[CustomReminderIn] = Field(max_length=30)
+
+
 class GSettingsIn(BaseModel):
-    reminders: dict[Literal["before", "today", "overdue"], ReminderKindIn]
+    reminders: dict[str, ReminderKindIn]  # only before/today/overdue are kept; custom ones have their own endpoint
     pix_key: str = Field("", max_length=200)
 
 
 class ReferralIn(BaseModel):
     enabled: bool = False
-    cents: int = Field(0, ge=0, le=10_000_000)
+    cents: int = Field(0, ge=0, le=10_000_000)  # discount for a referrer with 1 screen (or no screens set)
+    cents_multi: int = Field(0, ge=0, le=10_000_000)  # referrer with 2 or more screens (0 = same as above)
+    bonus_every: int = Field(3, ge=0, le=100)  # every N referrals: reminder to pay the bonus Pix (0 = off)
+    bonus_cents: int = Field(5000, ge=0, le=10_000_000)
 
 
 class MediaLabelIn(BaseModel):
@@ -104,6 +117,8 @@ async def get_gsettings() -> dict:
     for k in REMINDER_KINDS:
         base = {"enabled": legacy_on if k != "before" else False, "time": "09:00", "template": (legacy_tpl if k == "overdue" else None) or DEFAULT_TEMPLATES[k]}
         rem[k] = {**base, **saved.get(k, {})}
+    for c in d.get("custom_reminders") or []:  # the store's own reminders run through the same engine (key c_<id>)
+        rem[f"c_{c['id']}"] = c
     return {"reminders": rem, "last_runs": d.get("reminder_runs", {}), "pix_key": d.get("pix_key", "")}
 
 
@@ -414,13 +429,22 @@ def router(approved_user) -> APIRouter:
 
     @r.put("/settings")
     async def save_gsettings(body: GSettingsIn):
-        await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items()},
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items() if k in REMINDER_KINDS},
                                                                   "pix_key": body.pix_key.strip(), "updated_at": now_iso()}}, upsert=True)
         return await get_gsettings()
 
+    @r.put("/custom-reminders")
+    async def save_custom(body: CustomRemindersIn):
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"custom_reminders": [i.model_dump() for i in body.items], "updated_at": now_iso()}}, upsert=True)
+        return {"items": [i.model_dump() for i in body.items]}
+
+    @r.get("/custom-reminders")
+    async def read_custom():
+        return {"items": (await db.settings.find_one({"_id": "gestao"}) or {}).get("custom_reminders") or []}
+
     @r.get("/referral-settings")
     async def read_referral():
-        return {"enabled": False, "cents": 0, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
+        return {"enabled": False, "cents": 0, "cents_multi": 0, "bonus_every": 3, "bonus_cents": 5000, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
 
     @r.put("/referral-settings")
     async def save_referral(body: ReferralIn):
@@ -428,6 +452,21 @@ def router(approved_user) -> APIRouter:
             raise HTTPException(400, "Informe o valor do desconto")
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"referral": body.model_dump(), "updated_at": now_iso()}}, upsert=True)
         return body.model_dump()
+
+    @r.get("/referral-bonuses")
+    async def list_bonuses():
+        docs = await db.gestao_referral_bonus.find({}).sort([("status", -1), ("created_at", -1)]).to_list(200)
+        return [{**{k: v for k, v in d.items() if k != "_id"}, "id": d["_id"]} for d in docs]
+
+    @r.post("/referral-bonuses/{bid}/paid")
+    async def bonus_paid(bid: str, user=Depends(approved_user)):
+        from gestao import log_history, who
+        b = await db.gestao_referral_bonus.find_one_and_update({"_id": bid, "status": "pending"}, {"$set": {
+            "status": "paid", "paid_at": now_iso(), "paid_by_name": who(user)}})
+        if not b:
+            raise HTTPException(404, "Bônus não encontrado ou já pago")
+        await log_history(b["client_id"], who(user), "Pix de bônus de indicação pago", [{"field": "Bônus", "old": "pendente", "new": f"pago · R$ {b['cents'] / 100:.2f}".replace(".", ",")}])
+        return {"ok": True}
 
     @r.get("/plan-costs")
     async def read_plan_costs():

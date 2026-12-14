@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, Ban, Send, Pencil, Trash2 } from "lucide-react";
 import { sendDoc } from "@/components/gestao/sendDoc";
 import { toast } from "sonner";
@@ -14,6 +14,8 @@ export default function GSales() {
   const [items, setItems] = useState([]);
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(params.get("nova") === "1");
+  const navigate = useNavigate();
+  const [backChat] = useState(() => params.get("chat")); // opened from a chat's Gestão card: go back to that chat when done
   const [preset, setPreset] = useState(() => (params.get("cliente") ? { client_id: params.get("cliente"), items: [] } : null));
   useEffect(() => { if (params.get("nova")) setParams({}, { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [cancel, setCancel] = useState(null);
@@ -63,7 +65,7 @@ export default function GSales() {
         ))}
       </div>
       {items.length === 0 && <Empty testId="gsale-empty">Nenhuma venda neste mês.</Empty>}
-      <SaleForm open={open} source={preset} onOpenChange={(o) => { setOpen(o); if (!o) setPreset(null); }} onSaved={load} />
+      <SaleForm open={open} source={preset} onOpenChange={(o) => { setOpen(o); if (!o) { setPreset(null); if (backChat) navigate("/", { state: { open: backChat } }); } }} onSaved={load} />
       <Confirm open={!!cancel} onOpenChange={(o) => !o && setCancel(null)} title="Cancelar venda?" confirmLabel="Cancelar venda"
         description={`Venda de ${brl(cancel?.total_cents)} para ${cancel?.client_name}. As parcelas ainda não pagas saem do Financeiro.`} onConfirm={doCancel} />
       <Confirm open={!!del} onOpenChange={(o) => !o && setDel(null)} title="Excluir venda?" confirmLabel="Excluir de vez"

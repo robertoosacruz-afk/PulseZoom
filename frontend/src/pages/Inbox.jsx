@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 
 export default function Inbox() {
   const location = useLocation();
-  const [activeId, setActiveId] = useState(() => location.state?.open || null);
+  const [activeId, setActiveId] = useState(() => location.state?.open || new URLSearchParams(location.search).get("c") || null); // ?c= from phone notifications
   useEffect(() => { if (location.state?.open) setActiveId(location.state.open); }, [location.state]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [simOpen, setSimOpen] = useState(false);

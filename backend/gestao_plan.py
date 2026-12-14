@@ -170,6 +170,11 @@ async def credit_referrer(cid: str) -> None:
         return
     if (await db.gestao_clients.update_one({"_id": cid, "referral_credited": None}, {"$set": {"referral_credited": {"referrer_id": r["_id"], "cents": cfg["cents"], "at": now_iso()}}})).modified_count == 0:
         return
+    cents = cfg["cents"]
+    if cfg.get("cents_multi") and ((r.get("plan") or {}).get("screens") or 1) >= 2:
+        cents = cfg["cents_multi"]  # referrer with 2 or more screens gets the other value
+    cfg = {**cfg, "cents": cents}
+    await db.gestao_clients.update_one({"_id": cid}, {"$set": {"referral_credited.cents": cents}})
     note = f"Indicação de {c['name']}"
     ch = await db.gestao_receivables.find_one({"plan_client_id": r["_id"], "status": "open"})
     base = ch and ch["amount_cents"] + (ch.get("discount_cents") or 0)
@@ -183,6 +188,33 @@ async def credit_referrer(cid: str) -> None:
     await log_history(r["_id"], "Automático", f"Desconto de indicação {where} ({c['name']} pagou a 1ª mensalidade)",
                       [{"field": "Desconto", "old": "—", "new": fmt_val("x_cents", cfg["cents"])}])
     await notify_client_chats(r["_id"])
+    await _bonus_check(r, cfg)
+
+
+async def _bonus_check(r: dict, cfg: dict) -> None:
+    """Every N credited referrals (default 3): reminder for the store to pay the referrer a bonus Pix (Gestão alert + WhatsApp to the owner)."""
+    every = cfg.get("bonus_every", 3)
+    if not every:
+        return
+    n = await db.gestao_clients.count_documents({"referral_credited.referrer_id": r["_id"]})
+    if n % every:
+        return
+    bid = f"{r['_id']}:{n}"
+    try:
+        await db.gestao_referral_bonus.insert_one({"_id": bid, "client_id": r["_id"], "client_name": r["name"], "referrals": n,
+                                                   "cents": cfg.get("bonus_cents", 5000), "status": "pending", "created_at": now_iso()})
+    except DuplicateKeyError:
+        return
+    from gestao import log_history
+    await log_history(r["_id"], "Automático", f"Chegou a {n} indicações: entregar Pix de bônus", [])
+    owner = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("daily_summary") or {}).get("phone")
+    if owner:
+        try:
+            from server import send_owner_text
+            await send_owner_text(owner, f"🎁 *{r['name']}* chegou a {n} indicações. Entregar o Pix de bônus de R$ {cfg.get('bonus_cents', 5000) / 100:.2f}".replace(".", ",")
+                                  + ".\nDepois marque como pago em Gestão → Financeiro → Lembretes automáticos.")
+        except Exception:
+            pass
 
 
 async def notify_client_chats(cid: str) -> None:
