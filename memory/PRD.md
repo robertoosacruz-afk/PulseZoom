@@ -684,3 +684,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Corrigido: fechar foto no chat trocava o cliente (Inbox agora limpa location.state.open após aplicar).
 - Nova venda: botão "Dividir igualmente" (gsale-split-equal) reparte o total entre as parcelas (centavos restantes na 1ª).
 - Visualizador de fotos do chat: setas, teclas ←/→ e deslizar entre todas as fotos da conversa, contador "N de M".
+- Visualizador de fotos: zoom (pinça, toque/clique duplo, roda do mouse, botões +/-), arrastar quando ampliado; galeria do cliente (chat-gallery-btn) agora navega com setas entre as fotos.

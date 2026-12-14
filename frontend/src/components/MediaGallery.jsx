@@ -53,11 +53,12 @@ export const MediaGallery = ({ conversationId, open: openProp, onOpenChange, tri
   }, [open, tab, conversationId]);
 
   const a = view?.attachment;
+  const photos = (tab === "photos" ? items || [] : []).filter((m) => m.attachment.kind === "image").map((m) => ({ src: `${API}/media/${m.attachment.file_id}`, fileId: m.attachment.file_id, filename: m.attachment.filename }));
   const viewer = a && (a.kind === "video" ? (
     <MediaOverlay testId="video-viewer" fileId={a.file_id} filename={a.filename} onClose={close} onBackdrop={false}>
       <video src={`${API}/media/${a.file_id}`} controls autoPlay playsInline className="absolute inset-0 m-auto max-h-full max-w-full" />
     </MediaOverlay>
-  ) : a.kind === "image" ? <ImageLightbox src={`${API}/media/${a.file_id}`} fileId={a.file_id} filename={a.filename} onClose={close} />
+  ) : a.kind === "image" ? <ImageLightbox src={`${API}/media/${a.file_id}`} fileId={a.file_id} filename={a.filename} onClose={close} items={photos} index={Math.max(0, photos.findIndex((p) => p.fileId === a.file_id))} />
     : a.content_type === "application/pdf" ? <PdfViewer fileId={a.file_id} filename={a.filename} onClose={close} />
       : <FileDetails a={a} onClose={close} />);
 
