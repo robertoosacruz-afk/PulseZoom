@@ -2188,6 +2188,9 @@ async def autostart_whatsapp():
 
 @app.on_event("startup")
 async def startup():
+    # Bigger default pool: WhatsApp session backup/restore, media and file work must not wait behind each other (2-vCPU pods get only 6).
+    from concurrent.futures import ThreadPoolExecutor
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=32, thread_name_prefix="pz"))
     await gestao_import.backfill_keys()
     await migrate_to_company_1()
     await gestao.copy_contact_types()

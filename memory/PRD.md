@@ -658,3 +658,9 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12-14 (2): o instalador ainda travou na 1ª pergunta (o Enter não avançava no terminal do navegador da Hostinger).
   - Correção: as respostas são lidas tecla por tecla (aceita \\r e \\n, com backspace; testado num pseudo-terminal), há stty sane antes das perguntas, e o bootstrap passa DOMAIN/ADMIN_EMAIL/ADMIN_PASSWORD para dentro da sessão tmux.
   - Recomendado: instalar mandando as respostas já no comando, sem digitar nada.
+- 2026-12-14: lentidão do WhatsApp em produção (RCA do deployer).
+  - Sintomas: o socket caía cerca de 1 vez por minuto (EOF / código 515), o envio de mensagens demorava de 17 s a 6 min, e houve 1 crash do backend (exit 1).
+  - Correções no código:
+    - push com timeout de 10 s, pool próprio de 2 threads e no máximo 4 envios simultâneos (acima disso, pula em vez de enfileirar);
+    - pool padrão de threads ampliado para 32.
+  - Pendente com o usuário: conferir se o mesmo número não está conectado em outro lugar ao mesmo tempo (VPS, outro aparelho com WhatsApp Web), que é a causa clássica do 515.
