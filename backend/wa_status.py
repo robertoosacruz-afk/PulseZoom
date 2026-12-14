@@ -64,7 +64,8 @@ def router(team_user) -> APIRouter:
 
     @r.post("")
     async def post_status(text: str = Form("", max_length=700), color: str = Form("verde"), file: UploadFile | None = File(None),
-                          at: str = Form(""), repeat_days: str = Form(""), repeat_time: str = Form(""), user=Depends(team_user)):
+                          at: str = Form(""), repeat_days: str = Form(""), repeat_time: str = Form(""), gallery_id: str = Form(""),
+                          user=Depends(team_user)):
         """at: ISO date-time (empty = now). repeat_days "0,2,4" (Mon=0) + repeat_time "HH:MM": posts again on those days, every week."""
         text = text.strip()
         days = sorted({int(d) for d in repeat_days.split(",") if d.strip().isdigit() and int(d) < 7})
@@ -81,7 +82,12 @@ def router(team_user) -> APIRouter:
         conn = await db.wa_connection.find_one({"_id": "singleton"}) or {}
         if not when and not days and conn.get("status") != "connected":
             raise HTTPException(400, "Conecte o WhatsApp da empresa (menu Conexão) para postar status.")
-        if not text and not file:
+        gm = None
+        if gallery_id:  # photo/video already in the Gestão media gallery
+            gm = await db.gestao_media.find_one({"_id": gallery_id, "kind": {"$in": ["image", "video"]}})
+            if not gm:
+                raise HTTPException(404, "Mídia da galeria não encontrada")
+        if not text and not file and not gm:
             raise HTTPException(422, "Escreva um texto ou escolha uma foto ou vídeo")
         content = {"text": text, "kind": "text", "color": color if color in COLORS else "verde", "created_by_name": user.get("name") or user.get("email")}
         if file:
@@ -92,6 +98,9 @@ def router(team_user) -> APIRouter:
                 raise HTTPException(413, "Arquivo grande demais")
             att = await save_file(data, file.filename or "status", file.content_type, uploaded_by=str(user["_id"]))
             content.update(kind=att["kind"], attachment=att)
+        elif gm:
+            content.update(kind=gm["kind"], attachment={k: gm.get(k) for k in ("file_id", "filename", "content_type", "size", "kind")})
+            await db.gestao_media.update_one({"_id": gm["_id"]}, {"$set": {"last_used_at": now_iso()}})
         if days:
             rep = {"_id": new_id(), **content, "days": days, "time": repeat_time, "active": True, "created_at": now_iso()}
             await db.wa_status_repeats.insert_one(rep)

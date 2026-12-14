@@ -640,3 +640,9 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12-14: status repetido toda semana (wa_status_repeats: dias da semana, hora em horário de Brasília, conteúdo, ativo).
   - Cada repetição tem sempre a próxima postagem agendada na fila; o cron de 15 min (ensure_repeats) agenda a seguinte depois de cada envio ou falha.
   - "Parar" desativa a repetição e cancela a postagem agendada.
+- 2026-12-14: resumo diário no WhatsApp e galeria no status.
+  - Resumo diário (settings gestao.daily_summary {enabled, time, phone}; cartão na aba Lembretes do Financeiro):
+    - o cron de 15 min envia uma vez por dia (daily_summary_run), depois do horário escolhido, para o número do dono;
+    - conteúdo: vencem hoje, vencem amanhã, vencidos e em dia, com quantidade e valor;
+    - só envia com o WhatsApp da empresa pareado.
+  - Galeria no status: "Da galeria" escolhe uma foto ou vídeo de gestao_media (campo gallery_id em POST /api/whatsapp/status); funciona para postar agora, agendar ou repetir.

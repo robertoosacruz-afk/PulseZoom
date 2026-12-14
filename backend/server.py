@@ -2552,6 +2552,18 @@ async def _cron_gestao_reminders() -> None:
             COMPANY_NAME.reset(ntoken)
 
 
+async def _daily_summary(admin: dict | None, now: str, t: str) -> None:
+    """Once a day at the chosen time: WhatsApp to the owner with who is due today, tomorrow and overdue."""
+    cfg = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("daily_summary") or {})
+    if not (admin and cfg.get("enabled") and cfg.get("phone") and now >= cfg.get("time", "08:00")):
+        return
+    if not (await db.settings.update_one({"_id": "gestao", "daily_summary_run": {"$ne": t}}, {"$set": {"daily_summary_run": t}})).modified_count:
+        return
+    text = gestao_extra.daily_summary_text(await gestao_extra.due_overview_data(), COMPANY_NAME.get())
+    chat = await _open_chat(intl_digits(cfg["phone"]), "Resumo diário", admin)
+    await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+
+
 async def _company_gestao_cron() -> None:
     from gestao_plan import provision_plan_charges
     await gestao.provision_subscriptions()
@@ -2564,6 +2576,10 @@ async def _company_gestao_cron() -> None:
     now = datetime.now(gestao.TZ).strftime("%H:%M")
     t = gestao.today()
     admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+    try:
+        await _daily_summary(admin, now, t)
+    except Exception:
+        log.exception("daily summary")
     for kind, cfg in rem["reminders"].items():
         if not cfg["enabled"] or now < cfg["time"] or not admin:
             continue

@@ -1,4 +1,5 @@
 """Pulse Gestão phase 2: quotes, expenses, the store's cash register and reminder settings (money in cents)."""
+import re
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -185,6 +186,40 @@ async def cash_view(c: dict) -> dict:
              "withdraw_cents": sum(m["amount_cents"] for m in moves if m["type"] == "sangria")}
     expected = c["opening_cents"] + parts["sales_cents"] + parts["installments_cents"] + parts["supply_cents"] - parts["withdraw_cents"] - parts["expenses_cents"]
     return {**out(c), **parts, "expected_cents": expected}
+
+
+async def due_overview_data() -> dict:
+    """Clients with a plan due date: on time vs overdue, and who is due yesterday / today / tomorrow / in 2 days (count and value)."""
+    from gestao import add_days
+    t = today()
+    days = {"yesterday": add_days(t, -1), "today": t, "tomorrow": add_days(t, 1), "in2": add_days(t, 2)}
+    res = {k: {"count": 0, "cents": 0} for k in ("active", "overdue", *days)}
+    async for c in db.gestao_clients.find({"status": {"$ne": "cancelled"}, "plan.due_date": {"$type": "string", "$ne": ""}}, {"plan.due_date": 1, "plan.value_cents": 1}):
+        due, v = c["plan"]["due_date"], c["plan"].get("value_cents") or 0
+        for k in ["overdue" if due < t else "active", *[k for k, d in days.items() if d == due]]:
+            res[k]["count"] += 1
+            res[k]["cents"] += v
+    res["total"] = res["active"]["count"] + res["overdue"]["count"]
+    return res
+
+
+def _brl(c: int) -> str:
+    return f"R$ {c / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def daily_summary_text(d: dict, company: str | None) -> str:
+    return (f"☀️ *Resumo do dia{(' · ' + company) if company else ''}*\n\n"
+            f"📅 Vencem *hoje*: {d['today']['count']} ({_brl(d['today']['cents'])})\n"
+            f"⏭️ Vencem *amanhã*: {d['tomorrow']['count']} ({_brl(d['tomorrow']['cents'])})\n"
+            f"🔴 *Vencidos*: {d['overdue']['count']} ({_brl(d['overdue']['cents'])})\n"
+            f"✅ Em dia: {d['active']['count']} de {d['total']}\n\n"
+            "Veja no Pulse Zoom → Gestão → Financeiro.")
+
+
+class DailySummaryIn(BaseModel):
+    enabled: bool = False
+    time: str = Field("08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    phone: str = Field("", max_length=30)
 
 
 def router(approved_user) -> APIRouter:
@@ -428,18 +463,18 @@ def router(approved_user) -> APIRouter:
 
     @r.get("/due-overview")
     async def due_overview():
-        """Clients with a plan due date: on time vs overdue, and who is due yesterday / today / tomorrow / in 2 days (count and value)."""
-        from gestao import add_days
-        t = today()
-        days = {"yesterday": add_days(t, -1), "today": t, "tomorrow": add_days(t, 1), "in2": add_days(t, 2)}
-        res = {k: {"count": 0, "cents": 0} for k in ("active", "overdue", *days)}
-        async for c in db.gestao_clients.find({"status": {"$ne": "cancelled"}, "plan.due_date": {"$type": "string", "$ne": ""}}, {"plan.due_date": 1, "plan.value_cents": 1}):
-            due, v = c["plan"]["due_date"], c["plan"].get("value_cents") or 0
-            for k in ["overdue" if due < t else "active", *[k for k, d in days.items() if d == due]]:
-                res[k]["count"] += 1
-                res[k]["cents"] += v
-        res["total"] = res["active"]["count"] + res["overdue"]["count"]
-        return res
+        return await due_overview_data()
+
+    @r.get("/daily-summary")
+    async def read_summary():
+        return {"enabled": False, "time": "08:00", "phone": "", **((await db.settings.find_one({"_id": "gestao"}) or {}).get("daily_summary") or {})}
+
+    @r.put("/daily-summary")
+    async def save_summary(body: DailySummaryIn):
+        if body.enabled and len(re.sub(r"\D", "", body.phone)) < 10:
+            raise HTTPException(400, "Informe o seu WhatsApp com DDD")
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"daily_summary": body.model_dump(), "updated_at": now_iso()}}, upsert=True)
+        return body.model_dump()
 
     @r.get("/plan-profit")
     async def plan_profit(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$")):
