@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fieldCls } from "@/components/gestao/shared";
+import { ReceiptTemplateCard } from "@/components/gestao/ReceiptTemplateCard";
 
 const KINDS = [["before", "Vence em 3 dias", "Aviso antecipado"], ["today", "Vence hoje", "No dia do vencimento"], ["overdue", "Vencidos", "Todo dia até pagar"]];
 
@@ -68,8 +69,9 @@ export function ReminderSettings({ onRun }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState({});
   const [pix, setPix] = useState("");
+  const [receipt, setReceipt] = useState(null);
   const loadPreview = () => api.get("/gestao/reminders/preview").then((r) => setPreview(r.data)).catch(() => {});
-  useEffect(() => { api.get("/gestao/settings").then((r) => { setS(r.data.reminders); setPix(r.data.pix_key || ""); }); loadPreview(); }, []);
+  useEffect(() => { api.get("/gestao/settings").then((r) => { setS(r.data.reminders); setPix(r.data.pix_key || ""); setReceipt(r.data.receipt); }); loadPreview(); }, []);
   const change = (id, cfg) => { setS({ ...s, [id]: cfg }); setDirty(true); };
   const save = async () => {
     if (Object.values(s).some((k) => !k.template.trim() || !k.time)) return toast.error("Preencha o horário e a mensagem de cada aviso");
@@ -86,6 +88,7 @@ export function ReminderSettings({ onRun }) {
   };
   if (!s) return null;
   return (
+    <>
     <div data-testid="greminder-card" className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4">
       <p className="text-sm font-semibold flex items-center gap-2"><BellRing className="h-4 w-4 text-emerald-400" /> Lembretes automáticos no WhatsApp</p>
       <p className="text-[11px] text-slate-400 mt-0.5">Escolha o horário de cada aviso. Cada parcela recebe no máximo um lembrete por dia.</p>
@@ -100,5 +103,7 @@ export function ReminderSettings({ onRun }) {
         <Button data-testid="greminder-run" size="sm" variant="outline" disabled={busy} onClick={runNow} className="h-8 bg-transparent border-white/[0.1]">Enviar lembretes agora</Button>
       </div>
     </div>
+    {receipt && <div className="mt-4"><ReceiptTemplateCard initial={receipt} /></div>}
+    </>
   );
 }

@@ -8,9 +8,13 @@ export const TAGS = [
   ["nome", "Nome"], ["valor", "Valor"], ["vencimento", "Vencimento"], ["dia", "Dia"], ["plano", "Plano"],
   ["pix", "Pix"], ["parcelas", "Parcelas"], ["empresa", "Empresa"],
 ];
+export const RECEIPT_TAGS = [
+  ["nome", "Nome"], ["valor", "Valor pago"], ["pagamento", "Data do pagamento"], ["forma", "Forma"], ["proximo", "Próximo vencimento"],
+  ["referente", "Referente"], ["plano", "Plano"], ["vencimento", "Vencimento pago"], ["pix", "Pix"], ["empresa", "Empresa"],
+];
 
 // Clickable tags that insert {tag} where the cursor is in the message.
-export function TagChips({ id, textareaRef, value, onChange }) {
+export function TagChips({ id, textareaRef, value, onChange, tags = TAGS }) {
   const insert = (tag) => {
     const el = textareaRef.current;
     const at = el ? el.selectionStart : value.length;
@@ -20,7 +24,7 @@ export function TagChips({ id, textareaRef, value, onChange }) {
   };
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
-      {TAGS.map(([tag, label]) => (
+      {tags.map(([tag, label]) => (
         <button key={tag} type="button" data-testid={`greminder-${id}-tag-${tag}`} onClick={() => insert(tag)}
           className="rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/20 transition-colors">
           {label}

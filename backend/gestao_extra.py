@@ -84,6 +84,11 @@ class GSettingsIn(BaseModel):
     pix_key: str = Field("", max_length=200)
 
 
+class ReceiptTplIn(BaseModel):
+    template: str = Field(min_length=1, max_length=2000)
+    media: ReminderMediaIn | None = None
+
+
 class ReferralIn(BaseModel):
     enabled: bool = False
     cents: int = Field(0, ge=0, le=10_000_000)  # discount for a referrer with 1 screen (or no screens set)
@@ -119,7 +124,9 @@ async def get_gsettings() -> dict:
         rem[k] = {**base, **saved.get(k, {})}
     for c in d.get("custom_reminders") or []:  # the store's own reminders run through the same engine (key c_<id>)
         rem[f"c_{c['id']}"] = c
-    return {"reminders": rem, "last_runs": d.get("reminder_runs", {}), "pix_key": d.get("pix_key", "")}
+    from gestao_docs import DEFAULT_RECEIPT
+    receipt = {"template": DEFAULT_RECEIPT, "media": None, **(d.get("receipt") or {})}
+    return {"reminders": rem, "last_runs": d.get("reminder_runs", {}), "pix_key": d.get("pix_key", ""), "receipt": receipt}
 
 
 async def auto_cash() -> None:
@@ -432,6 +439,12 @@ def router(approved_user) -> APIRouter:
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items() if k in REMINDER_KINDS},
                                                                   "pix_key": body.pix_key.strip(), "updated_at": now_iso()}}, upsert=True)
         return await get_gsettings()
+
+    @r.put("/settings/receipt")
+    async def save_receipt_tpl(body: ReceiptTplIn):
+        """Text of the payment receipt written in the chat after 'dar baixa'."""
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"receipt": body.model_dump(), "updated_at": now_iso()}}, upsert=True)
+        return (await get_gsettings())["receipt"]
 
     @r.put("/custom-reminders")
     async def save_custom(body: CustomRemindersIn):

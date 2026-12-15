@@ -140,6 +140,28 @@ def reminder_text(template: str, client: dict, recs: list[dict], company: str, p
     return out
 
 
+DEFAULT_RECEIPT = ("Olá, {nome}! Recebemos seu pagamento. Obrigado!\n\n*Comprovante de pagamento*\nReferente: {referente}\nPlano: {plano}\n"
+                   "Valor pago: *{valor}*\nData do pagamento: {pagamento}\nForma de pagamento: {forma}\nPróximo vencimento: *{proximo}*\n\n{empresa}")
+
+
+def receipt_text(template: str, rec: dict, client: dict, company: str, next_due: str | None, pix: str = "") -> str:
+    """Payment receipt written in the chat; a line whose tag has no value (e.g. no next due date) is left out."""
+    ref = f"Parcela {rec['number']}/{rec['of']}" if rec.get("of") else f"Mensalidade {rec.get('number', '')}".strip()
+    values = {"nome": client["name"].split()[0], "valor": brl(rec["amount_cents"]), "plano": ((client.get("plan") or {}).get("plan") or ""),
+              "pagamento": br_date(rec["paid_date"]) if rec.get("paid_date") else "", "forma": rec.get("paid_method_label") or "",
+              "proximo": br_date(next_due) if next_due else "", "referente": ref, "empresa": company, "pix": pix,
+              "vencimento": br_date(rec["due_date"]) if rec.get("due_date") else ""}
+    lines = []
+    for line in template.split("\n"):
+        tags = [k for k in values if "{" + k + "}" in line]
+        if tags and all(not values[k] for k in tags):
+            continue
+        for k in tags:
+            line = line.replace("{" + k + "}", values[k])
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
 def kind_of(due: str) -> str:
     t = today()
     return "today" if due == t else "overdue" if due < t else "before"

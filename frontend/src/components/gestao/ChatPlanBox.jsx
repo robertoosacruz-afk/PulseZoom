@@ -27,7 +27,9 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
       const [y, mo] = addMonths(charge.due_date, PERIOD(p.plan)).split("-").map(Number);
       const day = Math.min(p.due_day || Number(charge.due_date.slice(8)), new Date(y, mo, 0).getDate());
       const next = fmtDate(`${y}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
-      setPaid({ id: charge.id, conversationId, message: `Olá, ${client.name.split(" ")[0]}! Recebemos seu pagamento de ${brl(charge.amount_cents)}${p.plan ? ` referente ao plano ${p.plan}` : ""}. Obrigado!\nPróximo vencimento: ${next}.\nSegue o recibo.` });
+      const fallback = `Olá, ${client.name.split(" ")[0]}! Recebemos seu pagamento de ${brl(charge.amount_cents)}${p.plan ? ` referente ao plano ${p.plan}` : ""}. Obrigado!\nPróximo vencimento: ${next}.`;
+      const tpl = await api.get(`/gestao/receivables/${charge.id}/receipt-text`).then((r) => r.data).catch(() => ({ text: fallback, media: null }));
+      setPaid({ id: charge.id, conversationId, message: tpl.text, media: tpl.media });
       onPaid();
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível dar baixa"); }
     finally { setBusy(false); }

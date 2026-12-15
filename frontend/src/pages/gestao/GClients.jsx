@@ -27,7 +27,7 @@ export default function GClients() {
   const exportCsv = async () => {
     try {
       const r = await api.get("/gestao/clients/export", { params: { q, ...flt, status: status === "all" ? "all" : status }, responseType: "blob" });
-      const a = document.createElement("a"); a.href = URL.createObjectURL(r.data); a.download = `clientes-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+      const a = document.createElement("a"); a.href = URL.createObjectURL(r.data); a.download = `clientes-${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
       toast.success("Planilha de clientes baixada");
     } catch { toast.error("Não foi possível exportar"); }
   };

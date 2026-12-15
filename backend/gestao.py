@@ -339,6 +339,9 @@ async def log_history(cid: str, by: str, action: str, changes: list[dict] | None
                                                "action": action, "changes": changes or []})
 
 
+DATE_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def who(user: dict) -> str:
     return user.get("name") or user.get("email") or "Equipe"
 
@@ -362,28 +365,55 @@ def router(approved_user) -> APIRouter:
     async def export_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "all", plan: str = "", server: str = "",
                              due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = "",
                              ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "", cell: Literal["", "yes", "no"] = ""):
-        """Spreadsheet (CSV for Excel, ; separated) of the clients in the current filter; same columns the import understands."""
-        import csv
+        """Excel spreadsheet (.xlsx) of the clients in the current filter, one field per column; same columns the import understands."""
         import io
+        from datetime import date
         from fastapi.responses import Response
-        cols = [("Nome", "name"), ("Telefone", "phone"), ("Telefone 2", "phone2"), ("CPF/CNPJ", "document"), ("E-mail", "email"),
-                ("Plano", "plan.plan"), ("Valor", "plan.value_cents"), ("Vencimento", "plan.due_date"), ("Servidor", "plan.server"),
-                ("Telas", "plan.screens"), ("Tipo de cliente", "info.client_type"), ("Ponto celular", "info.has_cell_point"),
-                ("Indicado por", "info.referred_by"), ("Aplicativo", "info.app"), ("Dispositivo", "info.device"), ("Observações", "notes"), ("Situação", "status")]
-        buf = io.StringIO()
-        w = csv.writer(buf, delimiter=";")
-        w.writerow([c for c, _ in cols])
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+        cols = [("Nome", "name", 30), ("Telefone", "phone", 18), ("Telefone 2", "phone2", 18), ("CPF/CNPJ", "document", 20), ("E-mail", "email", 28),
+                ("Plano", "plan.plan", 16), ("Valor", "plan.value_cents", 12), ("Vencimento", "plan.due_date", 13), ("Servidor", "plan.server", 16),
+                ("Telas", "plan.screens", 8), ("Tipo de cliente", "info.client_type", 15), ("Ponto celular", "info.has_cell_point", 13),
+                ("Indicado por", "info.referred_by", 22), ("Aplicativo", "info.app", 16), ("Dispositivo", "info.device", 16), ("Observações", "notes", 40), ("Situação", "status", 11)]
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Clientes"
+        ws.append([c for c, _, _ in cols])
+        for i, (_, _, width) in enumerate(cols, 1):
+            hc = ws.cell(row=1, column=i)
+            hc.font, hc.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0F766E")
+            hc.alignment = Alignment(vertical="center")
+            ws.column_dimensions[get_column_letter(i)].width = width
         for d in await filter_clients(q, status, plan, server, due, ctype, cell):
             f = _flat(d)
             row = []
-            for _, k in cols:
+            for _, k, _ in cols:
                 v = f.get(k)
-                v = ("Cancelado" if v == "cancelled" else "Ativo") if k == "status" else (f"{v / 100:.2f}".replace(".", ",") if k.endswith("_cents") and isinstance(v, int)
-                     else fmt_val(k, v).replace("—", "") if v is not None else "")
+                if k == "status":
+                    v = "Cancelado" if v == "cancelled" else "Ativo"
+                elif k.endswith("_cents"):
+                    v = v / 100 if isinstance(v, (int, float)) else None
+                elif k == "plan.due_date" and isinstance(v, str) and DATE_RX.match(v):
+                    v = date.fromisoformat(v)
+                elif k == "plan.screens":
+                    v = v if isinstance(v, int) else None
+                else:
+                    v = "" if v is None else fmt_val(k, v).replace("—", "")
                 row.append(v)
-            w.writerow(row)
-        name = f"clientes-{today()}.csv"
-        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+            ws.append(row)
+            n = ws.max_row
+            ws.cell(row=n, column=7).number_format = 'R$ #,##0.00'
+            ws.cell(row=n, column=8).number_format = "DD/MM/YYYY"
+            for c in (2, 3, 4):
+                ws.cell(row=n, column=c).number_format = "@"
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        buf = io.BytesIO()
+        wb.save(buf)
+        name = f"clientes-{today()}.xlsx"
+        return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",

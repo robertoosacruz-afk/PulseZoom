@@ -36,7 +36,7 @@ function UserRow({ u, me, onChange, onEdit, onPassword }) {
         <Pencil className="h-3.5 w-3.5" />
       </Button>
       {onPassword && (
-        <Button size="icon" variant="ghost" data-testid={`password-${u.email}`} onClick={() => onPassword(u)} className="h-8 w-8 text-slate-400 hover:text-emerald-300" title="Definir senha">
+        <Button size="icon" variant="ghost" data-testid={`password-${u.email}`} onClick={() => onPassword(u)} className="h-8 w-8 text-slate-400 hover:text-emerald-300" title="Editar senha">
           <KeyRound className="h-3.5 w-3.5" />
         </Button>
       )}
@@ -107,7 +107,7 @@ export function AccessManager({ onChange }) {
           <UserPlus className="h-3.5 w-3.5 mr-1" /> Cadastrar atendente
         </Button>
       </div>
-      {[...pending, ...users.filter((u) => u.status !== "pending")].map((u) => <UserRow key={u.id} u={u} me={user} onChange={load} onEdit={setForm} onPassword={mode === "local" ? setPwUser : undefined} />)}
+      {[...pending, ...users.filter((u) => u.status !== "pending")].map((u) => <UserRow key={u.id} u={u} me={user} onChange={load} onEdit={setForm} onPassword={mode === "local" || (!u.invited && u.status !== "pending") ? setPwUser : undefined} />)}
       <PasswordDialog open={!!pwUser} onOpenChange={(v) => { if (!v) { setPwUser(null); load(); } }} target={pwUser} />
       <AttendantFormDialog open={form !== null} onOpenChange={(v) => !v && setForm(null)} user={form?.id ? form : null} onSaved={load} />
     </section>

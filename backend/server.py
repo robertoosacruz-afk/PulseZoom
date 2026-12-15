@@ -383,15 +383,33 @@ class SignatureBody(BaseModel):
     signature_name: str = Field(max_length=40)
 
 
+async def _clerk_set_password(target: dict, password: str) -> None:
+    import httpx
+    from clerk_auth import CLERK_BACKEND_API, _secret_key
+    if not target.get("clerk_id") or target.get("invited"):
+        raise HTTPException(409, "Esse atendente ainda não entrou no sistema. Depois do primeiro acesso, você pode trocar a senha dele.")
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.patch(f"{CLERK_BACKEND_API}/users/{target['clerk_id']}", headers={"Authorization": f"Bearer {_secret_key()}"},
+                              json={"password": password, "skip_password_checks": True, "sign_out_of_other_sessions": True})
+    except httpx.HTTPError:
+        raise HTTPException(502, "Não foi possível falar com o serviço de login. Tente de novo.")
+    if r.status_code >= 400:
+        msg = ((r.json().get("errors") or [{}])[0].get("long_message") if r.headers.get("content-type", "").startswith("application/json") else "") or ""
+        raise HTTPException(400, f"Não foi possível trocar a senha. {msg}".strip())
+
+
 @api.post("/admin/users/{user_id}/password")
 async def admin_set_password(user_id: str, body: PasswordIn, admin=Depends(admin_user)):
-    """Self-hosted only: the admin sets (or resets) an attendant's password."""
-    if not local_mode():
-        raise HTTPException(404)
+    """The admin sets (or resets) an attendant's password: in the local login, or in the hosted sign-in (Clerk)."""
     check_strength(body.password)
-    target = await db.users.find_one({"_id": user_id})
+    target = await db.users.find_one({"_id": user_id, **IN_ENV})
     if not target:
         raise HTTPException(404, "Atendente não encontrado")
+    if not local_mode():
+        await _clerk_set_password(target, body.password)
+        await db.users.update_one({"_id": user_id}, {"$set": {"password_set_at": now_iso(), "password_set_by": admin.get("name") or admin.get("email")}})
+        return {"ok": True}
     await db.users.update_one({"_id": user_id}, {"$set": {
         "password_hash": hash_password(body.password), "clerk_id": target.get("clerk_id") or user_id,
         "invited": False, "updated_at": now_iso()}})
@@ -2369,25 +2387,45 @@ class GMessageIn(BaseModel):
     message: str = Field("", max_length=2000)
     conversation_id: str = Field("", max_length=64)
     media: gestao_extra.ReminderMediaIn | None = None
+    pdf: bool = False
 
 
-@api.post("/gestao/receivables/{rid}/send-receipt")
-async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(approved_user)):
-    """Payment receipt (PDF) for a paid installment / monthly charge, with an optional message written by the attendant."""
+async def _payment_ctx(rid: str) -> tuple[dict, dict, dict | None]:
     rec = await db.gestao_receivables.find_one({"_id": rid, "status": "paid"})
     if not rec:
         raise HTTPException(404, "Pagamento não encontrado")
     client = await db.gestao_clients.find_one({"_id": rec["client_id"]}) or {"name": rec.get("client_name", "Cliente")}
     nxt = await db.gestao_receivables.find_one({"client_id": rec["client_id"], "status": "open", **(
         {"plan_client_id": rec["plan_client_id"]} if rec.get("plan_client_id") else {"sale_id": rec.get("sale_id")})}, sort=[("due_date", 1)])
+    return rec, client, nxt
+
+
+@api.get("/gestao/receivables/{rid}/receipt-text")
+async def gestao_receipt_text(rid: str, user=Depends(approved_user)):
+    """The store's receipt template filled for this payment, for the attendant to review before sending."""
+    rec, client, nxt = await _payment_ctx(rid)
+    gs = await get_gsettings()
+    return {"text": gestao_docs.receipt_text(gs["receipt"]["template"], rec, client, _company(), (nxt or {}).get("due_date"), gs["pix_key"]),
+            "media": gs["receipt"].get("media")}
+
+
+@api.post("/gestao/receivables/{rid}/send-receipt")
+async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(approved_user)):
+    """Payment receipt written in the chat (like the reminders), with the store's photo/video if chosen; PDF only on request."""
+    rec, client, nxt = await _payment_ctx(rid)
     # from the chat: answer in the conversation where the payment was registered
     conv = (await db.conversations.find_one({"_id": body.conversation_id}) if body.conversation_id else None) or await _gestao_conv(client, user)
-    data = await run_in_threadpool(gestao_docs.build_payment_pdf, rec, client, _company(), (nxt or {}).get("due_date"))
-    att = await save_file(data, f"recibo-pagamento-{rec.get('paid_date', '')}.pdf", "application/pdf", uploaded_by=str(user["_id"]))
-    caption = body.message.strip() or f"Olá, {client['name'].split()[0]}! Recebemos seu pagamento de {gestao_docs.brl(rec['amount_cents'])}. Segue o recibo."
-    msg = await _deliver_file(conv, user, caption, att, {}, {})
-    if media := await _media_ok(body.media):  # extra photo/video chosen by the attendant, right after the receipt
-        await _deliver_file(conv, user, "", media, {}, {})
+    gs = await get_gsettings()
+    text = body.message.strip() or gestao_docs.receipt_text(gs["receipt"]["template"], rec, client, _company(), (nxt or {}).get("due_date"), gs["pix_key"])
+    media = await _media_ok(body.media)
+    if body.pdf:
+        data = await run_in_threadpool(gestao_docs.build_payment_pdf, rec, client, _company(), (nxt or {}).get("due_date"))
+        att = await save_file(data, f"recibo-pagamento-{rec.get('paid_date', '')}.pdf", "application/pdf", uploaded_by=str(user["_id"]))
+        msg = await _deliver_file(conv, user, text, att, {}, {})
+        if media:
+            await _deliver_file(conv, user, "", media, {}, {})
+    else:
+        msg = await (_deliver_file(conv, user, text, media, {}, {}) if media else _deliver_text(conv, user, text, {}, {}))
     await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"receipt_sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
 
