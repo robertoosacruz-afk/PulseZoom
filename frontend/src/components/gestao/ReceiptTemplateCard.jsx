@@ -31,7 +31,7 @@ export function ReceiptTemplateCard({ initial }) {
   return (
     <div data-testid="greceipt-card" className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4">
       <p className="text-sm font-semibold flex items-center gap-2"><ReceiptText className="h-4 w-4 text-emerald-400" /> Comprovante de pagamento no WhatsApp</p>
-      <p className="text-[11px] text-slate-400 mt-0.5">Vai escrito no chat quando você dá baixa (sem PDF). Dá para mudar o texto antes de enviar. Linhas sem informação, como o próximo vencimento de uma venda quitada, saem sozinhas. As etiquetas funcionam em maiúsculas ou minúsculas ({NOME} ou {nome}).</p>
+      <p className="text-[11px] text-slate-400 mt-0.5">Vai escrito no chat quando você dá baixa (sem PDF). Dá para mudar o texto antes de enviar. Linhas sem informação, como o próximo vencimento de uma venda quitada, saem sozinhas. As etiquetas funcionam em maiúsculas ou minúsculas ({"{NOME}"} ou {"{nome}"}).</p>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <div>
           <Textarea ref={ta} data-testid="greceipt-template" rows={10} value={cfg.template} onChange={(e) => change({ template: e.target.value })} className={fieldCls} />
