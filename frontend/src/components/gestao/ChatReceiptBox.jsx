@@ -9,7 +9,7 @@ import { ReminderMedia } from "@/components/gestao/ReminderExtras";
 export function ChatReceiptBox({ paid, onClose }) {
   const [text, setText] = useState(paid.message);
   const [busy, setBusy] = useState(false);
-  const [media, setMedia] = useState(null); // text only, unless the attendant adds a photo/video here
+  const [media, setMedia] = useState(paid.media || null); // photo/video saved in the receipt template (can be removed here)
   const send = async () => {
     setBusy(true);
     try {
