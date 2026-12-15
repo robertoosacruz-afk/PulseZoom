@@ -1,4 +1,7 @@
 """PDF receipts/quotes and installment reminder texts for Pulse Gestão."""
+import re
+import unicodedata
+
 from fpdf import FPDF
 
 from core import db
@@ -125,6 +128,22 @@ def build_pdf(kind: str, doc: dict, client: dict, company: str, receivables: lis
     return bytes(pdf.output())
 
 
+TAG_RE = re.compile(r"\{([^{}\n]{1,40})\}")
+ALIASES = {"proximovencimento": "proximo", "proxvencimento": "proximo", "datapagamento": "pagamento", "datadopagamento": "pagamento",
+           "formapagamento": "forma", "formadepagamento": "forma", "valorpago": "valor", "cliente": "nome", "nomecliente": "nome"}
+
+
+def tag_key(raw: str) -> str:
+    """{NOME}, {Nome}, { nome }, {próximo_vencimento} all mean the same tag."""
+    k = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower()
+    k = re.sub(r"[\s_\-]", "", k)
+    return ALIASES.get(k, k)
+
+
+def fill_tags(text: str, values: dict) -> str:
+    return TAG_RE.sub(lambda m: values[tag_key(m.group(1))] if tag_key(m.group(1)) in values else m.group(0), text)
+
+
 def reminder_text(template: str, client: dict, recs: list[dict], company: str, pix: str = "") -> str:
     t = today()
     def when(d: str) -> str:
@@ -134,10 +153,7 @@ def reminder_text(template: str, client: dict, recs: list[dict], company: str, p
     values = {"nome": client["name"].split()[0], "valor": brl(sum(r["amount_cents"] for r in recs)), "parcelas": "\n".join(lines),
               "vencimento": br_date(min(r["due_date"] for r in recs)), "empresa": company,
               "dia": str(int(min(r["due_date"] for r in recs)[8:10])), "plano": ((client.get("plan") or {}).get("plan") or ""), "pix": pix}
-    out = template
-    for k, v in values.items():
-        out = out.replace("{" + k + "}", v)
-    return out
+    return fill_tags(template, values)
 
 
 DEFAULT_RECEIPT = ("Olá, {nome}! Recebemos seu pagamento. Obrigado!\n\n*Comprovante de pagamento*\nReferente: {referente}\nPlano: {plano}\n"
@@ -150,15 +166,14 @@ def receipt_text(template: str, rec: dict, client: dict, company: str, next_due:
     values = {"nome": client["name"].split()[0], "valor": brl(rec["amount_cents"]), "plano": ((client.get("plan") or {}).get("plan") or ""),
               "pagamento": br_date(rec["paid_date"]) if rec.get("paid_date") else "", "forma": rec.get("paid_method_label") or "",
               "proximo": br_date(next_due) if next_due else "", "referente": ref, "empresa": company, "pix": pix,
-              "vencimento": br_date(rec["due_date"]) if rec.get("due_date") else ""}
+              "vencimento": br_date(next_due) if next_due else "",  # in a receipt, "vencimento" is the next one
+              "vencimentopago": br_date(rec["due_date"]) if rec.get("due_date") else "", "dia": str(int(next_due[8:10])) if next_due else ""}
     lines = []
     for line in template.split("\n"):
-        tags = [k for k in values if "{" + k + "}" in line]
+        tags = [tag_key(t) for t in TAG_RE.findall(line) if tag_key(t) in values]
         if tags and all(not values[k] for k in tags):
             continue
-        for k in tags:
-            line = line.replace("{" + k + "}", values[k])
-        lines.append(line)
+        lines.append(fill_tags(line, values))
     return "\n".join(lines).strip()
 
 

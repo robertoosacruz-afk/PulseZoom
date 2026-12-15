@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { FileText } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, API } from "@/lib/api";
 import { Textarea } from "@/components/ui/textarea";
 import { ReminderMedia } from "@/components/gestao/ReminderExtras";
 
@@ -25,6 +25,13 @@ export function ChatReceiptBox({ paid, onClose }) {
       <p className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1"><FileText className="h-3.5 w-3.5" /> Enviar comprovante do pagamento?</p>
       <Textarea data-testid="chat-receipt-message" rows={8} value={text} onChange={(e) => setText(e.target.value)} maxLength={2000}
         className="mt-1.5 text-xs bg-[#0B0E14] border-white/[0.08]" placeholder="Comprovante que vai escrito no chat" />
+      <p className="mt-2 text-[10px] text-slate-500">Como o cliente vai receber:</p>
+      <div data-testid="chat-receipt-preview" className="mt-1 ml-auto max-w-full w-fit rounded-lg rounded-tr-none bg-[#005c4b] px-2.5 py-2 text-[12px] text-white whitespace-pre-wrap">
+        {media && (media.kind === "video"
+          ? <video src={`${API}/media/${media.file_id}`} controls className="mb-1.5 max-h-40 rounded-md" />
+          : <img src={`${API}/media/${media.file_id}`} alt="" className="mb-1.5 max-h-40 rounded-md object-contain" />)}
+        {text}
+      </div>
       <ReminderMedia id="receipt" media={media} onChange={setMedia} />
       <div className="mt-2 flex gap-1.5">
         <button type="button" data-testid="chat-receipt-send" disabled={busy} onClick={send}

@@ -10,7 +10,7 @@ export const TAGS = [
 ];
 export const RECEIPT_TAGS = [
   ["nome", "Nome"], ["valor", "Valor pago"], ["pagamento", "Data do pagamento"], ["forma", "Forma"], ["proximo", "Próximo vencimento"],
-  ["referente", "Referente"], ["plano", "Plano"], ["vencimento", "Vencimento pago"], ["pix", "Pix"], ["empresa", "Empresa"],
+  ["referente", "Referente"], ["plano", "Plano"], ["vencimentopago", "Vencimento pago"], ["pix", "Pix"], ["empresa", "Empresa"],
 ];
 
 // Clickable tags that insert {tag} where the cursor is in the message.

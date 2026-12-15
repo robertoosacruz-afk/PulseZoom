@@ -8,8 +8,11 @@ import { TagChips, ReminderMedia, RECEIPT_TAGS } from "@/components/gestao/Remin
 import { fieldCls } from "@/components/gestao/shared";
 
 const SAMPLE = { nome: "Maria", valor: "R$ 35,00", pagamento: "14/12/2026", forma: "PIX", proximo: "14/01/2027", referente: "Mensalidade 3",
-  plano: "Mensal", vencimento: "14/12/2026", pix: "sua-chave-pix", empresa: "Sua empresa" };
-const fill = (t) => Object.entries(SAMPLE).reduce((s, [k, v]) => s.split(`{${k}}`).join(v), t);
+  plano: "Mensal", vencimento: "14/01/2027", vencimentopago: "14/12/2026", dia: "14", pix: "sua-chave-pix", empresa: "Sua empresa" };
+const ALIAS = { proximovencimento: "proximo", datapagamento: "pagamento", datadopagamento: "pagamento", formadepagamento: "forma", valorpago: "valor", cliente: "nome" };
+// same rule as the server: {NOME}, {Nome}, {próximo_vencimento} all work
+const key = (raw) => { const k = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_-]/g, ""); return ALIAS[k] || k; };
+const fill = (t) => t.replace(/\{([^{}\n]{1,40})\}/g, (m, raw) => SAMPLE[key(raw)] ?? m);
 
 // The payment receipt written in the chat after "dar baixa" (same style as the WhatsApp reminders).
 export function ReceiptTemplateCard({ initial }) {
@@ -28,7 +31,7 @@ export function ReceiptTemplateCard({ initial }) {
   return (
     <div data-testid="greceipt-card" className="rounded-xl border border-white/[0.07] bg-[#111622]/90 p-4">
       <p className="text-sm font-semibold flex items-center gap-2"><ReceiptText className="h-4 w-4 text-emerald-400" /> Comprovante de pagamento no WhatsApp</p>
-      <p className="text-[11px] text-slate-400 mt-0.5">Vai escrito no chat quando você dá baixa (sem PDF). Dá para mudar o texto antes de enviar. Linhas sem informação, como o próximo vencimento de uma venda quitada, saem sozinhas.</p>
+      <p className="text-[11px] text-slate-400 mt-0.5">Vai escrito no chat quando você dá baixa (sem PDF). Dá para mudar o texto antes de enviar. Linhas sem informação, como o próximo vencimento de uma venda quitada, saem sozinhas. As etiquetas funcionam em maiúsculas ou minúsculas ({NOME} ou {nome}).</p>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <div>
           <Textarea ref={ta} data-testid="greceipt-template" rows={10} value={cfg.template} onChange={(e) => change({ template: e.target.value })} className={fieldCls} />
