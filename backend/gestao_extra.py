@@ -307,9 +307,21 @@ def router(approved_user) -> APIRouter:
     async def profit_report(month: str = Query(pattern=r"^\d{4}-\d{2}$")):
         sales = await with_profit(await db.gestao_sales.find({"status": "active", "sale_date": {"$regex": f"^{month}"}}).sort("sale_date", -1).to_list(5000))
         exp = await db.gestao_expenses.aggregate([{"$match": {"date": {"$regex": f"^{month}"}}}, {"$group": {"_id": None, "t": {"$sum": "$amount_cents"}}}]).to_list(1)
-        revenue, cost = sum(s["total_cents"] for s in sales), sum(s["cost_cents"] for s in sales)
+        sales_rev, sales_cost = sum(s["total_cents"] for s in sales), sum(s["cost_cents"] for s in sales)
+        # monthly plan payments received in the month (those tied to a sale are already in the sale total)
+        paid = await db.gestao_receivables.find({"plan_client_id": {"$ne": None}, "sale_id": {"$in": [None, ""]}, "status": "paid",
+                                                 "paid_date": {"$gte": f"{month}-01", "$lte": f"{month}-31"}}, {"plan_client_id": 1, "amount_cents": 1}).to_list(20000)
+        costs = (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
+        plans = {c["_id"]: c.get("plan") or {} async for c in db.gestao_clients.find({"_id": {"$in": list({x["plan_client_id"] for x in paid})}}, {"plan": 1})}
+        plan_rev = sum(x["amount_cents"] for x in paid)
+        plan_cost = 0
+        for x in paid:
+            pl = plans.get(x["plan_client_id"], {})
+            plan_cost += pl["total_cost_cents"] if pl.get("total_cost_cents") is not None else costs.get(pl.get("plan") or "Sem plano", 0)
+        revenue, cost = sales_rev + plan_rev, sales_cost + plan_cost
         expenses = exp[0]["t"] if exp else 0
         return {"month": month, "revenue_cents": revenue, "cost_cents": cost, "gross_cents": revenue - cost, "expenses_cents": expenses,
+                "sales_revenue_cents": sales_rev, "plan_revenue_cents": plan_rev, "plan_cost_cents": plan_cost, "plan_paid_count": len(paid),
                 "net_cents": revenue - cost - expenses, "missing_cost": sum(1 for s in sales if s["cost_missing"]),
                 "sales": [{k: s.get(k) for k in ("client_name", "sale_date", "total_cents", "cost_cents", "profit_cents", "cost_missing", "items")} | {"id": s["_id"]} for s in sales]}
 

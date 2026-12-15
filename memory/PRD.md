@@ -696,3 +696,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Etiquetas de mensagens (lembretes e comprovante) aceitam maiúsculas/acentos/apelidos ({NOME}, {VENCIMENTO}, {próximo_vencimento}); no comprovante {vencimento} = próximo vencimento. Caixa "Enviar comprovante" mostra prévia estilo WhatsApp com a mídia.
 - Caixa "Enviar comprovante": prévia agora fica AO LADO (popover à direita) em telas >=1024px; no celular vira "Ver como o cliente vai receber" recolhível.
 - Caixa "Enviar comprovante": botão "Deixar salva para os próximos comprovantes" (PUT /api/gestao/settings/receipt-media) salva a foto/vídeo escolhida como padrão; remover mídia + botão tira o padrão.
+- Despesas e lucro: /api/gestao/profit agora soma mensalidades pagas no mês (plan charges sem sale_id) + custo do plano; tela mostra quebra Vendas/Mensalidades.

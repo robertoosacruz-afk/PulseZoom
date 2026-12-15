@@ -69,16 +69,17 @@ export default function GExpenses() {
   const sold = rep?.revenue_cents || 0, cost = rep?.cost_cents || 0, net = sold - cost - spent;
   const remove = async () => { await api.delete(`/gestao/expenses/${del.id}`).catch(() => toast.error("Não foi possível excluir")); setDel(null); load(); };
   return (
-    <GPage testId="gexpenses-page" title="Despesas e lucro" subtitle="Lucro real = total vendido − custo dos produtos − despesas."
+    <GPage testId="gexpenses-page" title="Despesas e lucro" subtitle="Lucro real = vendas + mensalidades recebidas − custos − despesas."
       action={<Button data-testid="gexp-new" onClick={() => setOpen(true)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Plus className="h-4 w-4 mr-1.5" /> Nova despesa</Button>}>
       <Input data-testid="gexp-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={`${fieldCls} w-48`} />
       <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <Stat testId="gexp-sold" label="Vendido" value={brl(sold)} tone="text-slate-100" />
-        <Stat testId="gexp-cost" label="Custo dos produtos" value={brl(cost)} tone="text-amber-300" />
+        <Stat testId="gexp-sold" label="Vendas + mensalidades" value={brl(sold)} tone="text-slate-100" />
+        <Stat testId="gexp-cost" label="Custos" value={brl(cost)} tone="text-amber-300" />
         <Stat testId="gexp-gross" label="Lucro bruto" value={brl(sold - cost)} tone={sold - cost >= 0 ? "text-emerald-300" : "text-rose-300"} />
         <Stat testId="gexp-spent" label="Despesas" value={brl(spent)} tone="text-rose-300" />
         <Stat testId="gexp-profit" label="Lucro real" value={brl(net)} tone={net >= 0 ? "text-emerald-300" : "text-rose-300"} />
       </div>
+      {rep && <p data-testid="gexp-breakdown" className="mt-2 text-xs text-slate-400">Vendas {brl(rep.sales_revenue_cents || 0)} · Mensalidades recebidas {brl(rep.plan_revenue_cents || 0)} ({rep.plan_paid_count || 0} pagamentos, custo {brl(rep.plan_cost_cents || 0)}). O custo das mensalidades vem do custo do plano em Financeiro → Lucro por plano ou da ficha do cliente.</p>}
       {rep?.missing_cost > 0 && <p data-testid="gexp-missing-cost" className="mt-2 text-xs text-amber-300/90">{rep.missing_cost} venda(s) têm produto sem preço de custo; para esses itens o custo conta como R$ 0. Cadastre o custo em Produtos.</p>}
       <ProfitBySale sales={rep?.sales || []} />
       <h2 className="mt-6 mb-2 text-sm font-semibold text-slate-300">Despesas do mês</h2>
