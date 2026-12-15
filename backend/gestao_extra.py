@@ -89,6 +89,10 @@ class ReceiptTplIn(BaseModel):
     media: ReminderMediaIn | None = None
 
 
+class ReceiptMediaIn(BaseModel):
+    media: ReminderMediaIn | None = None
+
+
 class ReferralIn(BaseModel):
     enabled: bool = False
     cents: int = Field(0, ge=0, le=10_000_000)  # discount for a referrer with 1 screen (or no screens set)
@@ -444,6 +448,12 @@ def router(approved_user) -> APIRouter:
     async def save_receipt_tpl(body: ReceiptTplIn):
         """Text of the payment receipt written in the chat after 'dar baixa'."""
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"receipt": body.model_dump(), "updated_at": now_iso()}}, upsert=True)
+        return (await get_gsettings())["receipt"]
+
+    @r.put("/settings/receipt-media")
+    async def save_receipt_media(body: ReceiptMediaIn):
+        """Photo/video saved to go with every payment receipt (null = none); the text stays as it is."""
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"receipt.media": body.media.model_dump() if body.media else None, "updated_at": now_iso()}}, upsert=True)
         return (await get_gsettings())["receipt"]
 
     @r.put("/custom-reminders")

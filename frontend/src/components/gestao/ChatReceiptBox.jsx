@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { FileText } from "lucide-react";
+import { FileText, Pin } from "lucide-react";
 import { api, API } from "@/lib/api";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,6 +10,13 @@ import { ReminderMedia } from "@/components/gestao/ReminderExtras";
 export function ChatReceiptBox({ paid, onClose }) {
   const [text, setText] = useState(paid.message);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(paid.media || null);
+  const [savingMedia, setSavingMedia] = useState(false);
+  const saveMedia = async () => {
+    setSavingMedia(true);
+    try { setSaved((await api.put("/gestao/settings/receipt-media", { media: media || null })).data.media || null); toast.success(media ? "Mídia salva para os próximos comprovantes" : "Os próximos comprovantes vão sem mídia"); }
+    catch { toast.error("Não foi possível salvar a mídia"); } finally { setSavingMedia(false); }
+  };
   const [wide, setWide] = useState(() => window.innerWidth >= 1024);
   useEffect(() => { const f = () => setWide(window.innerWidth >= 1024); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const [media, setMedia] = useState(paid.media || null); // photo/video saved in the receipt template (can be removed here)
@@ -45,6 +52,13 @@ export function ChatReceiptBox({ paid, onClose }) {
         </details>
       )}
       <ReminderMedia id="receipt" media={media} onChange={setMedia} />
+      {(media?.file_id || null) !== (saved?.file_id || null) && (
+        <button type="button" data-testid="chat-receipt-save-media" disabled={savingMedia} onClick={saveMedia}
+          className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-500/40 px-2.5 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-50 transition-colors">
+          <Pin className="h-3 w-3" /> {media ? "Deixar salva para os próximos comprovantes" : "Não enviar mais mídia nos próximos"}
+        </button>
+      )}
+      {saved && media?.file_id === saved.file_id && <p data-testid="chat-receipt-media-saved" className="mt-1 text-[10px] text-emerald-300/80">Mídia salva: vai junto em todo comprovante.</p>}
       <div className="mt-2 flex gap-1.5">
         <button type="button" data-testid="chat-receipt-send" disabled={busy} onClick={send}
           className="h-8 flex-1 rounded-md bg-emerald-500 text-emerald-950 text-[11px] font-semibold hover:bg-emerald-400 disabled:opacity-50">{busy ? "Enviando…" : "Enviar comprovante"}</button>

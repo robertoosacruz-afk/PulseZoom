@@ -695,3 +695,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Comprovante: modelo voltou a aceitar foto/vídeo (Adicionar/Galeria), aparece na prévia e já vem no envio pelo chat (removível).
 - Etiquetas de mensagens (lembretes e comprovante) aceitam maiúsculas/acentos/apelidos ({NOME}, {VENCIMENTO}, {próximo_vencimento}); no comprovante {vencimento} = próximo vencimento. Caixa "Enviar comprovante" mostra prévia estilo WhatsApp com a mídia.
 - Caixa "Enviar comprovante": prévia agora fica AO LADO (popover à direita) em telas >=1024px; no celular vira "Ver como o cliente vai receber" recolhível.
+- Caixa "Enviar comprovante": botão "Deixar salva para os próximos comprovantes" (PUT /api/gestao/settings/receipt-media) salva a foto/vídeo escolhida como padrão; remover mídia + botão tira o padrão.
