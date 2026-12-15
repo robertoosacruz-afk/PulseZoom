@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { TagChips, ReminderMedia, RECEIPT_TAGS } from "@/components/gestao/ReminderExtras";
+import { TagChips, RECEIPT_TAGS } from "@/components/gestao/ReminderExtras";
 import { fieldCls } from "@/components/gestao/shared";
 
 const SAMPLE = { nome: "Maria", valor: "R$ 35,00", pagamento: "14/12/2026", forma: "PIX", proximo: "14/01/2027", referente: "Mensalidade 3",
@@ -22,7 +22,7 @@ export function ReceiptTemplateCard({ initial }) {
   const save = async () => {
     if (!cfg.template.trim()) return toast.error("Escreva o texto do comprovante");
     setBusy(true);
-    try { setCfg((await api.put("/gestao/settings/receipt", cfg)).data); setDirty(false); toast.success("Comprovante salvo"); }
+    try { setCfg((await api.put("/gestao/settings/receipt", { template: cfg.template, media: null })).data); setDirty(false); toast.success("Comprovante salvo"); }
     catch { toast.error("Não foi possível salvar: confira se o texto não passou de 2000 letras"); } finally { setBusy(false); }
   };
   return (
@@ -33,7 +33,6 @@ export function ReceiptTemplateCard({ initial }) {
         <div>
           <Textarea ref={ta} data-testid="greceipt-template" rows={10} value={cfg.template} onChange={(e) => change({ template: e.target.value })} className={fieldCls} />
           <TagChips id="receipt" tags={RECEIPT_TAGS} textareaRef={ta} value={cfg.template} onChange={(template) => change({ template })} />
-          <ReminderMedia id="receipt-tpl" media={cfg.media} onChange={(media) => change({ media })} />
         </div>
         <div data-testid="greceipt-preview" className="rounded-lg bg-[#0b141a] p-3">
           <p className="text-[11px] text-slate-400 mb-2">Prévia (exemplo)</p>

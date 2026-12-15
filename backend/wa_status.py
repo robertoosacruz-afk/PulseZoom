@@ -55,7 +55,7 @@ async def ensure_repeats() -> None:
 
 
 def router(team_user) -> APIRouter:
-    r = APIRouter(prefix="/whatsapp/status")
+    r = APIRouter(prefix="/whatsapp/status", dependencies=[Depends(team_user)])  # signed-in team only; also sets the company scope
 
     @r.get("")
     async def list_posts():

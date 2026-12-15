@@ -2414,7 +2414,11 @@ async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(a
     """Payment receipt written in the chat (like the reminders), with the store's photo/video if chosen; PDF only on request."""
     rec, client, nxt = await _payment_ctx(rid)
     # from the chat: answer in the conversation where the payment was registered
-    conv = (await db.conversations.find_one({"_id": body.conversation_id}) if body.conversation_id else None) or await _gestao_conv(client, user)
+    conv = (await db.conversations.find_one({"_id": body.conversation_id}) if body.conversation_id else None)
+    if conv and client.get("phone") and conv.get("phone_key") and conv["phone_key"] not in {
+            client.get("phone_key"), client.get("phone2_key"), phone_key(client.get("phone") or ""), phone_key(client.get("phone2") or "")}:
+        conv = None  # that chat belongs to someone else: the receipt goes to the payer's own chat
+    conv = conv or await _gestao_conv(client, user)
     gs = await get_gsettings()
     text = body.message.strip() or gestao_docs.receipt_text(gs["receipt"]["template"], rec, client, _company(), (nxt or {}).get("due_date"), gs["pix_key"])
     media = await _media_ok(body.media)

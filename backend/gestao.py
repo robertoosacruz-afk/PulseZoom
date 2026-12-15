@@ -372,41 +372,49 @@ def router(approved_user) -> APIRouter:
         from openpyxl import Workbook
         from openpyxl.styles import Alignment, Font, PatternFill
         from openpyxl.utils import get_column_letter
-        cols = [("Nome", "name", 30), ("Telefone", "phone", 18), ("Telefone 2", "phone2", 18), ("CPF/CNPJ", "document", 20), ("E-mail", "email", 28),
-                ("Plano", "plan.plan", 16), ("Valor", "plan.value_cents", 12), ("Vencimento", "plan.due_date", 13), ("Servidor", "plan.server", 16),
-                ("Telas", "plan.screens", 8), ("Tipo de cliente", "info.client_type", 15), ("Ponto celular", "info.has_cell_point", 13),
-                ("Indicado por", "info.referred_by", 22), ("Aplicativo", "info.app", 16), ("Dispositivo", "info.device", 16), ("Observações", "notes", 40), ("Situação", "status", 11)]
+        M, D, N, T = "money", "date", "int", "text"
+        cols = [("Nome", "name", 30, T), ("Telefone", "phone", 18, T), ("Telefone 2", "phone2", 18, T), ("CPF/CNPJ", "document", 20, T),
+                ("E-mail", "email", 28, T), ("Nascimento", "birth_date", 13, D),
+                ("Plano", "plan.plan", 16, T), ("Valor", "plan.value_cents", 12, M), ("Vencimento", "plan.due_date", 13, D), ("Dia do vencimento", "plan.due_day", 10, N),
+                ("Dias do plano", "plan.period_days", 10, N), ("Forma de pagamento", "plan.payment_method", 18, T), ("Servidor", "plan.server", 16, T),
+                ("Telas", "plan.screens", 8, N), ("Custo total", "plan.total_cost_cents", 12, M), ("Créditos", "plan.credits", 10, T), ("Pix", "plan.pix", 22, T),
+                ("Tipo de cliente", "info.client_type", 15, T), ("Ponto celular", "info.has_cell_point", 13, T), ("Origem", "info.source", 16, T),
+                ("Indicado por", "info.referred_by", 22, T), ("Aplicativo", "info.app", 16, T), ("Vencimento do aplicativo", "info.app_due", 13, D),
+                ("Dispositivo", "info.device", 16, T), ("MAC", "info.mac", 20, T), ("Chave do dispositivo", "info.device_key", 20, T), ("Lista M3U", "info.m3u", 30, T),
+                ("Data de cadastro", "info.signup_date", 13, D), ("Rua", "address.street", 28, T), ("Número", "address.number", 9, T),
+                ("Bairro", "address.district", 18, T), ("Cidade", "address.city", 18, T), ("UF", "address.state", 5, T), ("CEP", "address.zip", 11, T),
+                ("Observações", "notes", 40, T), ("Situação", "status", 11, T)]
+        fmt = {M: 'R$ #,##0.00', D: "DD/MM/YYYY", T: "@"}
         wb = Workbook()
         ws = wb.active
         ws.title = "Clientes"
-        ws.append([c for c, _, _ in cols])
-        for i, (_, _, width) in enumerate(cols, 1):
+        ws.append([c for c, _, _, _ in cols])
+        for i, (_, _, width, _) in enumerate(cols, 1):
             hc = ws.cell(row=1, column=i)
             hc.font, hc.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0F766E")
-            hc.alignment = Alignment(vertical="center")
+            hc.alignment = Alignment(vertical="center", wrap_text=True)
             ws.column_dimensions[get_column_letter(i)].width = width
         for d in await filter_clients(q, status, plan, server, due, ctype, cell):
             f = _flat(d)
             row = []
-            for _, k, _ in cols:
+            for _, k, _, kind in cols:
                 v = f.get(k)
                 if k == "status":
                     v = "Cancelado" if v == "cancelled" else "Ativo"
-                elif k.endswith("_cents"):
+                elif kind == M:
                     v = v / 100 if isinstance(v, (int, float)) else None
-                elif k == "plan.due_date" and isinstance(v, str) and DATE_RX.match(v):
-                    v = date.fromisoformat(v)
-                elif k == "plan.screens":
+                elif kind == D:
+                    v = date.fromisoformat(v) if isinstance(v, str) and DATE_RX.match(v) else None
+                elif kind == N:
                     v = v if isinstance(v, int) else None
                 else:
-                    v = "" if v is None else fmt_val(k, v).replace("—", "")
+                    v = "" if v is None or v == "" else fmt_val(k, v).replace("—", "")
                 row.append(v)
             ws.append(row)
             n = ws.max_row
-            ws.cell(row=n, column=7).number_format = 'R$ #,##0.00'
-            ws.cell(row=n, column=8).number_format = "DD/MM/YYYY"
-            for c in (2, 3, 4):
-                ws.cell(row=n, column=c).number_format = "@"
+            for i, (_, _, _, kind) in enumerate(cols, 1):
+                if kind in fmt:
+                    ws.cell(row=n, column=i).number_format = fmt[kind]
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = ws.dimensions
         buf = io.BytesIO()
