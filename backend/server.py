@@ -1577,20 +1577,46 @@ COMPANY_ALERTS = {
     "new": "🎉 *Nova empresa assinou o Pulse Zoom online*",
     "payment_failed": "⚠️ *Pagamento recusado / em atraso*",
     "suspended": "⛔ *Assinatura suspensa ou cancelada*",
+    "paid": "💰 *Pagamento recebido*",
+    "trial_over": "⏰ *Teste grátis terminou sem pagamento*",
 }
+
+
+async def _platform_whatsapp(phone: str, title: str, text: str) -> None:
+    """From the platform's own WhatsApp (company_1)."""
+    token = CURRENT_COMPANY.set(DEFAULT_COMPANY)
+    try:
+        admin = await db.users.find_one({"role": "admin", "status": "approved"})
+        if not admin:
+            return
+        chat = await _open_chat(intl_digits(phone), title, admin)
+        await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+    finally:
+        CURRENT_COMPANY.reset(token)
+
+
+async def reseller_whatsapp(rid: str, text: str) -> None:
+    r = await raw_db.companies.find_one({"_id": rid}, {"phone": 1, "reseller": 1}) or {}
+    phone = (r.get("reseller") or {}).get("alert_phone") or r.get("phone")
+    if phone:
+        await _platform_whatsapp(phone, "Avisos da sua revenda", text)
+
+
+saas.RESELLER_HOOK = reseller_whatsapp
 
 
 async def alert_company_event(c: dict, kind: str) -> None:
     """WhatsApp to the seller's alert number (same as the VPS alerts) about a Pulse Zoom online subscriber."""
-    settings = await db.settings.find_one({"_id": "reseller"}) or {}
-    admin = await db.users.find_one({"role": "admin", "status": "approved"})
-    if not settings.get("alert_phone") or not admin:
-        return
-    text = (f"{COMPANY_ALERTS[kind]}\n\n*{c.get('company')}*\n{c.get('owner_name')} · {c.get('phone')}\n{c.get('email')}"
-            + (f"\nPagamento: {c.get('last_payment_status')}" if kind == "payment_failed" else "")
-            + "\n\nVeja em Empresas assinantes.")
-    chat = await _open_chat(intl_digits(settings["alert_phone"]), "Avisos da revenda", admin)
-    await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+    body = (f"*{c.get('company')}*\n{c.get('owner_name')} · {c.get('phone')}\n{c.get('email')}"
+            + (f"\nPagamento: {c.get('last_payment_status')}" if kind == "payment_failed" else ""))
+    if c.get("reseller_id"):  # the reseller hears about its own companies
+        await reseller_whatsapp(c["reseller_id"], f"{COMPANY_ALERTS[kind]}\n\n{body}\n\nVeja em Minha revenda.")
+    if kind in ("paid", "trial_over"):
+        return  # owner gets only the original alerts
+    text = f"{COMPANY_ALERTS[kind]}\n\n{body}" + (f"\nRevenda: {c.get('reseller_name')}" if c.get("reseller_name") else "") + "\n\nVeja em Empresas assinantes."
+    settings = await raw_db.settings.find_one({"_id": "reseller"}) or {}
+    if settings.get("alert_phone"):
+        await _platform_whatsapp(settings["alert_phone"], "Avisos da revenda", text)
 
 
 saas.ALERT_HOOK = alert_company_event
@@ -2759,6 +2785,11 @@ async def _cron_gestao_reminders() -> None:
         await saas.send_trial_notices()
     except Exception:
         log.exception("trial notices")
+    for job in (saas.create_reseller_invoices, saas.remind_reseller_invoices, saas.alert_trial_over):
+        try:
+            await job()
+        except Exception:
+            log.exception("reseller billing %s", job.__name__)
     companies = [DEFAULT_COMPANY] + [c["_id"] for c in await db.companies.find({"status": {"$in": list(ACTIVE_COMPANY)}}, {"_id": 1, "company": 1}).to_list(5000)]
     names = {c["_id"]: c.get("company") for c in await db.companies.find({"_id": {"$in": companies}}, {"company": 1}).to_list(5000)}
     for cid in dict.fromkeys(companies):

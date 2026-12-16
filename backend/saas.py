@@ -199,6 +199,10 @@ async def sync_subscription(preapproval_id: str) -> None:
 
 async def sync_payment(payment_id: str, authorized: bool = False) -> None:
     p = await mp_request("GET", f"/authorized_payments/{payment_id}" if authorized else f"/v1/payments/{payment_id}")
+    if (p.get("external_reference") or "").startswith("rfee:"):
+        if not MP_ACCOUNT.get():  # reseller invoices are paid only on the platform's account
+            await invoice_paid(p)
+        return
     pre = p.get("preapproval_id")
     c = await db.companies.find_one({"mp_preapproval_id": pre}) if pre else None
     if not c and p.get("external_reference"):
@@ -212,6 +216,8 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
         return
     if st in ("approved", "processed"):
         patch.update(last_payment_at=now_iso(), status="active")
+        if c.get("reseller_id"):
+            await _alert(c, "paid")
         if c.get("referred_by"):  # one credit per referred company, in a single idempotent write
             await db.companies.update_one({"_id": c["referred_by"], "referral_from": {"$ne": c["_id"]}},
                                           {"$inc": {"referral_credits": 1}, "$addToSet": {"referral_from": c["_id"]},
@@ -239,7 +245,7 @@ async def _process(topic: str, data_id: str, event_id: str) -> bool:
         return False
 
 
-RESELLER_DEFAULTS = {"price_cents": int(PRICE * 100), "trial_days": TRIAL_DAYS, "brand": "", "support_phone": ""}
+RESELLER_DEFAULTS = {"price_cents": int(PRICE * 100), "trial_days": TRIAL_DAYS, "brand": "", "support_phone": "", "alert_phone": ""}
 
 
 async def _active_reseller(rid: str) -> dict | None:
@@ -390,6 +396,11 @@ def admin_router(admin_user) -> APIRouter:
         status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
         await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso()}})
         return _company_out(await db.companies.find_one({"_id": cid}))
+
+    @r.get("/reseller-invoices")
+    async def all_invoices():
+        return [{k: i.get(k) for k in ("rid", "reseller", "month", "active", "amount_cents", "status", "paid_at", "error")}
+                async for i in db.reseller_invoices.find({"status": {"$ne": "free"}}).sort("month", -1).limit(200)]
 
     class ResellerSet(BaseModel):
         enabled: bool
@@ -565,6 +576,7 @@ class ResellerCfg(BaseModel):
     trial_days: int = Field(ge=0, le=60)
     brand: str = Field("", max_length=80)
     support_phone: str = Field("", max_length=20)
+    alert_phone: str = Field("", max_length=20)
 
 
 class ResellerMp(BaseModel):
@@ -594,7 +606,9 @@ def reseller_router(admin_user) -> APIRouter:
         active = sum(1 for x in clients if x.get("status") == "active")
         front = os.environ["FRONTEND_URL"].rstrip("/")
         api_base = os.environ.get("PUBLIC_API_URL", front).rstrip("/")
-        return {"link": f"{front}/assinar?rev={c['_id']}", "webhook_url": f"{api_base}/api/webhooks/mercadopago?rev={c['_id']}",
+        invoices = [{k: i.get(k) for k in ("month", "active", "fee_cents", "amount_cents", "status", "init_point", "paid_at", "created_at")}
+                    async for i in db.reseller_invoices.find({"rid": c["_id"]}).sort("month", -1).limit(12)]
+        return {"invoices": invoices, "link": f"{front}/assinar?rev={c['_id']}", "webhook_url": f"{api_base}/api/webhooks/mercadopago?rev={c['_id']}",
                 "settings": {**RESELLER_DEFAULTS, **{k: rv.get(k) for k in RESELLER_DEFAULTS if rv.get(k) not in (None, "")}},
                 "mp": {"configured": bool(mp.get("token")), "token_hint": ("…" + mp["token"][-4:]) if mp.get("token") else "",
                        "has_secret": bool(mp.get("webhook_secret"))},
@@ -606,6 +620,7 @@ def reseller_router(admin_user) -> APIRouter:
     async def save_settings(body: ResellerCfg, c: dict = Depends(reseller)):
         patch = {f"reseller.{k}": v for k, v in body.model_dump().items()}
         patch["reseller.support_phone"] = re.sub(r"\D", "", body.support_phone)
+        patch["reseller.alert_phone"] = re.sub(r"\D", "", body.alert_phone)
         await db.companies.update_one({"_id": c["_id"]}, {"$set": {**patch, "updated_at": now_iso()}})
         return {"ok": True}
 
@@ -631,3 +646,82 @@ def reseller_router(admin_user) -> APIRouter:
         return {"ok": True, "status": status}
 
     return r
+
+
+# ---------------- Reseller monthly invoice (platform's Mercado Pago) ----------------
+MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+RESELLER_HOOK = None  # set by server: WhatsApp to a reseller's alert number
+
+
+async def _to_reseller(rid: str, text: str) -> None:
+    if RESELLER_HOOK:
+        try:
+            await RESELLER_HOOK(rid, text)
+        except Exception:
+            log.exception("reseller whatsapp")
+
+
+def _month_label(m: str) -> str:
+    return f"{MONTHS[int(m[5:7]) - 1]}/{m[:4]}"
+
+
+async def create_reseller_invoices() -> int:
+    """Day 1 of each month (runs every 15 min, idempotent): one Mercado Pago payment link per reseller = active companies × fee."""
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    made = 0
+    async for r in db.companies.find({"reseller.enabled": True, "reseller.fee_cents": {"$gt": 0}}, {"company": 1, "reseller": 1}):
+        iid = f"{r['_id']}:{month}"
+        if await db.reseller_invoices.find_one({"_id": iid}, {"_id": 1}):
+            continue
+        active = await db.companies.count_documents({"reseller_id": r["_id"], "status": "active"})
+        fee = r["reseller"]["fee_cents"]
+        doc = {"_id": iid, "rid": r["_id"], "reseller": r.get("company"), "month": month, "active": active, "fee_cents": fee,
+               "amount_cents": active * fee, "status": "open" if active else "free", "created_at": now_iso()}
+        try:
+            await db.reseller_invoices.insert_one(doc)
+        except Exception:
+            continue  # another replica made it
+        if not active:
+            continue
+        MP_ACCOUNT.set(None)
+        front = os.environ["FRONTEND_URL"].rstrip("/")
+        try:
+            pref = await mp_request("POST", "/checkout/preferences", json={
+                "items": [{"title": f"Pulse Zoom revenda - {active} empresa(s) ativa(s) - {_month_label(month)}", "quantity": 1,
+                           "unit_price": round(active * fee / 100, 2), "currency_id": "BRL"}],
+                "external_reference": f"rfee:{iid}", "notification_url": f"{front}/api/webhooks/mercadopago",
+                "back_urls": {"success": f"{front}/revenda", "pending": f"{front}/revenda", "failure": f"{front}/revenda"}, "auto_return": "approved"})
+        except HTTPException as e:
+            await db.reseller_invoices.update_one({"_id": iid}, {"$set": {"error": e.detail}})
+            continue
+        await db.reseller_invoices.update_one({"_id": iid}, {"$set": {"init_point": pref.get("init_point"), "pref_id": pref.get("id")}})
+        made += 1
+        await _to_reseller(r["_id"], f"🧾 *Mensalidade da revenda - {_month_label(month)}*\n\n{active} empresa(s) ativa(s) × R$ {fee / 100:.2f}".replace(".", ",")
+                           + f"\n*Total: R$ {active * fee / 100:.2f}*".replace(".", ",") + f"\n\nPague pelo Mercado Pago:\n{pref.get('init_point')}\n\nTambém aparece em Minha revenda.")
+    return made
+
+
+async def invoice_paid(p: dict) -> None:
+    iid = p["external_reference"][5:]
+    if p.get("status") not in ("approved", "processed"):
+        await db.reseller_invoices.update_one({"_id": iid, "status": "open"}, {"$set": {"last_payment_status": p.get("status")}})
+        return
+    inv = await db.reseller_invoices.find_one_and_update({"_id": iid, "status": {"$ne": "paid"}}, {"$set": {"status": "paid", "paid_at": now_iso(), "payment_id": str(p.get("id"))}})
+    if inv:
+        await _to_reseller(inv["rid"], f"✅ Recebemos o pagamento da revenda de {_month_label(inv['month'])}: R$ {inv['amount_cents'] / 100:.2f}. Obrigado!".replace(".", ",", 1))
+
+
+async def remind_reseller_invoices() -> None:
+    """Open invoice for more than 7 days: one reminder to the reseller (and the owner sees it in Empresas assinantes)."""
+    limit = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    async for inv in db.reseller_invoices.find({"status": "open", "created_at": {"$lt": limit}, "reminded_at": None, "init_point": {"$ne": None}}):
+        if (await db.reseller_invoices.update_one({"_id": inv["_id"], "reminded_at": None}, {"$set": {"reminded_at": now_iso()}})).modified_count:
+            await _to_reseller(inv["rid"], f"⚠️ *Mensalidade da revenda em atraso* ({_month_label(inv['month'])})\nTotal: R$ {inv['amount_cents'] / 100:.2f}".replace(".", ",")
+                               + f"\n\nPague pelo Mercado Pago:\n{inv['init_point']}")
+
+
+async def alert_trial_over() -> None:
+    """Reseller companies whose free trial ended without a card: the reseller is told once."""
+    async for c in db.companies.find({"reseller_id": {"$ne": None}, "status": "trial", "trial_ends_at": {"$lt": now_iso()}, "mp_status": {"$ne": "authorized"},
+                                      "alerts.trial_over": None}):
+        await _alert(c, "trial_over")

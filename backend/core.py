@@ -18,7 +18,7 @@ DEFAULT_COMPANY = "company_1"
 CURRENT_COMPANY: ContextVar[str | None] = ContextVar("current_company", default=None)
 CURRENT_USER_NAME: ContextVar[str] = ContextVar("current_user_name", default="Equipe")
 # platform-wide collections, never limited to a company
-GLOBAL = {"companies", "mp_events", "installs", "install_codes", "releases", "release_notes", "sessions", "login_attempts", "events", "upload_chunks", "cron_runs"}
+GLOBAL = {"companies", "reseller_invoices", "mp_events", "installs", "install_codes", "releases", "release_notes", "sessions", "login_attempts", "events", "upload_chunks", "cron_runs"}
 # documents with fixed ids ("global", "gestao"...): other companies get "<company>:<id>"
 KEYED = {"settings", "counters", "wa_connection", "wa_lease"}  # wa_*: one number per company
 

@@ -14,10 +14,10 @@ const fld = "mt-1 h-10 bg-[#0B0E14] border-white/[0.1]";
 const copy = (t) => navigator.clipboard.writeText(t).then(() => toast.success("Copiado"));
 
 function SalesSettings({ s, onSaved }) {
-  const [f, setF] = useState({ price: (s.price_cents / 100).toFixed(2).replace(".", ","), trial_days: s.trial_days, brand: s.brand, support_phone: s.support_phone });
+  const [f, setF] = useState({ price: (s.price_cents / 100).toFixed(2).replace(".", ","), trial_days: s.trial_days, brand: s.brand, support_phone: s.support_phone, alert_phone: s.alert_phone || "" });
   const save = async () => {
     try {
-      await api.put("/reseller/settings", { price_cents: Math.round(Number(String(f.price).replace(/\./g, "").replace(",", ".")) * 100), trial_days: Number(f.trial_days) || 0, brand: f.brand, support_phone: f.support_phone });
+      await api.put("/reseller/settings", { price_cents: Math.round(Number(String(f.price).replace(/\./g, "").replace(",", ".")) * 100), trial_days: Number(f.trial_days) || 0, brand: f.brand, support_phone: f.support_phone, alert_phone: f.alert_phone });
       toast.success("Valores salvos"); onSaved();
     } catch (e) { toast.error(typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Confira: mensalidade a partir de R$ 5,00 e teste de 0 a 60 dias"); }
   };
@@ -30,6 +30,7 @@ function SalesSettings({ s, onSaved }) {
         {inp("trial_days", "Dias de teste grátis", { type: "number", min: 0, max: 60 })}
         {inp("brand", "Nome que aparece para o cliente", { placeholder: "Ex.: Zap Atendimento" })}
         {inp("support_phone", "WhatsApp de suporte (com DDD)", { inputMode: "tel" })}
+        {inp("alert_phone", "WhatsApp para seus avisos (cadastro, pagamento, atraso)", { inputMode: "tel", placeholder: "vazio = telefone da sua empresa" })}
       </div>
       <Button data-testid="reseller-save-settings" size="sm" onClick={save} className="mt-3 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar valores</Button>
     </div>
@@ -63,6 +64,28 @@ function MercadoPago({ mp, webhook, onSaved }) {
   );
 }
 
+const INV = { open: ["Em aberto", "text-amber-300"], paid: ["Paga", "text-emerald-300"] };
+function Invoices({ list, fee }) {
+  if (!fee) return null;
+  return (
+    <div data-testid="reseller-invoices" className={card}>
+      <p className="font-semibold flex items-center gap-2"><Wallet className="h-4 w-4 text-amber-300" /> Sua mensalidade de revenda</p>
+      <p className="text-[11px] text-slate-400 mt-0.5">Todo dia 1º sai a cobrança no Mercado Pago: empresas ativas × {brl(fee)}. O link também chega no seu WhatsApp.</p>
+      {!list.filter((i) => i.status !== "free").length && <p className="mt-2 text-xs text-slate-500">Nenhuma cobrança ainda.</p>}
+      <div className="mt-2 divide-y divide-white/[0.06]">
+        {list.filter((i) => i.status !== "free").map((i) => (
+          <div key={i.month} data-testid={`reseller-invoice-${i.month}`} className="py-2 flex items-center gap-3 text-sm">
+            <span className="w-20 text-slate-300">{i.month.slice(5, 7)}/{i.month.slice(0, 4)}</span>
+            <span className="flex-1 text-xs text-slate-400">{i.active} ativa(s) · <b className="text-slate-200">{brl(i.amount_cents)}</b></span>
+            <span className={`text-xs ${INV[i.status]?.[1] || "text-slate-400"}`}>{INV[i.status]?.[0] || i.status}{i.paid_at ? ` em ${d(i.paid_at)}` : ""}</span>
+            {i.status === "open" && i.init_point && <a data-testid={`reseller-invoice-pay-${i.month}`} href={i.init_point} target="_blank" rel="noreferrer" className="h-8 rounded-md bg-amber-400 px-3 text-xs font-semibold text-amber-950 grid place-items-center">Pagar</a>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function Reseller() {
   const [data, setData] = useState(null);
   const load = () => api.get("/reseller").then((r) => setData(r.data)).catch((e) => toast.error(e.response?.data?.detail || "Não foi possível carregar"));
@@ -85,6 +108,7 @@ export default function Reseller() {
           <div><p data-testid="reseller-owed" className="text-xl font-bold text-amber-300">{brl(data.owed_cents)}</p><p className="text-[11px] text-slate-400">a pagar à plataforma este mês ({brl(data.fee_cents)} por ativa)</p></div>
         </div>
       </div>
+      <Invoices list={data.invoices || []} fee={data.fee_cents} />
       <SalesSettings s={data.settings} onSaved={load} />
       <MercadoPago mp={data.mp} webhook={data.webhook_url} onSaved={load} />
       <div className={card}>
