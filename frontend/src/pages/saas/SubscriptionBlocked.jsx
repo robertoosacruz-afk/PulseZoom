@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { DebtBlocked } from "@/components/DebtBlocked";
 import { CreditCard, LogOut, RefreshCw, Loader2 } from "lucide-react";
 import { startCheckout } from "@/pages/saas/SignupThanks";
 import { Button } from "@/components/ui/button";
@@ -9,7 +11,10 @@ export default function SubscriptionBlocked() {
   const pending = user?.company_status === "pending_payment";
   const expired = user?.company_status === "expired";
   const [busy, setBusy] = useState(false);
+  const [debt, setDebt] = useState(null);
+  useEffect(() => { if (user?.company_status === "suspended") api.get("/company/debt").then((r) => r.data.debt && setDebt(r.data)).catch(() => {}); }, [user?.company_status]);
   const subscribe = () => { setBusy(true); startCheckout(user.company_id).catch(() => setBusy(false)); };
+  if (debt) return <DebtBlocked debt={debt} user={user} refresh={refresh} logout={logout} />;
   return (
     <div data-testid="subscription-blocked-screen" className="min-h-screen bg-[#0A0D14] bg-grid text-slate-100 grid place-items-center p-6">
       <div className="w-full max-w-md bg-[#111622]/90 border border-white/[0.08] rounded-2xl p-8 text-center shadow-2xl">

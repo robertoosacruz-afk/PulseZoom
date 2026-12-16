@@ -324,6 +324,22 @@ async def platform_admin(user: dict = Depends(admin_user)) -> dict:
     return user
 
 
+@api.get("/company/debt")
+async def company_debt(user=Depends(current_user)):
+    """Blocked screen: a reseller suspended for a late invoice sees the amount and the pay link; its clients see who to talk to."""
+    c = await raw_db.companies.find_one({"_id": company_of(user)}, {"debt_suspended": 1, "reseller_id": 1})
+    inv_id = ((c or {}).get("debt_suspended") or {}).get("invoice")
+    if not inv_id:
+        return {"debt": False}
+    inv = await raw_db.reseller_invoices.find_one({"_id": inv_id}) or {}
+    if inv.get("rid") == c["_id"]:
+        return {"debt": True, "role": "reseller", "month": saas._month_label(inv["month"]), "amount_cents": inv.get("amount_cents", 0),
+                "active": inv.get("active", 0), "fee_cents": inv.get("fee_cents", 0), "init_point": inv.get("init_point"), "status": inv.get("status")}
+    r = await raw_db.companies.find_one({"_id": c.get("reseller_id")}, {"company": 1, "reseller": 1}) or {}
+    return {"debt": True, "role": "client", "reseller": (r.get("reseller") or {}).get("brand") or r.get("company") or "sua revenda",
+            "support_phone": (r.get("reseller") or {}).get("support_phone") or ""}
+
+
 @api.get("/auth/me", response_model=UserOut)
 async def me(user=Depends(current_user)):
     return await me_out(user)
