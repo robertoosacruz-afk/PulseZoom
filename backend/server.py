@@ -1096,6 +1096,8 @@ async def _reply_parts(conv: dict, reply_to_id: str | None) -> tuple[dict, dict]
 
 
 async def _deliver_text(conv: dict, user: dict, text: str, extra: dict, job_extra: dict) -> dict:
+    if conv.get("wa_blocked"):
+        raise HTTPException(409, "Este número está bloqueado. Desbloqueie no menu da conversa para enviar.")
     if not conv.get("customer_jid"):
         return await record_outbound(conv, user, text, "attendant", delivery="local", extra=extra)
     if not await wa_paired():
@@ -1198,6 +1200,8 @@ async def send_attachment(conv_id: str, file: Optional[UploadFile] = File(None),
 
 
 async def _deliver_file(conv: dict, user: dict, caption: str, attachment: dict, extra: dict, job_extra: dict) -> dict:
+    if conv.get("wa_blocked"):
+        raise HTTPException(409, "Este número está bloqueado. Desbloqueie no menu da conversa para enviar.")
     if not conv.get("customer_jid"):
         return await record_outbound(conv, user, caption, "attendant", attachment=attachment, delivery="local", extra=extra)
     if not await wa_paired():
@@ -1634,6 +1638,25 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)
         await record_outbound(conv, user, f"Pendência: {note}", "note")
         return {"ok": True}
     await db.conversations.update_one({"_id": conv_id}, {"$set": patch, "$unset": {"pending_note": "", "pending_at": "", "pending_by_name": ""}})
+    await notify(conv_id)
+    return {"ok": True}
+
+
+class BlockBody(BaseModel):
+    block: bool
+
+
+@api.post("/conversations/{conv_id}/block")
+async def block_contact(conv_id: str, body: BlockBody, user=Depends(approved_user)):
+    """Blocks (or unblocks) the customer's number on the store's WhatsApp; while blocked nothing is sent to it."""
+    conv = await get_conv_or_404(conv_id)
+    if conv.get("is_group") or not conv.get("customer_jid"):
+        raise HTTPException(400, "Só dá para bloquear o número de um cliente")
+    who_ = user.get("name") or user.get("email")
+    patch = {"wa_blocked": True, "wa_blocked_at": now_iso(), "wa_blocked_by": who_} if body.block else {"wa_blocked": False}
+    await db.conversations.update_one({"_id": conv_id}, {"$set": patch})
+    await enqueue_command("block", jid=conv["customer_jid"], block=body.block, conversation_id=conv_id)
+    await record_outbound(conv, user, f"Número {'bloqueado' if body.block else 'desbloqueado'} por {who_}", "note")
     await notify(conv_id)
     return {"ok": True}
 
@@ -2444,6 +2467,8 @@ class GBulkIn(BaseModel):
     cell: Literal["", "yes", "no"] = ""
     message: str = Field("", max_length=2000)
     media: gestao_extra.ReminderMediaIn | None = None  # photo/video sent with the charge (the message is its caption)
+    repeat: bool = True  # also clients already charged today
+    interval_s: int = Field(20, ge=5, le=600)  # seconds between two clients
 
 
 async def _media_ok(media) -> dict | None:
@@ -2457,7 +2482,7 @@ async def _bulk_targets(body: GBulkIn) -> tuple[list[dict], dict[str, int], int]
     clients = await gestao.filter_clients(body.q, body.status, body.plan, body.server, body.due, body.ctype, body.cell)
     charges = {r["plan_client_id"]: r["amount_cents"] for r in await db.gestao_receivables.find(
         {"plan_client_id": {"$in": [c["_id"] for c in clients]}, "status": "open"}, {"plan_client_id": 1, "amount_cents": 1}).to_list(10000)}
-    with_phone = [c for c in clients if (c.get("phone") or "").strip()]
+    with_phone = [c for c in clients if (c.get("phone") or "").strip() and not gestao.muted(c.get("info"))]
     return with_phone, charges, len(clients) - len(with_phone)
 
 
@@ -2471,20 +2496,23 @@ async def gestao_bulk_preview(body: GBulkIn, user=Depends(approved_user)):
     t = gestao.today()
     done = sum(1 for c in targets if c.get("bulk_charged_on") == t)
     sample = targets[0] if targets else None
-    return {"clients": len(targets) - done, "no_phone": no_phone, "done_today": done,
+    paused = sum(1 for c in await gestao.filter_clients(body.q, body.status, body.plan, body.server, body.due, body.ctype, body.cell) if gestao.muted(c.get("info")))
+    return {"clients": len(targets) - (0 if body.repeat else done), "no_phone": no_phone - paused, "paused": paused, "done_today": done,
             "sample": sample and {"client": sample["name"], "text": gestao_docs.charge_text(body.message, sample, _amount(sample, charges), _company())}}
 
 
 async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], message: str, user: dict, dues: dict[str, str | None],
-                    media: dict | None = None) -> None:
+                    media: dict | None = None, repeat: bool = False, interval: int = 20) -> None:
     t = gestao.today()
     for cid in ids:
         if (await db.gestao_bulk.find_one({"_id": job_id}, {"status": 1}) or {}).get("status") == "stopped":
             return
         # each client gets at most one bulk charge a day, even if the button is pressed twice
         # skipped if the client paid/changed since the send started (due date moved) or was cancelled
-        c = await db.gestao_clients.find_one_and_update({"_id": cid, "bulk_charged_on": {"$ne": t}, "status": {"$ne": "cancelled"},
+        c = await db.gestao_clients.find_one_and_update({"_id": cid, **({} if repeat else {"bulk_charged_on": {"$ne": t}}), "status": {"$ne": "cancelled"},
                                                          "plan.due_date": dues.get(cid)}, {"$set": {"bulk_charged_on": t}})
+        if c and gestao.muted(c.get("info")):  # paused (e.g. rescheduled in the chat) after the send started
+            c = None
         key = "skipped"
         if c:
             try:
@@ -2500,7 +2528,7 @@ async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], messag
                 key = "failed"
         await db.gestao_bulk.update_one({"_id": job_id}, {"$inc": {key: 1, "done": 1}})
         if key != "skipped":
-            await asyncio.sleep(random.uniform(4, 8))  # spaced out so WhatsApp doesn't flag the number
+            await asyncio.sleep(interval * random.uniform(0.8, 1.3))  # spaced out (and not too regular) so WhatsApp doesn't flag the number
     await db.gestao_bulk.update_one({"_id": job_id, "status": "running"}, {"$set": {"status": "done", "finished_at": now_iso()}})
 
 
@@ -2512,14 +2540,15 @@ async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
         raise HTTPException(409, "Já existe uma cobrança em massa sendo enviada. Aguarde terminar.")
     targets, charges, no_phone = await _bulk_targets(body)
     t = gestao.today()
-    ids = [c["_id"] for c in targets if c.get("bulk_charged_on") != t]
+    ids = [c["_id"] for c in targets if body.repeat or c.get("bulk_charged_on") != t]
     dues = {c["_id"]: (c.get("plan") or {}).get("due_date") for c in targets}
     if not ids:
         raise HTTPException(400, "Nenhum cliente para cobrar neste filtro (sem telefone ou já cobrados hoje)")
     job = {"_id": new_id(), "status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0,
-           "no_phone": no_phone, "created_at": now_iso(), "by": str(user["_id"])}
+           "no_phone": no_phone, "interval_s": body.interval_s, "created_at": now_iso(), "by": str(user["_id"])}
     await db.gestao_bulk.insert_one(job)
-    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user, dues, await _media_ok(body.media)))
+    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user, dues, await _media_ok(body.media),
+                                         body.repeat, body.interval_s))
     BULK_TASKS.add(task)
     task.add_done_callback(BULK_TASKS.discard)
     return {"id": job["_id"], "total": len(ids), "no_phone": no_phone}
@@ -2530,7 +2559,7 @@ async def gestao_bulk_latest(user=Depends(approved_user)):
     """The running bulk charge (or the last one from the past 12h) so progress survives a page reload."""
     since = (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat()
     j = await db.gestao_bulk.find_one({"status": "running"}) or await db.gestao_bulk.find_one({"created_at": {"$gte": since}}, sort=[("created_at", -1)])
-    return j and {"id": j["_id"], **{k: j.get(k) for k in ("status", "total", "done", "sent", "failed", "skipped", "no_phone", "created_at")}}
+    return j and {"id": j["_id"], **{k: j.get(k) for k in ("status", "total", "done", "sent", "failed", "skipped", "no_phone", "interval_s", "created_at")}}
 
 
 @api.get("/gestao/charge-bulk/{job_id}")
@@ -2538,7 +2567,7 @@ async def gestao_bulk_status(job_id: str, user=Depends(approved_user)):
     j = await db.gestao_bulk.find_one({"_id": job_id})
     if not j:
         raise HTTPException(404, "Envio não encontrado")
-    return {"id": j["_id"], **{k: j.get(k) for k in ("status", "total", "done", "sent", "failed", "skipped", "no_phone")}}
+    return {"id": j["_id"], **{k: j.get(k) for k in ("status", "total", "done", "sent", "failed", "skipped", "no_phone", "interval_s")}}
 
 
 @api.post("/gestao/charge-bulk/{job_id}/stop")
@@ -2575,6 +2604,8 @@ async def _remind_client(client_id: str, recs: list[dict], user: dict, cfg: dict
     except HTTPException:
         await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$unset": {"reminded_on": ""}})
         return "no_phone"
+    if conv.get("wa_blocked"):
+        return "skipped"
     msg = await _send_reminder(conv, user, cfg, client, claimed, pix)
     await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
     return msg["delivery"]

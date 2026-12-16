@@ -244,7 +244,4 @@ def charge_text(template: str, client: dict, amount_cents: int | None, company: 
     plan = client.get("plan") or {}
     values = {"nome": client["name"].split()[0], "valor": brl(amount_cents or 0), "vencimento": br_date(plan.get("due_date")),
               "plano": plan.get("plan") or "", "servidor": plan.get("server") or "", "pix": plan.get("pix") or "", "empresa": company}
-    out = template
-    for k, v in values.items():
-        out = out.replace("{" + k + "}", v)
-    return out
+    return fill_tags(template, values)

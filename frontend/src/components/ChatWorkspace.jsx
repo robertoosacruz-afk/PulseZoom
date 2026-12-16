@@ -32,6 +32,7 @@ import { ForwardDialog } from "@/components/ForwardDialog";
 import { prepareUpload } from "@/lib/chunkedUpload";
 import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
+import { BlockMenuItem, BlockedBanner } from "@/components/BlockContact";
 import { DueDateControl } from "@/components/DueDate";
 import { GestaoChatCard } from "@/components/gestao/GestaoChatCard";
 import { StickerPicker } from "@/components/StickerPicker";
@@ -396,10 +397,13 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               <DropdownMenuItem data-testid="mark-pending-btn" onClick={() => setStatus("pending")}><ClipboardList className="h-4 w-4 mr-2" /> Marcar como pendência</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("resolved")}><CheckCircle2 className="h-4 w-4 mr-2" /> Marcar como resolvido</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("open")}>Reabrir atendimento</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <BlockMenuItem conv={conv} onDone={() => { load(); onChange?.(); }} />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       </header>
+      <BlockedBanner conv={conv} />
       {contact?.needs_review && <CompleteContactBanner onComplete={() => setContactOpen(true)} />}
       {photoOpen && <ImageLightbox src={avatarSrc(conv.customer_avatar)} fileId={conv.customer_avatar?.split("/api/media/")[1]}
         filename={`Foto de ${conv.customer_name}.jpg`} onClose={() => setPhotoOpen(false)} />}

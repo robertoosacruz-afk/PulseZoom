@@ -341,8 +341,22 @@ class WhatsAppBridge:
                 await self.start()
             elif cmd["cmd"] == "logout":
                 await self.stop(logout=True, release=False)
+            elif cmd["cmd"] == "block":
+                await self._block(cmd)
             elif cmd["cmd"] == "import_contacts":
                 asyncio.create_task(self._import_contacts(cmd.get("job_id")))
+
+    async def _block(self, cmd: dict) -> None:
+        from neonize.utils.enum import BlocklistAction
+        ok = False
+        if self.client and self.connected:
+            try:
+                await self.client.update_blocklist(make_jid(cmd["jid"]), BlocklistAction.BLOCK if cmd["block"] else BlocklistAction.UNBLOCK)
+                ok = True
+            except Exception as e:
+                log.warning("blocklist update failed for %s: %s", cmd["jid"], e)
+        await db.conversations.update_one({"_id": cmd.get("conversation_id")}, {"$set": {"wa_block_synced": ok}})
+        await notify(cmd.get("conversation_id"))
 
     async def _import_contacts(self, job_id: str) -> None:
         """Runs on the owner replica (the only one with a live client); progress lives in db.import_jobs."""

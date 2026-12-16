@@ -173,6 +173,15 @@ async def reschedule(conv_id: str, body: RescheduleBody):
         b = from_gestao(g, b)
     if not b:
         raise HTTPException(400, "Defina primeiro a data de vencimento")
+    if g:  # no charge or reminder for this client until the new date
+        from datetime import timedelta
+        until = (body.date - timedelta(days=1)).isoformat()
+        info = g.get("info") or {}
+        if not info.get("no_messages") and (info.get("no_messages_until") or "") < until:
+            await db.gestao_clients.update_one({"_id": g["_id"]}, {"$set": {"info.no_messages_until": until, "info.no_messages_until_time": None}})
+            from gestao import log_history
+            await log_history(g["_id"], CURRENT_USER_NAME.get() or "", "Cobranças pausadas (reagendado no chat)",
+                              [{"field": "Não receber mensagem até", "old": info.get("no_messages_until") or "", "new": until}])
     return await _save(conv_id, col, where, {**b, "rescheduled_to": body.date.isoformat()})
 
 
