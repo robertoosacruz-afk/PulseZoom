@@ -27,7 +27,7 @@ export function BulkWhen({ when, onChange }) {
           <select data-testid="bulk-when-time" value={time} onChange={(e) => onChange(`${day}T${e.target.value}`)} className="h-8 rounded-md bg-[#0B0E14] border border-white/[0.08] px-2 text-xs">
             {QUARTERS.map((q) => <option key={q} value={q}>{q}</option>)}
           </select>
-          <span className="text-[11px] text-slate-500">Começa sozinho nesse horário (pode levar alguns minutos). Quem pagar até lá não recebe.</span>
+          <span className="text-[11px] text-slate-500">Começa sozinho nesse horário (pode levar alguns minutos). Quem pagar até lá não recebe. Ao terminar, você recebe um aviso no WhatsApp do Resumo diário com quantos receberam.</span>
         </div>
       )}
     </div>

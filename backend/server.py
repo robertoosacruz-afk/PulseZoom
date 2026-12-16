@@ -2531,6 +2531,30 @@ async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], messag
         if key != "skipped":
             await asyncio.sleep(interval * random.uniform(0.8, 1.3))  # spaced out (and not too regular) so WhatsApp doesn't flag the number
     await db.gestao_bulk.update_one({"_id": job_id, "status": "running"}, {"$set": {"status": "done", "finished_at": now_iso()}})
+    try:
+        await _bulk_done_alert(job_id)
+    except Exception:
+        log.exception("bulk done alert")
+
+
+async def _bulk_done_alert(job_id: str) -> None:
+    """Scheduled sends: WhatsApp to the owner (Resumo diário number) when they finish, with how many got the charge."""
+    j = await db.gestao_bulk.find_one({"_id": job_id, "status": "done", "start_at": {"$ne": None}, "alerted": {"$ne": True}})
+    owner = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("daily_summary") or {}).get("phone")
+    if not j or not owner:
+        return
+    await db.gestao_bulk.update_one({"_id": job_id}, {"$set": {"alerted": True}})
+    mins = max(1, round((datetime.fromisoformat(j["finished_at"]) - datetime.fromisoformat(j.get("started_at") or j["finished_at"])).total_seconds() / 60))
+    lines = [f"✅ *Cobrança agendada concluída* ({j['start_at'][8:10]}/{j['start_at'][5:7]} às {j['start_at'][11:16]})", f"Filtro: {j.get('label') or 'clientes'}", "",
+             f"📨 Receberam: *{j.get('sent', 0)}*"]
+    if j.get("failed"):
+        lines.append(f"⚠️ Não enviadas: {j['failed']} (WhatsApp desconectado ou número com problema)")
+    if j.get("skipped"):
+        lines.append(f"⏭️ Puladas: {j['skipped']} (pagaram, mudaram o vencimento ou pausaram mensagens)")
+    if j.get("no_phone"):
+        lines.append(f"📵 Sem telefone: {j['no_phone']}")
+    lines.append(f"\nDuração: cerca de {mins} min.")
+    await send_owner_text(owner, "\n".join(lines))
 
 
 async def _start_bulk(body: GBulkIn, user: dict, job_id: str | None = None) -> dict:
@@ -2611,6 +2635,9 @@ async def start_scheduled_bulk() -> None:
     except HTTPException as e:
         await db.gestao_bulk.update_one({"_id": job["_id"]}, {"$set": {"status": "done", "total": 0, "done": 0, "sent": 0, "failed": 0,
                                                                         "note": e.detail, "finished_at": now_iso()}})
+        owner = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("daily_summary") or {}).get("phone")
+        if owner:
+            await send_owner_text(owner, f"ℹ️ *Cobrança agendada não enviada* ({job['start_at'][8:10]}/{job['start_at'][5:7]} às {job['start_at'][11:16]})\n{e.detail}.")
 
 
 @api.get("/gestao/charge-bulk/latest")
