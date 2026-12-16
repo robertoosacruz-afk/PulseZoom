@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ReminderMedia } from "@/components/gestao/ReminderExtras";
+import { BulkWhen, BulkScheduledList, fmtWhen } from "@/components/gestao/BulkSchedule";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const KEY = "gestao-bulk-msg";
@@ -21,6 +22,8 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   const [busy, setBusy] = useState(false);
   const [media, setMedia] = useState(null);
   const [repeat, setRepeat] = useState(true);
+  const [when, setWhen] = useState(null);
+  const [tick, setTick] = useState(0);
   const [gap, setGap] = useState(() => Number(localStorage.getItem("gestao-bulk-gap")) || 20);
   const secs = Math.min(600, Math.max(5, Number(gap) || 20));
   useEffect(() => {  // a send already running (e.g. after a reload) opens straight on its progress
@@ -41,7 +44,8 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
     localStorage.setItem(KEY, msg);
     localStorage.setItem("gestao-bulk-gap", String(secs));
     try {
-      const r = await api.post("/gestao/charge-bulk", { ...filters, message: msg, media, repeat, interval_s: secs });
+      const r = await api.post("/gestao/charge-bulk", { ...filters, message: msg, media, repeat, interval_s: secs, start_at: when });
+      if (when) { toast.success(`Cobrança agendada para ${fmtWhen(when)}`); setWhen(null); setTick((x) => x + 1); return; }
       setJob({ id: r.data.id, status: "running", total: r.data.total, done: 0, sent: 0, failed: 0 });
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível iniciar o envio"); }
     finally { setBusy(false); }
@@ -50,7 +54,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   const close = (v) => { onOpenChange(v); if (!v && job?.status !== "running") setJob(null); };
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent data-testid="bulk-charge-dialog" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-lg">
+      <DialogContent data-testid="bulk-charge-dialog" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-lg max-h-[92vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
         <DialogHeader><DialogTitle>Cobrar pelo WhatsApp</DialogTitle></DialogHeader>
         {job ? (
           <div data-testid="bulk-charge-progress" className="space-y-3">
@@ -60,6 +64,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
           </div>
         ) : (
           <div className="space-y-3">
+            <BulkScheduledList refresh={`${open}-${tick}`} />
             <Textarea data-testid="bulk-charge-message" rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} maxLength={2000} className="bg-[#0B0E14] border-white/[0.08] text-sm" />
             <ReminderMedia id="bulk" media={media} onChange={setMedia} />
             <div className="flex flex-wrap gap-1">{VARS.map((v) => <button key={v} type="button" data-testid={`bulk-var-${v.slice(1, -1)}`} onClick={() => setMsg(msg + v)} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[10px] text-slate-400 hover:text-emerald-300">{v}</button>)}</div>
@@ -74,6 +79,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
                 segundos entre cada cliente
               </label>
             </div>
+            <BulkWhen when={when} onChange={setWhen} />
             <div data-testid="bulk-charge-warning" className={`flex gap-2 rounded-lg border px-3 py-2 text-[11px] ${secs < 15 ? "border-rose-500/40 bg-rose-500/10 text-rose-200" : "border-amber-500/30 bg-amber-500/10 text-amber-200"}`}>
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <p>{secs < 15 ? "Intervalo muito curto: o WhatsApp pode bloquear o seu número. " : ""}Envie devagar: use 20 segundos ou mais, evite mais de 200 mensagens por dia e não mande a mesma cobrança várias vezes seguidas para quem não responde.
@@ -89,7 +95,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
         )}
         <DialogFooter>
           {job?.status === "running" ? <Button data-testid="bulk-charge-stop" variant="outline" onClick={stop} className="border-rose-500/40 text-rose-300 bg-transparent"><Square className="h-3.5 w-3.5 mr-1" /> Parar envio</Button>
-            : !job && <Button data-testid="bulk-charge-send" disabled={busy || !pv?.clients || !msg.trim()} onClick={start} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Send className="h-4 w-4 mr-1" /> Enviar para {pv?.clients || 0}</Button>}
+            : !job && <Button data-testid="bulk-charge-send" disabled={busy || (!when && !pv?.clients) || !msg.trim() || (when && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(when))} onClick={start} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Send className="h-4 w-4 mr-1" /> {when ? `Agendar para ${fmtWhen(when)}` : `Enviar para ${pv?.clients || 0}`}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

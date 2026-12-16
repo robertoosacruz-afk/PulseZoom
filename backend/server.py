@@ -2294,7 +2294,7 @@ async def startup():
     await gestao.copy_contact_types()
     from gestao_plan import merge_paid_duplicates
     await merge_paid_duplicates()
-    await db.gestao_bulk.update_many({"status": "running"}, {"$set": {"status": "interrupted"}})
+    await db.gestao_bulk.update_many({"status": {"$in": ["running", "starting"]}}, {"$set": {"status": "interrupted"}})
     # chats already waiting before response tracking existed start their timer from the last customer message
     await db.conversations.update_many({"waiting_since": {"$exists": False}, "last_from": "customer", "status": {"$ne": "resolved"}, "is_group": {"$ne": True}},
                                        [{"$set": {"waiting_since": "$last_message_at"}}])  # a restart stops bulk sends
@@ -2469,6 +2469,7 @@ class GBulkIn(BaseModel):
     media: gestao_extra.ReminderMediaIn | None = None  # photo/video sent with the charge (the message is its caption)
     repeat: bool = True  # also clients already charged today
     interval_s: int = Field(20, ge=5, le=600)  # seconds between two clients
+    start_at: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")  # Brasília time; None = now
 
 
 async def _media_ok(media) -> dict | None:
@@ -2532,26 +2533,84 @@ async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], messag
     await db.gestao_bulk.update_one({"_id": job_id, "status": "running"}, {"$set": {"status": "done", "finished_at": now_iso()}})
 
 
-@api.post("/gestao/charge-bulk")
-async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
-    if not body.message.strip():
-        raise HTTPException(400, "Escreva a mensagem da cobrança")
-    if await db.gestao_bulk.find_one({"status": "running"}, {"_id": 1}):
-        raise HTTPException(409, "Já existe uma cobrança em massa sendo enviada. Aguarde terminar.")
+async def _start_bulk(body: GBulkIn, user: dict, job_id: str | None = None) -> dict:
+    """Starts sending now: a new job, or a scheduled one whose time has come."""
     targets, charges, no_phone = await _bulk_targets(body)
     t = gestao.today()
     ids = [c["_id"] for c in targets if body.repeat or c.get("bulk_charged_on") != t]
     dues = {c["_id"]: (c.get("plan") or {}).get("due_date") for c in targets}
     if not ids:
         raise HTTPException(400, "Nenhum cliente para cobrar neste filtro (sem telefone ou já cobrados hoje)")
-    job = {"_id": new_id(), "status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0,
-           "no_phone": no_phone, "interval_s": body.interval_s, "created_at": now_iso(), "by": str(user["_id"])}
-    await db.gestao_bulk.insert_one(job)
-    task = asyncio.create_task(_run_bulk(job["_id"], ids, charges, body.message.strip(), user, dues, await _media_ok(body.media),
+    patch = {"status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0, "no_phone": no_phone,
+             "interval_s": body.interval_s, "started_at": now_iso()}
+    if job_id:
+        await db.gestao_bulk.update_one({"_id": job_id}, {"$set": patch})
+    else:
+        job_id = new_id()
+        await db.gestao_bulk.insert_one({"_id": job_id, **patch, "created_at": now_iso(), "by": str(user["_id"])})
+    task = asyncio.create_task(_run_bulk(job_id, ids, charges, body.message.strip(), user, dues, await _media_ok(body.media),
                                          body.repeat, body.interval_s))
     BULK_TASKS.add(task)
     task.add_done_callback(BULK_TASKS.discard)
-    return {"id": job["_id"], "total": len(ids), "no_phone": no_phone}
+    return {"id": job_id, "total": len(ids), "no_phone": no_phone}
+
+
+def _bulk_label(b: dict) -> str:
+    names = {"overdue": "Vencidos", "today": "Vencem hoje", "tomorrow": "Vencem amanhã", "yesterday": "Venceram ontem", "in2": "Vencem em 2 dias",
+             "week": "Vencem na semana", "active": "Em dia"}
+    parts = [names.get(b.get("due"), ""), b.get("plan"), b.get("server"), b.get("ctype"), b.get("q") and f"busca \"{b['q']}\""]
+    return " · ".join(p for p in parts if p) or "Todos os clientes do filtro"
+
+
+@api.post("/gestao/charge-bulk")
+async def gestao_bulk_charge(body: GBulkIn, user=Depends(approved_user)):
+    if not body.message.strip():
+        raise HTTPException(400, "Escreva a mensagem da cobrança")
+    if body.start_at:  # scheduled: the 15-minute Gestão cron starts it at the chosen time
+        when = datetime.fromisoformat(body.start_at).replace(tzinfo=gestao.TZ)
+        if when <= datetime.now(gestao.TZ):
+            raise HTTPException(400, "Escolha um dia e horário no futuro")
+        job = {"_id": new_id(), "status": "scheduled", "run_at": when.astimezone(timezone.utc).isoformat(), "start_at": body.start_at,
+               "params": body.model_dump(exclude={"start_at"}), "label": _bulk_label(body.model_dump()),
+               "created_at": now_iso(), "by": str(user["_id"]), "by_name": user.get("name") or user.get("email")}
+        await db.gestao_bulk.insert_one(job)
+        return {"id": job["_id"], "status": "scheduled", "start_at": body.start_at}
+    if await db.gestao_bulk.find_one({"status": "running"}, {"_id": 1}):
+        raise HTTPException(409, "Já existe uma cobrança em massa sendo enviada. Aguarde terminar.")
+    return await _start_bulk(body, user)
+
+
+@api.get("/gestao/charge-bulk/scheduled")
+async def gestao_bulk_scheduled(user=Depends(approved_user)):
+    return [{"id": j["_id"], "start_at": j["start_at"], "label": j.get("label"), "by_name": j.get("by_name"),
+             "message": j["params"]["message"][:120], "interval_s": j["params"].get("interval_s"), "has_media": bool(j["params"].get("media"))}
+            async for j in db.gestao_bulk.find({"status": "scheduled"}).sort("run_at", 1)]
+
+
+@api.post("/gestao/charge-bulk/{job_id}/cancel")
+async def gestao_bulk_cancel(job_id: str, user=Depends(approved_user)):
+    res = await db.gestao_bulk.update_one({"_id": job_id, "status": "scheduled"}, {"$set": {"status": "cancelled", "finished_at": now_iso()}})
+    if not res.matched_count:
+        raise HTTPException(404, "Agendamento não encontrado ou já iniciado")
+    return {"ok": True}
+
+
+async def start_scheduled_bulk() -> None:
+    """Called by the Gestão cron: starts scheduled bulk charges whose time has come (one at a time)."""
+    if await db.gestao_bulk.find_one({"status": "running"}, {"_id": 1}):
+        return  # waits for the current send to finish; tried again on the next run
+    soon = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+    job = await db.gestao_bulk.find_one_and_update({"status": "scheduled", "run_at": {"$lte": soon}}, {"$set": {"status": "starting"}}, sort=[("run_at", 1)])
+    if not job:
+        return
+    user = await db.users.find_one({"_id": job["by"]}) or await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+    try:
+        token = CURRENT_USER_NAME.set(user.get("name") or user.get("email") or "Equipe")
+        await _start_bulk(GBulkIn(**job["params"]), user, job["_id"])
+        CURRENT_USER_NAME.reset(token)
+    except HTTPException as e:
+        await db.gestao_bulk.update_one({"_id": job["_id"]}, {"$set": {"status": "done", "total": 0, "done": 0, "sent": 0, "failed": 0,
+                                                                        "note": e.detail, "finished_at": now_iso()}})
 
 
 @api.get("/gestao/charge-bulk/latest")
@@ -2713,6 +2772,10 @@ async def _company_gestao_cron() -> None:
     await wa_status.ensure_repeats()
     if not (await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}).get("paired"):
         return  # no WhatsApp yet: today's reminders wait until the number is connected
+    try:
+        await start_scheduled_bulk()
+    except Exception:
+        log.exception("scheduled bulk charge")
     rem = await get_gsettings()
     now = datetime.now(gestao.TZ).strftime("%H:%M")
     t = gestao.today()
