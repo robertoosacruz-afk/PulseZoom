@@ -166,6 +166,8 @@ def valid_signature(signature: str, request_id: str, data_id: str) -> bool:
 
 async def _apply(c: dict, patch: dict) -> None:
     """A status change only applies if nobody changed the company meanwhile (owner suspension or cancel always wins)."""
+    if patch.get("status") == "cancelled" and c.get("status") != "cancelled":
+        patch = {**patch, "cancelled_at": now_iso()}
     if "status" in patch:
         # the trial-expiry job may have just marked it "expired": a confirmed card or payment still unlocks it
         was = [c.get("status"), "expired"] if patch["status"] in ("trial", "active") else [c.get("status")]
@@ -394,8 +396,13 @@ def admin_router(admin_user) -> APIRouter:
             await use_account(c)
             await _cancel_at_mp(c["mp_preapproval_id"])
         status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
-        await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso()}})
+        await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso(),
+                                                              **({"cancelled_at": now_iso()} if status == "cancelled" else {})}})
         return _company_out(await db.companies.find_one({"_id": cid}))
+
+    @r.get("/{cid}/reseller-report")
+    async def owner_reseller_report(cid: str):
+        return await reseller_report(cid)
 
     @r.get("/reseller-invoices")
     async def all_invoices():
@@ -616,6 +623,10 @@ def reseller_router(admin_user) -> APIRouter:
                 "clients": [{k: x.get(k) for k in ("company", "owner_name", "email", "phone", "status", "trial_ends_at", "last_payment_at", "created_at", "price_cents")}
                             | {"id": x["_id"], "status": "expired" if trial_over(x) else x.get("status")} for x in clients]}
 
+    @r.get("/report")
+    async def my_report(c: dict = Depends(reseller)):
+        return await reseller_report(c["_id"])
+
     @r.put("/settings")
     async def save_settings(body: ResellerCfg, c: dict = Depends(reseller)):
         patch = {f"reseller.{k}": v for k, v in body.model_dump().items()}
@@ -707,6 +718,8 @@ async def invoice_paid(p: dict) -> None:
         await db.reseller_invoices.update_one({"_id": iid, "status": "open"}, {"$set": {"last_payment_status": p.get("status")}})
         return
     inv = await db.reseller_invoices.find_one_and_update({"_id": iid, "status": {"$ne": "paid"}}, {"$set": {"status": "paid", "paid_at": now_iso(), "payment_id": str(p.get("id"))}})
+    if inv and inv.get("suspended_at"):
+        await _lift_debt(inv)
     if inv:
         await _to_reseller(inv["rid"], f"✅ Recebemos o pagamento da revenda de {_month_label(inv['month'])}: R$ {inv['amount_cents'] / 100:.2f}. Obrigado!".replace(".", ",", 1))
 
@@ -725,3 +738,59 @@ async def alert_trial_over() -> None:
     async for c in db.companies.find({"reseller_id": {"$ne": None}, "status": "trial", "trial_ends_at": {"$lt": now_iso()}, "mp_status": {"$ne": "authorized"},
                                       "alerts.trial_over": None}):
         await _alert(c, "trial_over")
+
+
+DEBT_DAYS = 15
+
+
+async def suspend_late_resellers() -> None:
+    """Invoice open for 15 days: the reseller and every company it sold are suspended; paying the invoice brings them back."""
+    limit = (datetime.now(timezone.utc) - timedelta(days=DEBT_DAYS)).isoformat()
+    async for inv in db.reseller_invoices.find({"status": "open", "created_at": {"$lt": limit}, "suspended_at": None}):
+        if not (await db.reseller_invoices.update_one({"_id": inv["_id"], "suspended_at": None}, {"$set": {"suspended_at": now_iso()}})).modified_count:
+            continue
+        ids = [inv["rid"]] + [c["_id"] async for c in db.companies.find({"reseller_id": inv["rid"]}, {"_id": 1})]
+        n = 0
+        async for c in db.companies.find({"_id": {"$in": ids}, "status": {"$nin": ["cancelled", "suspended", "checkout_error"]}, "admin_suspended": {"$ne": True}}):
+            await db.companies.update_one({"_id": c["_id"]}, {"$set": {"status": "suspended", "admin_suspended": True, "updated_at": now_iso(),
+                                                                       "debt_suspended": {"invoice": inv["_id"], "prev_status": c.get("status")}}})
+            n += 1
+        await _to_reseller(inv["rid"], f"⛔ *Revenda suspensa por falta de pagamento* ({_month_label(inv['month'])})\nSua conta e as empresas dos seus clientes foram suspensas."
+                           + f"\n\nAssim que pagar, tudo volta a funcionar sozinho:\n{inv.get('init_point') or ''}")
+        if OWNER_HOOK:
+            await OWNER_HOOK(f"⛔ *Revenda suspensa por atraso*\n\n*{inv.get('reseller')}* · {_month_label(inv['month'])} · R$ {inv['amount_cents'] / 100:.2f}".replace(".", ",")
+                             + f"\n{n} conta(s) suspensa(s). Voltam sozinhas quando a revenda pagar.")
+
+
+async def _lift_debt(inv: dict) -> None:
+    async for c in db.companies.find({"debt_suspended.invoice": inv["_id"]}):
+        await db.companies.update_one({"_id": c["_id"], "debt_suspended.invoice": inv["_id"]},
+                                      {"$set": {"status": c["debt_suspended"].get("prev_status") or "active", "admin_suspended": False, "updated_at": now_iso()},
+                                       "$unset": {"debt_suspended": ""}})
+    await _to_reseller(inv["rid"], "✅ Pagamento recebido: sua revenda e as empresas dos seus clientes voltaram a funcionar.")
+
+
+OWNER_HOOK = None  # set by server: WhatsApp to the platform owner's alert number
+
+
+async def reseller_report(rid: str) -> list[dict]:
+    """Last 12 months: new signups, active companies (snapshot on day 1 of each month; live for this month) and cancellations."""
+    now = datetime.now(timezone.utc)
+    months = []
+    y, m = now.year, now.month
+    for _ in range(12):
+        months.append(f"{y}-{m:02d}")
+        y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    months.reverse()
+    rows = {k: {"month": k, "signups": 0, "active": None, "cancelled": 0} for k in months}
+    async for c in db.companies.find({"reseller_id": rid}, {"created_at": 1, "status": 1, "cancelled_at": 1, "updated_at": 1}):
+        if (c.get("created_at") or "")[:7] in rows:
+            rows[c["created_at"][:7]]["signups"] += 1
+        if c.get("status") == "cancelled":
+            k = (c.get("cancelled_at") or c.get("updated_at") or "")[:7]
+            if k in rows:
+                rows[k]["cancelled"] += 1
+    async for i in db.reseller_invoices.find({"rid": rid, "month": {"$in": months}}, {"month": 1, "active": 1}):
+        rows[i["month"]]["active"] = i["active"]
+    rows[months[-1]]["active"] = await db.companies.count_documents({"reseller_id": rid, "status": "active"})
+    return [{**r, "active": r["active"] or 0, "label": _month_label(r["month"])} for r in rows.values()]

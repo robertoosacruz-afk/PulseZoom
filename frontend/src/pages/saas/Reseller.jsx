@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Store, Copy, KeyRound, Users, Wallet } from "lucide-react";
 import { api } from "@/lib/api";
+import { ResellerReport } from "@/components/ResellerReport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,7 +71,7 @@ function Invoices({ list, fee }) {
   return (
     <div data-testid="reseller-invoices" className={card}>
       <p className="font-semibold flex items-center gap-2"><Wallet className="h-4 w-4 text-amber-300" /> Sua mensalidade de revenda</p>
-      <p className="text-[11px] text-slate-400 mt-0.5">Todo dia 1º sai a cobrança no Mercado Pago: empresas ativas × {brl(fee)}. O link também chega no seu WhatsApp.</p>
+      <p className="text-[11px] text-slate-400 mt-0.5">Todo dia 1º sai a cobrança no Mercado Pago: empresas ativas × {brl(fee)}. O link também chega no seu WhatsApp. Com 15 dias sem pagar, sua revenda e as empresas dos seus clientes são suspensas e voltam sozinhas quando o pagamento entra.</p>
       {!list.filter((i) => i.status !== "free").length && <p className="mt-2 text-xs text-slate-500">Nenhuma cobrança ainda.</p>}
       <div className="mt-2 divide-y divide-white/[0.06]">
         {list.filter((i) => i.status !== "free").map((i) => (
@@ -108,6 +109,7 @@ export default function Reseller() {
           <div><p data-testid="reseller-owed" className="text-xl font-bold text-amber-300">{brl(data.owed_cents)}</p><p className="text-[11px] text-slate-400">a pagar à plataforma este mês ({brl(data.fee_cents)} por ativa)</p></div>
         </div>
       </div>
+      <div className={card}><p className="font-semibold mb-2">Relatório da sua revenda</p><ResellerReport url="/reseller/report" /></div>
       <Invoices list={data.invoices || []} fee={data.fee_cents} />
       <SalesSettings s={data.settings} onSaved={load} />
       <MercadoPago mp={data.mp} webhook={data.webhook_url} onSaved={load} />

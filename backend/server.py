@@ -1605,6 +1605,15 @@ async def reseller_whatsapp(rid: str, text: str) -> None:
 saas.RESELLER_HOOK = reseller_whatsapp
 
 
+async def owner_whatsapp(text: str) -> None:
+    settings = await raw_db.settings.find_one({"_id": "reseller"}) or {}
+    if settings.get("alert_phone"):
+        await _platform_whatsapp(settings["alert_phone"], "Avisos da revenda", text)
+
+
+saas.OWNER_HOOK = owner_whatsapp
+
+
 async def alert_company_event(c: dict, kind: str) -> None:
     """WhatsApp to the seller's alert number (same as the VPS alerts) about a Pulse Zoom online subscriber."""
     body = (f"*{c.get('company')}*\n{c.get('owner_name')} · {c.get('phone')}\n{c.get('email')}"
@@ -2785,7 +2794,7 @@ async def _cron_gestao_reminders() -> None:
         await saas.send_trial_notices()
     except Exception:
         log.exception("trial notices")
-    for job in (saas.create_reseller_invoices, saas.remind_reseller_invoices, saas.alert_trial_over):
+    for job in (saas.create_reseller_invoices, saas.remind_reseller_invoices, saas.suspend_late_resellers, saas.alert_trial_over):
         try:
             await job()
         except Exception:
