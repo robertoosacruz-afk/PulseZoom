@@ -2810,7 +2810,7 @@ async def _cron_gestao_reminders() -> None:
         await saas.send_trial_notices()
     except Exception:
         log.exception("trial notices")
-    for job in (saas.create_reseller_invoices, saas.remind_reseller_invoices, saas.suspend_late_resellers, saas.alert_trial_over):
+    for job in (saas.create_reseller_invoices, saas.remind_reseller_invoices, saas.warn_before_suspension, saas.suspend_late_resellers, saas.alert_trial_over):
         try:
             await job()
         except Exception:

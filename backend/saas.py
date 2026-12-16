@@ -743,6 +743,24 @@ async def alert_trial_over() -> None:
 DEBT_DAYS = 15
 
 
+WARN_DAYS_BEFORE = 3
+
+
+async def warn_before_suspension() -> None:
+    """Once per invoice, 3 days before the suspension: WhatsApp the reseller with the date and the payment link."""
+    now = datetime.now(timezone.utc)
+    limit = (now - timedelta(days=DEBT_DAYS - WARN_DAYS_BEFORE)).isoformat()
+    async for inv in db.reseller_invoices.find({"status": "open", "created_at": {"$lt": limit}, "suspended_at": None, "warned_at": None}):
+        if not (await db.reseller_invoices.update_one({"_id": inv["_id"], "warned_at": None}, {"$set": {"warned_at": now_iso()}})).modified_count:
+            continue
+        due = datetime.fromisoformat(inv["created_at"]) + timedelta(days=DEBT_DAYS)
+        n = await db.companies.count_documents({"reseller_id": inv["rid"], "status": {"$nin": ["cancelled", "suspended"]}})
+        await _to_reseller(inv["rid"], f"🚨 *Sua revenda será suspensa em {max(1, -int(-(due - now).total_seconds() // 86400))} dia(s)*\n\nMensalidade de {_month_label(inv['month'])} em aberto: "
+                           + f"*R$ {inv['amount_cents'] / 100:.2f}*".replace(".", ",")
+                           + f"\nSem o pagamento até {due.astimezone(timezone(timedelta(hours=-3))).strftime('%d/%m')}, sua conta" + (f" e as {n} empresa(s) dos seus clientes serão suspensas." if n else " será suspensa.")
+                           + f"\n\nPague agora pelo Mercado Pago:\n{inv.get('init_point') or 'veja em Minha revenda'}")
+
+
 async def suspend_late_resellers() -> None:
     """Invoice open for 15 days: the reseller and every company it sold are suspended; paying the invoice brings them back."""
     limit = (datetime.now(timezone.utc) - timedelta(days=DEBT_DAYS)).isoformat()
