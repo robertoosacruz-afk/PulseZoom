@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 
 const MP_SUBSCRIPTIONS = "https://www.mercadopago.com.br/subscriptions";
 const TEXT = {
-  trial: [CheckCircle2, "text-emerald-400", "Teste grátis liberado", "Use o Pulse Zoom à vontade por 15 dias, sem cartão. Antes do fim do teste, cadastre o cartão para continuar."],
+  trial: [CheckCircle2, "text-emerald-400", "Teste grátis liberado", "Use o sistema à vontade durante o teste, sem cartão. Antes do fim do teste, cadastre o cartão para continuar."],
   trial_card: [CheckCircle2, "text-emerald-400", "Teste grátis ativo", "Cartão cadastrado. A primeira mensalidade de R$ 50 é cobrada só no fim do teste."],
   active: [CheckCircle2, "text-emerald-400", "Assinatura ativa", "Tudo certo com o seu pagamento."],
   expired: [Clock, "text-amber-300", "Seu teste grátis terminou", "Assine para voltar a usar. Seus dados, clientes e conversas continuam guardados."],

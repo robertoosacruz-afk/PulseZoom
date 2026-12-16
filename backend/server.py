@@ -95,6 +95,7 @@ class UserOut(BaseModel):
     company_name: Optional[str] = None
     company_status: Optional[str] = None
     platform_owner: bool = False
+    is_reseller: bool = False
     trial_ends_at: Optional[str] = None
     has_card: bool = False
     company_logo_id: Optional[str] = None
@@ -330,12 +331,12 @@ async def me(user=Depends(current_user)):
 
 async def me_out(user: dict) -> UserOut:
     out, cid = user_public(user), company_of(user)
-    c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1, "mp_status": 1}) or {}
+    c = await db.companies.find_one({"_id": cid}, {"company": 1, "status": 1, "trial_ends_at": 1, "mp_status": 1, "reseller.enabled": 1}) or {}
     logo = None if cid == DEFAULT_COMPANY else (await raw_db.settings.find_one({"_id": f"{cid}:company_logo"}, {"logo_file_id": 1}) or {}).get("logo_file_id")
     return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "trial_ends_at": c.get("trial_ends_at"), "company_logo_id": logo,
                                   "has_card": c.get("mp_status") == "authorized",
                                   "company_status": "expired" if saas.trial_over(c) else c.get("status") or "owner",
-                                  "platform_owner": cid == DEFAULT_COMPANY})
+                                  "platform_owner": cid == DEFAULT_COMPANY, "is_reseller": bool((c.get("reseller") or {}).get("enabled"))})
 
 
 @api.get("/team", response_model=List[UserOut])
@@ -2856,6 +2857,7 @@ app.include_router(system.router(platform_admin))
 app.include_router(gestao.router(approved_user))
 app.include_router(saas.public_router())
 app.include_router(saas.admin_router(admin_user))
+app.include_router(saas.reseller_router(admin_user))
 app.include_router(gestao_extra.router(approved_user))
 app.include_router(gestao_import.router(approved_user))
 app.include_router(branding.public_router)

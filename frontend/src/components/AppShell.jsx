@@ -70,7 +70,8 @@ export default function AppShell({ children }) {
           )}
         </div>
         <nav className="flex-1 min-h-0 overflow-y-auto py-3 px-2 space-y-1">
-          {[...nav, ...(mode !== "local" && user?.role === "admin" && user?.platform_owner ? [{ to: "/versoes", label: "Versões e clientes", icon: PackageCheck, testId: "nav-versoes" }, { to: "/empresas", label: "Empresas assinantes", icon: Building2, testId: "nav-empresas" }] : [])].map((item) => (
+          {[...nav, ...(mode !== "local" && user?.role === "admin" && user?.platform_owner ? [{ to: "/versoes", label: "Versões e clientes", icon: PackageCheck, testId: "nav-versoes" }, { to: "/empresas", label: "Empresas assinantes", icon: Building2, testId: "nav-empresas" }] : []),
+            ...(user?.role === "admin" && user?.is_reseller ? [{ to: "/revenda", label: "Minha revenda", icon: Building2, testId: "nav-revenda" }] : [])].map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === "/"} data-testid={item.testId}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${

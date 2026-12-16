@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Building2, RefreshCw, Copy } from "lucide-react";
 import { api } from "@/lib/api";
 import { DeleteCompanyButton } from "@/components/DeleteCompanyDialog";
+import { ResellerToggle } from "@/components/ResellerToggle";
 
 const ST = { trial: ["Em teste", "bg-sky-500/15 text-sky-300"], expired: ["Teste terminou", "bg-amber-400/15 text-amber-300"], active: ["Ativa", "bg-emerald-500/15 text-emerald-300"], pending_payment: ["Aguardando pagamento", "bg-amber-400/15 text-amber-300"],
   suspended: ["Suspensa", "bg-rose-500/15 text-rose-300"], cancelled: ["Cancelada", "bg-white/[0.06] text-slate-400"] };
@@ -53,12 +54,14 @@ export default function Companies() {
                   {c.referral_credits > 0 ? `${c.referral_credits} mês(es) grátis a dar por indicação` : ""}
                 </p>
               )}
+              {c.reseller_name && <p data-testid={`company-soldby-${c.id}`} className="text-[11px] text-sky-300 mt-0.5">Vendida pela revenda {c.reseller_name}{c.price_cents ? ` · R$ ${(c.price_cents / 100).toFixed(2).replace(".", ",")}/mês` : ""}</p>}
               <p className="text-[11px] text-slate-500 mt-0.5">Cadastro {d(c.created_at)} · teste até {d(c.trial_ends_at)} · último pagamento {d(c.last_payment_at)}{c.last_payment_status ? ` (${c.last_payment_status})` : ""}</p>
             </div>
             {c.referral_credits > 0 && (
               <button type="button" data-testid={`company-referral-given-${c.id}`} onClick={() => act(c, "referral_given")}
                 className="h-8 rounded-md border border-fuchsia-400/40 px-3 text-xs text-fuchsia-300">Mês grátis dado</button>
             )}
+            {!c.reseller_name && <ResellerToggle c={c} onDone={load} />}
             <button type="button" data-testid={`company-sublink-${c.id}`} title="Copiar o link da assinatura para enviar ao cliente"
               onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/assinatura?empresa=${c.id}`); toast.success("Link da assinatura copiado"); }}
               className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-slate-200"><Copy className="h-3.5 w-3.5" /></button>

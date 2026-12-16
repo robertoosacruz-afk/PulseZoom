@@ -19,6 +19,7 @@ import Tutorial from "@/pages/Tutorial";
 import Signup from "@/pages/saas/Signup";
 import SignupThanks from "@/pages/saas/SignupThanks";
 import Companies from "@/pages/saas/Companies";
+import Reseller from "@/pages/saas/Reseller";
 import Gestao from "./pages/Gestao";
 import GClients from "./pages/gestao/GClients";
 import GProducts from "./pages/gestao/GProducts";
@@ -96,6 +97,7 @@ export default function App() {
           <Route path="/gestao/importar" element={<Protected><GImport /></Protected>} />
           <Route path="/versoes" element={<Protected><Releases /></Protected>} />
           <Route path="/empresas" element={<Protected><Companies /></Protected>} />
+          <Route path="/revenda" element={<Protected><Reseller /></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>

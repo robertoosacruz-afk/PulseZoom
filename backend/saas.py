@@ -1,5 +1,6 @@
 """Pulse Zoom online (SaaS) — Fase 1: sales sign-up + Mercado Pago subscription (R$ 50/mês, 15 dias grátis)."""
 import asyncio
+from contextvars import ContextVar
 import hashlib
 import math
 import hmac
@@ -18,6 +19,7 @@ from core import db, new_id, now_iso
 
 log = logging.getLogger("saas")
 MP = "https://api.mercadopago.com"
+MP_ACCOUNT: ContextVar[dict | None] = ContextVar("mp_account", default=None)  # reseller's {token, secret}; None = platform (env)
 PRICE = 50.00
 TRIAL_DAYS = 15
 # Mercado Pago status -> company access
@@ -46,12 +48,14 @@ class SignupIn(BaseModel):
     phone: str = Field(min_length=8, max_length=20)
     city: str = Field("", max_length=80)
     ref: str = Field("", max_length=64)
+    rev: str = Field("", max_length=64)  # reseller's signup link
 
 
 def _company_out(c: dict) -> dict:
     return {"id": c["_id"], **{k: c.get(k) for k in ("company", "document", "owner_name", "email", "phone", "city", "status",
                                                       "trial_ends_at", "mp_status", "last_payment_at", "last_payment_status", "created_at",
-                                                      "referred_by_name")},
+                                                      "referred_by_name", "reseller_id", "reseller_name", "price_cents")},
+            "is_reseller": bool((c.get("reseller") or {}).get("enabled")), "reseller_fee_cents": (c.get("reseller") or {}).get("fee_cents", 0),
             "referral_credits": c.get("referral_credits", 0), "referral_given": c.get("referral_given", 0)}
 
 
@@ -94,20 +98,39 @@ async def _checkout(c: dict) -> str:
     """Mercado Pago subscription for the company; the remaining trial days stay free."""
     secs = (datetime.fromisoformat(c["trial_ends_at"]) - datetime.now(timezone.utc)).total_seconds() if c.get("trial_ends_at") else 0
     left = math.ceil(secs / 86400) if secs > 0 else 0  # a partial last day still counts: never charge before the trial ends
-    recurring = {"frequency": 1, "frequency_type": "months", "transaction_amount": PRICE, "currency_id": "BRL"}
+    recurring = {"frequency": 1, "frequency_type": "months", "transaction_amount": (c["price_cents"] / 100) if c.get("price_cents") else PRICE, "currency_id": "BRL"}
     if left >= 1:
         recurring["free_trial"] = {"frequency": left, "frequency_type": "days"}
     front = os.environ["FRONTEND_URL"].rstrip("/")
     sub = await mp_request("POST", "/preapproval", json={
-        "reason": "Pulse Zoom - plano mensal", "external_reference": c["_id"], "payer_email": c["email"],
+        "reason": f"{c.get('reseller_brand') or 'Pulse Zoom'} - plano mensal", "external_reference": c["_id"], "payer_email": c["email"],
         "auto_recurring": recurring, "back_url": f"{front}/assinatura?empresa={c['_id']}", "status": "pending"})
     await db.companies.update_one({"_id": c["_id"]}, {"$set": {"mp_preapproval_id": sub["id"], "mp_status": sub.get("status"),
                                                                "init_point": sub["init_point"], "checkout_at": now_iso()}})
     return sub["init_point"]
 
 
+async def use_account(c: dict) -> None:
+    """Companies sold by a reseller are charged on the reseller's own Mercado Pago account."""
+    if not c.get("reseller_id"):
+        MP_ACCOUNT.set(None)
+        return
+    r = await db.companies.find_one({"_id": c["reseller_id"]}, {"reseller": 1}) or {}
+    mp = (r.get("reseller") or {}).get("mp") or {}
+    if not mp.get("token"):
+        raise HTTPException(503, "Pagamento ainda não configurado pela revenda. Fale com quem te indicou o sistema.")
+    MP_ACCOUNT.set({"token": mp["token"], "secret": mp.get("webhook_secret"), "rid": c["reseller_id"]})
+
+
+def _same_account(c: dict) -> bool:
+    """A Mercado Pago event only touches companies charged on that same account."""
+    acc = MP_ACCOUNT.get()
+    return (c.get("reseller_id") or None) == (acc["rid"] if acc else None)
+
+
 async def mp_request(method: str, path: str, **kw) -> dict:
-    token = os.environ.get("MP_ACCESS_TOKEN")
+    acc = MP_ACCOUNT.get()
+    token = acc["token"] if acc else os.environ.get("MP_ACCESS_TOKEN")
     if not token:
         raise HTTPException(503, "Pagamento ainda não configurado. Tente novamente mais tarde.")
     async with httpx.AsyncClient(base_url=MP, timeout=15.0) as c:
@@ -125,7 +148,8 @@ async def mp_request(method: str, path: str, **kw) -> dict:
 
 
 def valid_signature(signature: str, request_id: str, data_id: str) -> bool:
-    secret = os.environ.get("MP_WEBHOOK_SECRET")
+    acc = MP_ACCOUNT.get()
+    secret = acc.get("secret") if acc else os.environ.get("MP_WEBHOOK_SECRET")
     parts = dict(p.strip().split("=", 1) for p in (signature or "").split(",") if "=" in p)
     ts, received = parts.get("ts"), parts.get("v1")
     if not (secret and ts and received and request_id and data_id):
@@ -156,7 +180,7 @@ async def sync_subscription(preapproval_id: str) -> None:
     sub = await mp_request("GET", f"/preapproval/{preapproval_id}")
     cid = sub.get("external_reference")
     c = await db.companies.find_one({"_id": cid}) if cid else None
-    if not c:
+    if not c or not _same_account(c):
         return
     mp_status = sub.get("status")
     status = STATUS_MAP.get(mp_status, c.get("status"))
@@ -179,7 +203,7 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
     c = await db.companies.find_one({"mp_preapproval_id": pre}) if pre else None
     if not c and p.get("external_reference"):
         c = await db.companies.find_one({"_id": p["external_reference"]})
-    if not c:
+    if not c or not _same_account(c):
         return
     st = p.get("status")
     patch = {"last_payment_status": st, "updated_at": now_iso()}
@@ -215,6 +239,17 @@ async def _process(topic: str, data_id: str, event_id: str) -> bool:
         return False
 
 
+RESELLER_DEFAULTS = {"price_cents": int(PRICE * 100), "trial_days": TRIAL_DAYS, "brand": "", "support_phone": ""}
+
+
+async def _active_reseller(rid: str) -> dict | None:
+    r = await db.companies.find_one({"_id": rid, "reseller.enabled": True, "status": {"$in": ["trial", "active", "owner"]}}, {"company": 1, "reseller": 1})
+    if not r or not ((r["reseller"].get("mp") or {}).get("token")):
+        return None
+    cfg = {**RESELLER_DEFAULTS, **{k: v for k, v in r["reseller"].items() if k in RESELLER_DEFAULTS and v not in (None, "")}}
+    return {"id": r["_id"], **cfg, "brand": cfg["brand"] or r.get("company") or "Pulse Zoom"}
+
+
 def public_router() -> APIRouter:
     r = APIRouter(prefix="/api")
 
@@ -231,8 +266,11 @@ def public_router() -> APIRouter:
             raise HTTPException(409, msg)
         cid = new_id()
         referrer = await db.companies.find_one({"_id": body.ref, "status": {"$in": ["trial", "active"]}}, {"company": 1}) if body.ref else None
-        trial_end = (datetime.now(timezone.utc) + timedelta(days=0 if returning else TRIAL_DAYS)).isoformat()
-        doc = {"_id": cid, **body.model_dump(exclude={"ref"}), "email": email, "phone": re.sub(r"\D", "", body.phone),
+        rv = await _active_reseller(body.rev) if body.rev else None
+        days = rv["trial_days"] if rv else TRIAL_DAYS
+        trial_end = (datetime.now(timezone.utc) + timedelta(days=0 if returning else days)).isoformat()
+        sold = {"reseller_id": rv["id"], "reseller_name": rv["brand"], "reseller_brand": rv["brand"], "price_cents": rv["price_cents"]} if rv else {}
+        doc = {"_id": cid, **body.model_dump(exclude={"ref", "rev"}), **sold, "email": email, "phone": re.sub(r"\D", "", body.phone),
                "status": "expired" if returning else "trial",
                "trial_ends_at": trial_end, "created_at": now_iso(), "trial_notice_at": None, "welcome_email_at": None,
                "referred_by": referrer["_id"] if referrer else None, "referred_by_name": referrer.get("company") if referrer else None}
@@ -263,9 +301,18 @@ def public_router() -> APIRouter:
                     return {"init_point": c["init_point"]}
             raise HTTPException(409, "Já estamos abrindo o pagamento. Aguarde alguns segundos e tente de novo.")
         try:
+            await use_account(c)
             return {"init_point": await _reuse_or_create(c)}
         finally:
             await db.companies.update_one({"_id": cid}, {"$set": {"checkout_lock_until": None}})
+
+    @r.get("/signup/reseller/{rid}")
+    async def reseller_public(rid: str):
+        """What a reseller's signup link shows: its brand, price, trial and support WhatsApp."""
+        rv = await _active_reseller(rid)
+        if not rv:
+            raise HTTPException(404, "Link de revenda inválido")
+        return {k: rv[k] for k in ("brand", "price_cents", "trial_days", "support_phone")}
 
     @r.get("/signup/company/{cid}")
     async def signup_status(cid: str):
@@ -286,10 +333,18 @@ def public_router() -> APIRouter:
         except Exception:
             body = {}
         data_id = request.query_params.get("data.id") or str((body.get("data") or {}).get("id") or "")
+        rev = request.query_params.get("rev")
+        if rev:  # a reseller's own Mercado Pago account (its notification URL carries ?rev=<id>)
+            try:
+                await use_account({"reseller_id": rev})
+            except HTTPException:
+                raise HTTPException(401, "invalid signature")
+        else:
+            MP_ACCOUNT.set(None)
         if not valid_signature(x_signature or "", x_request_id or "", data_id):
             raise HTTPException(401, "invalid signature")
         topic = body.get("type") or request.query_params.get("type") or ""
-        event_id = f"{topic}:{data_id}:{x_request_id}"
+        event_id = f"{rev + ':' if rev else ''}{topic}:{data_id}:{x_request_id}"
         try:
             await db.mp_events.insert_one({"_id": event_id, "topic": topic, "data_id": data_id, "received_at": now_iso(), "processed_at": None})
         except Exception:  # already received: only a failed one runs again
@@ -330,9 +385,22 @@ def admin_router(admin_user) -> APIRouter:
                 raise HTTPException(409, "Esta empresa não tem mês grátis a receber")
             return _company_out(await db.companies.find_one({"_id": cid}))
         if body.action == "cancel" and c.get("mp_preapproval_id"):
+            await use_account(c)
             await _cancel_at_mp(c["mp_preapproval_id"])
         status = {"suspend": "suspended", "reactivate": "active", "cancel": "cancelled"}[body.action]
         await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso()}})
+        return _company_out(await db.companies.find_one({"_id": cid}))
+
+    class ResellerSet(BaseModel):
+        enabled: bool
+        fee_cents: int = Field(0, ge=0, le=10_000_00)
+
+    @r.post("/{cid}/reseller")
+    async def set_reseller(cid: str, body: ResellerSet):
+        """The owner turns a subscriber into a reseller (own signup link, prices and Mercado Pago) and sets what it owes per active company."""
+        if cid == "company_1" or not await db.companies.find_one({"_id": cid}, {"_id": 1}):
+            raise HTTPException(404, "Empresa não encontrada")
+        await db.companies.update_one({"_id": cid}, {"$set": {"reseller.enabled": body.enabled, "reseller.fee_cents": body.fee_cents, "updated_at": now_iso()}})
         return _company_out(await db.companies.find_one({"_id": cid}))
 
     @r.post("/{cid}/sync")
@@ -340,6 +408,7 @@ def admin_router(admin_user) -> APIRouter:
         c = await db.companies.find_one({"_id": cid})
         if not c or not c.get("mp_preapproval_id"):
             raise HTTPException(404, "Empresa sem assinatura")
+        await use_account(c)
         await sync_subscription(c["mp_preapproval_id"])
         return _company_out(await db.companies.find_one({"_id": cid}))
 
@@ -358,6 +427,7 @@ def admin_router(admin_user) -> APIRouter:
         if body.confirm.strip().lower() != (c.get("company") or "").strip().lower():
             raise HTTPException(400, "Digite o nome da empresa exatamente como aparece para confirmar")
         if c.get("mp_preapproval_id"):
+            await use_account(c)
             await _cancel_at_mp(c["mp_preapproval_id"])
         b = wa_bridge.bridges.pop(cid, None)
         if b:
@@ -488,3 +558,76 @@ async def send_welcome(c: dict) -> None:
     except Exception:
         log.exception("welcome email %s", c["_id"])
         await db.companies.update_one({"_id": c["_id"]}, {"$set": {"welcome_email_at": None}})
+
+
+class ResellerCfg(BaseModel):
+    price_cents: int = Field(ge=500, le=1_000_000)
+    trial_days: int = Field(ge=0, le=60)
+    brand: str = Field("", max_length=80)
+    support_phone: str = Field("", max_length=20)
+
+
+class ResellerMp(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    webhook_secret: str = Field("", max_length=200)
+
+
+class ResellerAction(BaseModel):
+    action: str = Field(pattern="^(suspend|reactivate)$")
+
+
+def reseller_router(admin_user) -> APIRouter:
+    async def reseller(user: dict = Depends(admin_user)) -> dict:
+        cid = user.get("company_id") or "company_1"
+        c = await db.companies.find_one({"_id": cid, "reseller.enabled": True})
+        if not c:
+            raise HTTPException(403, "Esta empresa não é revenda")
+        return c
+
+    r = APIRouter(prefix="/api/reseller")
+
+    @r.get("")
+    async def overview(c: dict = Depends(reseller)):
+        rv = c["reseller"]
+        mp = rv.get("mp") or {}
+        clients = await db.companies.find({"reseller_id": c["_id"], "status": {"$nin": ["checkout_error"]}}).sort("created_at", -1).to_list(2000)
+        active = sum(1 for x in clients if x.get("status") == "active")
+        front = os.environ["FRONTEND_URL"].rstrip("/")
+        api_base = os.environ.get("PUBLIC_API_URL", front).rstrip("/")
+        return {"link": f"{front}/assinar?rev={c['_id']}", "webhook_url": f"{api_base}/api/webhooks/mercadopago?rev={c['_id']}",
+                "settings": {**RESELLER_DEFAULTS, **{k: rv.get(k) for k in RESELLER_DEFAULTS if rv.get(k) not in (None, "")}},
+                "mp": {"configured": bool(mp.get("token")), "token_hint": ("…" + mp["token"][-4:]) if mp.get("token") else "",
+                       "has_secret": bool(mp.get("webhook_secret"))},
+                "fee_cents": rv.get("fee_cents", 0), "active": active, "owed_cents": active * rv.get("fee_cents", 0),
+                "clients": [{k: x.get(k) for k in ("company", "owner_name", "email", "phone", "status", "trial_ends_at", "last_payment_at", "created_at", "price_cents")}
+                            | {"id": x["_id"], "status": "expired" if trial_over(x) else x.get("status")} for x in clients]}
+
+    @r.put("/settings")
+    async def save_settings(body: ResellerCfg, c: dict = Depends(reseller)):
+        patch = {f"reseller.{k}": v for k, v in body.model_dump().items()}
+        patch["reseller.support_phone"] = re.sub(r"\D", "", body.support_phone)
+        await db.companies.update_one({"_id": c["_id"]}, {"$set": {**patch, "updated_at": now_iso()}})
+        return {"ok": True}
+
+    @r.put("/mercadopago")
+    async def save_mp(body: ResellerMp, c: dict = Depends(reseller)):
+        """The reseller's own Mercado Pago credentials; checked against Mercado Pago before saving. Never sent back."""
+        async with httpx.AsyncClient(base_url=MP, timeout=15.0) as h:
+            res = await h.get("/users/me", headers={"Authorization": f"Bearer {body.token.strip()}"})
+        if res.status_code != 200:
+            raise HTTPException(400, "O Mercado Pago não aceitou este Access Token. Copie o de Produção em Suas integrações → Credenciais.")
+        mp = {"token": body.token.strip(), "webhook_secret": body.webhook_secret.strip() or ((c["reseller"].get("mp") or {}).get("webhook_secret") or ""),
+              "account": (res.json().get("nickname") or res.json().get("email") or ""), "saved_at": now_iso()}
+        await db.companies.update_one({"_id": c["_id"]}, {"$set": {"reseller.mp": mp}})
+        return {"ok": True, "account": mp["account"]}
+
+    @r.post("/clients/{cid}/action")
+    async def client_action(cid: str, body: ResellerAction, c: dict = Depends(reseller)):
+        x = await db.companies.find_one({"_id": cid, "reseller_id": c["_id"]})
+        if not x:
+            raise HTTPException(404, "Empresa não encontrada")
+        status = "suspended" if body.action == "suspend" else ("active" if x.get("last_payment_at") or x.get("mp_status") == "authorized" else "trial")
+        await db.companies.update_one({"_id": cid}, {"$set": {"status": status, "admin_suspended": body.action == "suspend", "updated_at": now_iso()}})
+        return {"ok": True, "status": status}
+
+    return r
