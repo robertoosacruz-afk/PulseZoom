@@ -26,6 +26,10 @@ class IntegrationIn(BaseModel):
     block_late: bool = False
 
 
+class ToggleIn(BaseModel):
+    on: bool
+
+
 class ClientPanelIn(BaseModel):
     integration_id: Optional[str] = None  # None = unlink
     username: str = Field("", max_length=120)
@@ -33,7 +37,7 @@ class ClientPanelIn(BaseModel):
 
 def _out(d: dict) -> dict:
     o = {k: v for k, v in d.items() if k not in SECRET and k != "_id" and k != "token"}
-    return {**o, "id": d["_id"], "kind_label": KINDS[d["kind"]], "live": d["kind"] in LIVE,
+    return {**o, "id": d["_id"], "enabled": d.get("enabled", True), "kind_label": KINDS[d["kind"]], "live": d["kind"] in LIVE,
             "has_password": bool(d.get("password")), "has_secret": bool(d.get("secret")), "has_proxy": bool(d.get("proxy")), "token_hint": ("…" + d["token"][-4:]) if d.get("token") else ""}
 
 
@@ -79,6 +83,8 @@ async def client_action(c: dict, action: str) -> str:
     integ = link.get("integration_id") and await db.panel_integrations.find_one({"_id": link["integration_id"]})
     if not integ or not link.get("username"):
         raise PanelError("Cliente sem usuário de painel ligado")
+    if integ.get("enabled") is False:
+        raise PanelError(f"A integração {integ['name']} está desativada")
     user = link["username"]
     label = {"renew": "Renovar", "block": "Bloquear", "unblock": "Desbloquear"}[action]
     try:
@@ -105,7 +111,8 @@ async def on_paid(cid: str) -> None:
     """Baixa na mensalidade: renova no painel e libera quem tinha sido bloqueado por atraso."""
     c = await db.gestao_clients.find_one({"_id": cid})
     link = (c or {}).get("panel") or {}
-    if not link.get("integration_id"):
+    integ = link.get("integration_id") and await db.panel_integrations.find_one({"_id": link["integration_id"]}, {"enabled": 1})
+    if not integ or integ.get("enabled") is False:
         return
     for action in (["unblock"] if link.get("blocked_by_us") else []) + ["renew"]:
         try:
@@ -120,7 +127,7 @@ async def on_paid(cid: str) -> None:
 async def block_overdue() -> int:
     """Cron: bloqueia no painel quem tem mensalidade vencida (a não ser que tenha sido liberado mesmo vencido)."""
     from gestao import today
-    ids = [i["_id"] async for i in db.panel_integrations.find({"block_late": True, "kind": {"$in": list(LIVE)}}, {"_id": 1})]
+    ids = [i["_id"] async for i in db.panel_integrations.find({"block_late": True, "enabled": {"$ne": False}, "kind": {"$in": list(LIVE)}}, {"_id": 1})]
     if not ids:
         return 0
     late = {r["plan_client_id"] async for r in db.gestao_receivables.find(
@@ -197,6 +204,12 @@ def router(approved_user) -> APIRouter:
         await db.gestao_clients.update_many({"panel.integration_id": iid}, {"$unset": {"panel": ""}})
         await db.panel_integrations.delete_one({"_id": iid})
         return {"ok": True}
+
+    @r.put("/integrations/{iid}/enabled")
+    async def toggle_integration(iid: str, body: ToggleIn):
+        await get(iid)
+        await db.panel_integrations.update_one({"_id": iid}, {"$set": {"enabled": body.on}})
+        return {"ok": True, "enabled": body.on}
 
     @r.post("/integrations/{iid}/check")
     async def check_integration(iid: str):
