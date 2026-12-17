@@ -28,7 +28,7 @@ const DUE_FILTERS = [
   { key: "today", label: "Vencem hoje", on: "border-sky-400/50 text-sky-300 bg-sky-400/10" },
   { key: "soon", label: "Próx. 3 dias", on: "border-emerald-500/50 text-emerald-300 bg-emerald-500/10" },
 ];
-const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
+const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", new: "Novos clientes", resolved: "Resolvido" };
 const STATUS_STYLES = {
   open: "bg-blue-500/15 text-blue-300 border-blue-500/30",
   in_progress: "bg-amber-500/15 text-amber-300 border-amber-500/30",
@@ -116,12 +116,12 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
           ))}
         </div>
         <div className="flex gap-1 text-[11px] flex-wrap">
-          {["all", "open", "in_progress", "pending", "resolved"].map((s) => (
+          {["all", "open", "in_progress", "pending", "new", "resolved"].map((s) => (
             <button key={s} data-testid={`status-${s}`} onClick={() => setStatus(s)}
-              className={`px-2 py-1 rounded-md border ${status === s ? (s === "pending" ? "border-orange-500/40 text-orange-300 bg-orange-500/10" : "border-emerald-500/40 text-emerald-300 bg-emerald-500/10") : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>
+              className={`px-2 py-1 rounded-md border ${status === s ? (s === "pending" ? "border-orange-500/40 text-orange-300 bg-orange-500/10" : s === "new" ? "border-sky-400/50 text-sky-300 bg-sky-400/10" : "border-emerald-500/40 text-emerald-300 bg-emerald-500/10") : "border-white/[0.06] text-slate-500 hover:text-slate-300"}`}>
               {s === "all" ? "Todos status" : STATUS_LABELS[s]}
-              {["open", "in_progress", "pending"].includes(s) && (
-                <span data-testid={`status-count-${s}`} className={`ml-1 tabular-nums px-1 rounded ${statusCounts[s] ? (s === "pending" ? "bg-orange-500/20 text-orange-200" : "bg-white/10 text-slate-200") : "opacity-60"}`}>{statusCounts[s] ?? 0}</span>
+              {["open", "in_progress", "pending", "new"].includes(s) && (
+                <span data-testid={`status-count-${s}`} className={`ml-1 tabular-nums px-1 rounded ${statusCounts[s] ? (s === "pending" ? "bg-orange-500/20 text-orange-200" : s === "new" ? "bg-sky-400/20 text-sky-200" : "bg-white/10 text-slate-200") : "opacity-60"}`}>{statusCounts[s] ?? 0}</span>
               )}
             </button>
           ))}

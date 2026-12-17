@@ -718,9 +718,17 @@ def msg_out(doc: dict) -> dict:
     return doc
 
 
+def _today_start_iso() -> str:
+    """Midnight in Brasília, as the UTC ISO string conversations store."""
+    sp = datetime.now(timezone(timedelta(hours=-3))).replace(hour=0, minute=0, second=0, microsecond=0)
+    return sp.astimezone(timezone.utc).isoformat()
+
+
 def _list_query(status: Optional[str], assigned: Optional[str], search: Optional[str], user: dict) -> dict:
     q: dict = {"merged_into": None}
-    if status and status != "all":
+    if status == "new":
+        q["created_at"] = {"$gte": _today_start_iso()}
+    elif status and status != "all":
         q["status"] = status
     q["is_group"] = True if assigned == "groups" else {"$ne": True}
     if assigned == "me":
@@ -781,6 +789,7 @@ async def status_counts(assigned: Optional[str] = None, search: Optional[str] = 
     async for r in db.conversations.aggregate([{"$match": q}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
         if r["_id"] in counts:
             counts[r["_id"]] = r["n"]
+    counts["new"] = await db.conversations.count_documents({**q, "created_at": {"$gte": _today_start_iso()}})
     return counts
 
 
