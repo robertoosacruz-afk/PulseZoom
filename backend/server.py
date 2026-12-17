@@ -580,6 +580,8 @@ api.include_router(wa_status.router(approved_user))
 api.include_router(push.router(approved_user))
 import panels  # noqa: E402
 api.include_router(panels.router(approved_user))
+import launcher  # noqa: E402
+api.include_router(launcher.router(approved_user))
 
 
 @api.post("/company/logo")
