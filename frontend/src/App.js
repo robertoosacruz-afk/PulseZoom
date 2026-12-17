@@ -13,6 +13,8 @@ import Settings from "@/pages/Settings";
 import Contacts from "@/pages/Contacts";
 import Servers from "@/pages/Servers";
 import Links from "@/pages/Links";
+import Integrations from "@/pages/Integrations";
+import LauncherBox from "@/pages/LauncherBox";
 import Lessons from "@/pages/Lessons";
 import Banners from "@/pages/Banners";
 import Tutorial from "@/pages/Tutorial";
@@ -83,6 +85,8 @@ export default function App() {
           <Route path="/configuracoes" element={<Protected><Settings /></Protected>} />
           <Route path="/servidores" element={<Protected><Servers /></Protected>} />
           <Route path="/links" element={<Protected><Links /></Protected>} />
+          <Route path="/integracao" element={<Protected><Integrations /></Protected>} />
+          <Route path="/launcher-box" element={<Protected><LauncherBox /></Protected>} />
           <Route path="/treinamentos" element={<Protected><Lessons /></Protected>} />
           <Route path="/banners" element={<Protected><Banners /></Protected>} />
           <Route path="/tutorial" element={<Protected><Tutorial /></Protected>} />

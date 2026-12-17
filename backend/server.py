@@ -578,6 +578,8 @@ async def check_whatsapp(body: PhoneCheckIn, user=Depends(approved_user)):
 # --------------------------- Logotipo de cada empresa assinante --------------
 api.include_router(wa_status.router(approved_user))
 api.include_router(push.router(approved_user))
+import panels  # noqa: E402
+api.include_router(panels.router(approved_user))
 
 
 @api.post("/company/logo")
@@ -2905,6 +2907,10 @@ async def _company_gestao_cron() -> None:
     await provision_plan_charges()
     await gestao_extra.auto_cash()
     await wa_status.ensure_repeats()
+    try:
+        await panels.block_overdue()
+    except Exception:
+        log.exception("panel block overdue")
     if not (await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}).get("paired"):
         return  # no WhatsApp yet: today's reminders wait until the number is connected
     try:

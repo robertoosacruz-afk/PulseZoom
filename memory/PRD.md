@@ -718,3 +718,11 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Filtro "Novos clientes" (status=new → flag new_client): conversa criada pela 1ª mensagem do cliente ou movida pelo menu ⋮ (POST /conversations/{id}/new-client); sai ao marcar Resolvido.
 - Abertura de chats/grupos paginada: GET /conversations/{id}/messages?limit=150&before=<created_at>; botão "Carregar mensagens anteriores" mantendo a posição. RCA produção: grupos com 9k+ mensagens carregavam 3.000 por abertura e a cada evento.
 - Aviso de cliente novo (NewClientWatcher no AppShell): som próprio (4 notas) + toast "Novo cliente" com Abrir, em qualquer tela, quando alguém entra em Novos clientes; respeita o sino de som.
+
+## 2026-12 — Menus Integração + Launcher Box
+- /integracao (toda a equipe): integrações Sigma, Warez, Uniplay, FastPlay (campos iguais aos do RocketGestor). Coleção panel_integrations (senha/secret/proxy/sessão nunca saem da API).
+- Sigma AO VIVO (panels_sigma.py): login de revenda com CAP proof-of-work (porte validado com vetor real 80/80), sessão reaproveitada, saldo de créditos, renovar (POST /api/customers/{id}/renew), bloquear/desbloquear (toggle-status só quando difere). Proxy opcional para painéis atrás de Cloudflare.
+- Warez/Uniplay/FastPlay: dados salvos, conexão automática PENDENTE (sem API pública conhecida).
+- Ficha do cliente (Gestão): bloco Painel IPTV — liga usuário do painel; Renovar / Bloquear / Desbloquear mesmo vencido (keep_unlocked até a próxima baixa).
+- Baixa na mensalidade (on_charge_paid) → panels.on_paid em segundo plano: desbloqueia se bloqueado por atraso + renova. Cron 15 min: bloqueia vencidos nas integrações com "Bloquear quem venceu".
+- /launcher-box: página "Em preparação" aguardando vídeo/detalhes do usuário.

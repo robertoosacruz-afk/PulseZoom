@@ -7,7 +7,7 @@ import { useInstallPrompt } from "@/lib/useInstallPrompt";
 import { SignatureDialog } from "@/components/SignatureDialog";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import { useBrand } from "@/context/BrandContext";
-import { KeyRound, PackageCheck, Store } from "lucide-react";
+import { KeyRound, PackageCheck, Store, Plug, Tv } from "lucide-react";
 import { WhatsNew } from "@/components/WhatsNew";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -29,6 +29,8 @@ const nav = [
   { to: "/treinamentos", label: "Treinamentos", icon: GraduationCap, testId: "nav-lessons" },
   { to: "/tutorial", label: "Tutorial", icon: BookOpen, testId: "nav-tutorial" },
   { to: "/banners", label: "Banners", icon: ImageIcon, testId: "nav-banners" },
+  { to: "/integracao", label: "Integração", icon: Plug, testId: "nav-integracao" },
+  { to: "/launcher-box", label: "Launcher Box", icon: Tv, testId: "nav-launcher-box" },
 ];
 
 import { WaReconnectBanner } from "@/components/WaReconnectBanner";

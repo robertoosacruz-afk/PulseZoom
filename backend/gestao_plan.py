@@ -150,6 +150,9 @@ async def on_charge_paid(rec: dict) -> None:
     await sync_plan_charge(cid)
     await notify_client_chats(cid)
     await credit_referrer(cid)
+    import asyncio
+    from panels import on_paid
+    asyncio.create_task(on_paid(cid))  # panel login can take seconds: don't hold the baixa
 
 
 async def credit_referrer(cid: str) -> None:

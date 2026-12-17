@@ -1,0 +1,163 @@
+"""Sigma reseller panel client: browser-style login (CAP proof-of-work) + reseller API routes."""
+import asyncio
+import hashlib
+
+import httpx
+
+HEADERS = {"Accept": "application/json", "X-App-Version": "4.0", "Locale": "pt", "Accept-Language": "pt-BR"}
+
+
+class PanelError(Exception):
+    def __init__(self, message: str, status: int = 0):
+        super().__init__(message)
+        self.status = status
+
+
+def _mix(h: int) -> int:
+    return ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) & 0xFFFFFFFF
+
+
+def fnv1a(s: str, h: int = 2166136261) -> int:
+    for unit in _utf16_units(s):
+        h ^= unit
+        h = (h + _mix(h)) & 0xFFFFFFFF
+    return h
+
+
+def _utf16_units(s: str) -> list[int]:
+    b = s.encode("utf-16-le")
+    return [b[i] | (b[i + 1] << 8) for i in range(0, len(b), 2)]
+
+
+def prng(state: int, length: int) -> str:
+    out = ""
+    while len(out) < length:
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        out += f"{state:08x}"
+    return out[:length]
+
+
+def _pair(token: str, i: int, s: int, d: int) -> tuple[str, str]:
+    salt_seed = fnv1a(str(i + 1), fnv1a(token))
+    return prng(salt_seed, s), prng(fnv1a("d", salt_seed), d)
+
+
+def solve(token: str, c: int, s: int, d: int) -> list[int]:
+    out = []
+    for i in range(c):
+        salt, target = _pair(token, i, s, d)
+        base = hashlib.sha256(salt.encode())
+        n = 0
+        while True:
+            h = base.copy()
+            h.update(str(n).encode())
+            if h.hexdigest().startswith(target):
+                out.append(n)
+                break
+            n += 1
+    return out
+
+
+def verify(token: str, i: int, s: int, d: int, nonce: int) -> bool:
+    salt, target = _pair(token, i, s, d)
+    return hashlib.sha256(f"{salt}{nonce}".encode()).hexdigest().startswith(target)
+
+
+class Sigma:
+    def __init__(self, url: str, username: str, password: str, token: str | None = None, proxy: str | None = None):
+        self.url, self.username, self.password, self.token, self.proxy = url.rstrip("/"), username, password, token, proxy or None
+
+    async def _req(self, method: str, path: str, auth: bool = True, **kw):
+        headers = {**HEADERS, **kw.pop("headers", {})}
+        if auth:
+            headers["Authorization"] = f"Bearer {self.token}"
+        try:
+            async with httpx.AsyncClient(timeout=40, follow_redirects=True, proxy=self.proxy) as c:
+                r = await c.request(method, self.url + path, headers=headers, **kw)
+        except httpx.ProxyError:
+            raise PanelError("O proxy informado não respondeu")
+        except httpx.HTTPError:
+            raise PanelError("Não foi possível falar com o painel (endereço errado ou fora do ar)")
+        if r.status_code in (403, 503) and ("cloudflare" in r.headers.get("server", "").lower() or "cloudflare" in r.text.lower()) and "json" not in r.headers.get("content-type", ""):
+            raise PanelError("O painel bloqueou o acesso do servidor (proteção Cloudflare). Informe um proxy brasileiro na integração.", r.status_code)
+        try:
+            data = r.json() if r.text.strip() else {}
+        except ValueError:
+            raise PanelError("O endereço não parece ser de um painel Sigma", r.status_code)
+        if r.status_code >= 400:
+            msg = data.get("message") or data.get("error") if isinstance(data, dict) else None
+            if r.status_code == 429:
+                msg = "O painel pediu para esperar um pouco antes de tentar de novo"
+            raise PanelError(msg or f"O painel respondeu com erro {r.status_code}", r.status_code)
+        return data
+
+    async def login(self) -> str:
+        ch = await self._req("POST", "/api/cap/challenge", auth=False)
+        p = ch.get("challenge") or {}
+        sols = await asyncio.to_thread(solve, ch["token"], int(p["c"]), int(p["s"]), int(p["d"]))
+        red = await self._req("POST", "/api/cap/redeem", auth=False, json={"token": ch["token"], "solutions": sols})
+        if not red.get("success") or not red.get("token"):
+            raise PanelError("O painel recusou a verificação de segurança")
+        try:
+            res = await self._login(red["token"])
+        except PanelError as e:
+            if e.status in (401, 422):
+                raise PanelError("Usuário ou senha do painel incorretos", 401)
+            raise
+        if not res.get("token"):
+            raise PanelError(res.get("message") or "Usuário ou senha do painel incorretos", 401)
+        self.token = res["token"]
+        return self.token
+
+    async def _login(self, cap: str) -> dict:
+        return await self._req("POST", "/api/auth/login", auth=False, headers={"X-Cap-Capable": "1"}, json={
+            "cap-token": cap, "username": self.username, "password": self.password, "twofactor_code": "",
+            "twofactor_recovery_code": "", "twofactor_challenge": "", "twofactor_trusted_device_id": ""})
+
+    async def call(self, method: str, path: str, **kw):
+        """Reuses the saved session; logs in again once when it expired."""
+        if not self.token:
+            await self.login()
+        try:
+            return await self._req(method, path, **kw)
+        except PanelError as e:
+            if e.status != 401:
+                raise
+            await self.login()
+            return await self._req(method, path, **kw)
+
+    async def me(self) -> dict:
+        d = await self.call("GET", "/api/auth/me")
+        return d.get("data", d) if isinstance(d, dict) else {}
+
+    async def credits(self) -> float | None:
+        me = await self.me()
+        for k in ("creditsBalance", "credits_balance", "credits"):
+            if me.get(k) is not None:
+                return me[k]
+        return None
+
+    async def find(self, username: str) -> dict:
+        d = await self.call("GET", "/api/customers", params={"username": username, "perPage": 20})
+        rows = [r for r in (d.get("data") or []) if str(r.get("username", "")).lower() == username.lower()]
+        if not rows:
+            raise PanelError(f"Usuário {username} não encontrado no painel", 404)
+        return rows[0]
+
+    async def renew(self, username: str) -> dict:
+        c = await self.find(username)
+        body = {"reference": "", "create_manual_customer_order": False, "manual_payment_total": None}
+        if c.get("package_id"):
+            body["package_id"] = c["package_id"]
+        d = await self.call("POST", f"/api/customers/{c['id']}/renew", json=body)
+        return (d.get("data") if isinstance(d, dict) else None) or c
+
+    async def set_active(self, username: str, active: bool) -> bool:
+        """Toggle only when the state differs (the panel route flips it). Returns True when it changed."""
+        c = await self.find(username)
+        if (str(c.get("status", "")).upper() == "ACTIVE") == active:
+            return False
+        await self.call("PUT", f"/api/customers/{c['id']}/toggle-status", json={})
+        return True

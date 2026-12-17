@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ClientHistory } from "@/components/gestao/ClientHistory";
+import { ClientPanelBox } from "@/components/gestao/ClientPanelBox";
 import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
 
 export function ClientDetail({ clientId, onOpenChange }) {
   const [c, setC] = useState(null);
+  const reload = () => api.get(`/gestao/clients/${clientId}`).then((r) => setC(r.data)).catch(() => {});
   useEffect(() => {
     let live = true; // ignore answers for a client that is no longer open
     setC(null);
@@ -39,6 +41,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 </p>
               </div>
             )}
+            <ClientPanelBox key={c.id} client={c} onChanged={reload} />
             {Object.values(inf).some(Boolean) && (
               <div data-testid="gclient-info" className="rounded-xl border border-white/[0.07] p-3 space-y-1">
                 <p className="text-sm font-semibold mb-1">Info</p>
