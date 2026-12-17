@@ -34,6 +34,7 @@ const nav = [
 import { WaReconnectBanner } from "@/components/WaReconnectBanner";
 import { OutageBanner } from "@/components/OutageBanner";
 import { WaitAlertWatcher } from "@/components/WaitAlertWatcher";
+import { NewClientWatcher } from "@/components/NewClientWatcher";
 import { GoalBadge } from "@/components/GoalBadge";
 import { PushToggle } from "@/components/PushToggle";
 import { AppBadge } from "@/components/AppBadge";
@@ -132,6 +133,7 @@ export default function AppShell({ children }) {
       </aside>
       <SignatureDialog open={sigOpen} onOpenChange={setSigOpen} />
       <WaitAlertWatcher />
+      <NewClientWatcher />
       {mode === "local" && <PasswordDialog open={pwOpen} onOpenChange={setPwOpen} />}
       {mode === "local" && user?.role === "admin" && <WhatsNew />}
 

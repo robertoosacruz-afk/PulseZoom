@@ -104,3 +104,24 @@ export function playWaitAlertSound() {
     });
   } catch {}
 }
+
+// Bright rising 4-note chime for a brand-new customer (different from the message chime and the wait alarm).
+export function playNewClientSound() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const t = audioCtx.currentTime;
+    [523, 659, 784, 1047].forEach((freq, i) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = "triangle";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t + i * 0.13);
+      g.gain.exponentialRampToValueAtTime(0.2, t + i * 0.13 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.13 + 0.3);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t + i * 0.13);
+      o.stop(t + i * 0.13 + 0.32);
+    });
+  } catch {}
+}

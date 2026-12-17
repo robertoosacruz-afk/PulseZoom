@@ -717,3 +717,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 ## 2026-12 — Inbox: Novos clientes + grupos rápidos
 - Filtro "Novos clientes" (status=new → flag new_client): conversa criada pela 1ª mensagem do cliente ou movida pelo menu ⋮ (POST /conversations/{id}/new-client); sai ao marcar Resolvido.
 - Abertura de chats/grupos paginada: GET /conversations/{id}/messages?limit=150&before=<created_at>; botão "Carregar mensagens anteriores" mantendo a posição. RCA produção: grupos com 9k+ mensagens carregavam 3.000 por abertura e a cada evento.
+- Aviso de cliente novo (NewClientWatcher no AppShell): som próprio (4 notas) + toast "Novo cliente" com Abrir, em qualquer tela, quando alguém entra em Novos clientes; respeita o sino de som.
