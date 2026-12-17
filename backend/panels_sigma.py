@@ -213,3 +213,49 @@ class FastPlay:
     async def set_active(self, username: str, active: bool) -> bool:
         await self.call("block_client", username=username, status=not active)  # status true = bloqueado
         return True
+
+
+class Warez:
+    """Warez (wwpanel / wfast) API: x-api-key wz_... on every call."""
+    BASE = "https://mcapi.knewcms.com:2087"
+
+    def __init__(self, key: str):
+        self.key = key
+
+    async def call(self, method: str, path: str, **kw):
+        try:
+            async with httpx.AsyncClient(timeout=40) as c:
+                r = await c.request(method, self.BASE + path, headers={"x-api-key": self.key, "Accept": "application/json"}, **kw)
+            d = r.json() if r.text.strip() else {}
+        except httpx.HTTPError:
+            raise PanelError("Não foi possível falar com o painel Warez")
+        except ValueError:
+            raise PanelError("O painel Warez respondeu algo inesperado", r.status_code)
+        if r.status_code >= 400:
+            raise PanelError({401: "API Key do Warez inválida", 403: "Sem permissão para este cliente no Warez", 404: "Cliente não encontrado no Warez",
+                              429: "O Warez pediu para esperar um pouco"}.get(r.status_code) or str(d.get("message") or f"O Warez respondeu com erro {r.status_code}"), r.status_code)
+        return d
+
+    async def credits(self):
+        await self.call("GET", "/lines", params={"quantityPerPage": 1})  # validates the key; the API has no balance route
+        return None
+
+    async def find(self, username: str) -> dict:
+        for trial in (0, 1):
+            d = await self.call("GET", "/lines", params={"generalSearch": username, "quantityPerPage": 50, "is_trial": trial})
+            rows = [x for x in d.get("items") or [] if str(x.get("username", "")).lower() == username.lower()]
+            if rows:
+                return rows[0]
+        raise PanelError(f"Usuário {username} não encontrado no Warez", 404)
+
+    async def renew(self, username: str, months: int = 1) -> dict:
+        c = await self.find(username)
+        d = await self.call("PATCH", f"/lines/v2/extend/{c['id']}", json={"months": max(1, months)})
+        return {"expires_at": str(d.get("exp_date") or "")[:10]}
+
+    async def set_active(self, username: str, active: bool) -> bool:
+        c = await self.find(username)
+        if int(c.get("status") or 0) == (1 if active else 0):
+            return False
+        await self.call("PATCH", f"/lines/{c['id']}", json={"status": 1 if active else 0})
+        return True

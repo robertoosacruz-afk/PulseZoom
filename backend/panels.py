@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from core import db, new_id, now_iso
-from panels_sigma import FastPlay, PanelError, Sigma
+from panels_sigma import FastPlay, PanelError, Sigma, Warez
 
 log = logging.getLogger("panels")
 KINDS = {"sigma": "Sigma", "warez": "Warez", "uniplay": "Uniplay", "fastplay": "FastPlay"}
-LIVE = {"sigma", "fastplay"}  # panels with an automatic connection today
+LIVE = {"sigma", "fastplay", "warez"}  # panels with an automatic connection today
 SECRET = ("password", "secret", "session", "proxy")
 
 
@@ -40,6 +40,8 @@ def _out(d: dict) -> dict:
 def _client(d: dict):
     if d["kind"] not in LIVE:
         raise PanelError(f"A conexão automática com o painel {KINDS[d['kind']]} ainda não está disponível")
+    if d["kind"] == "warez":
+        return Warez(d.get("token", ""))
     if d["kind"] == "fastplay":
         return FastPlay(d.get("token", ""), d.get("secret", ""))
     return Sigma(d.get("url", ""), d.get("username", ""), d.get("password", ""), d.get("session"), d.get("proxy"))
@@ -82,7 +84,7 @@ async def client_action(c: dict, action: str) -> str:
     try:
         if action == "renew":
             months = max(1, round((((c.get("plan") or {}).get("period_days")) or 30) / 30))
-            res = await _run(integ, lambda p: p.renew(user, months) if isinstance(p, FastPlay) else p.renew(user))
+            res = await _run(integ, lambda p: p.renew(user) if isinstance(p, Sigma) else p.renew(user, months))
             exp = (res or {}).get("expires_at") or (res or {}).get("expires_at_tz") or ""
             msg = f"Renovado no {integ['name']}" + (f" até {exp[:10].split('-')[2]}/{exp[5:7]}/{exp[:4]}" if len(exp) >= 10 and exp[4] == "-" else "")
         else:
@@ -144,7 +146,7 @@ def router(approved_user) -> APIRouter:
         return d
 
     def _validate(b: IntegrationIn) -> None:
-        need = {"sigma": ("url", "username"), "uniplay": ("url", "username"), "warez": ("username",), "fastplay": ("token",)}[b.kind]
+        need = {"sigma": ("url", "username"), "uniplay": ("url", "username"), "warez": ("token",), "fastplay": ("token",)}[b.kind]
         if any(not getattr(b, f).strip() for f in need):
             raise HTTPException(400, "Preencha todos os campos da integração")
         if b.url and not b.url.strip().startswith(("http://", "https://")):
@@ -164,7 +166,7 @@ def router(approved_user) -> APIRouter:
     @r.post("/integrations")
     async def create_integration(body: IntegrationIn):
         _validate(body)
-        if body.kind in ("sigma", "uniplay", "warez") and not body.password:
+        if body.kind in ("sigma", "uniplay") and not body.password:
             raise HTTPException(400, "Informe a senha do painel")
         if body.kind == "fastplay" and not body.secret:
             raise HTTPException(400, "Informe o Secret do painel")

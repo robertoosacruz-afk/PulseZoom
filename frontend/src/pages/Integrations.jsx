@@ -7,7 +7,7 @@ import { IntegrationDialog } from "@/components/IntegrationDialog";
 
 const ABOUT = {
   sigma: "Renova ao dar baixa, bloqueia quem venceu e mostra seu saldo de créditos.",
-  warez: "Login com usuário e senha do painel Warez.",
+  warez: "Use a API Key (wz_...) criada em Integrações no painel Warez. Renova, bloqueia e desbloqueia.",
   uniplay: "Use só o domínio da franquia, a mesma URL que você abre o painel.",
   fastplay: "Token e Secret ficam no painel Fast, na área de API.",
 };
@@ -22,7 +22,7 @@ function IntegrationRow({ i, onEdit, onDelete, onCheck, checking }) {
         {!i.live ? (
           <p data-testid={`integration-status-${i.id}`} className="text-[11px] text-amber-300 mt-1 flex items-center gap-1"><Clock className="h-3 w-3" /> Dados salvos. A conexão automática com este painel ainda está sendo preparada.</p>
         ) : st.ok ? (
-          <p data-testid={`integration-status-${i.id}`} className="text-[11px] text-emerald-300 mt-1 flex items-center gap-1"><Coins className="h-3 w-3" /> Conectado · saldo: <b data-testid={`integration-credits-${i.id}`}>{st.credits ?? "—"}</b> créditos</p>
+          <p data-testid={`integration-status-${i.id}`} className="text-[11px] text-emerald-300 mt-1 flex items-center gap-1"><Coins className="h-3 w-3" /> Conectado{st.credits != null && <> · saldo: <b data-testid={`integration-credits-${i.id}`}>{st.credits}</b> créditos</>}</p>
         ) : (
           <p data-testid={`integration-status-${i.id}`} className="text-[11px] text-rose-300 mt-1 flex items-center gap-1"><ShieldBan className="h-3 w-3" /> {st.error || "Ainda não conectado"}</p>
         )}
@@ -44,7 +44,7 @@ export default function Integrations() {
   useEffect(() => { load(); }, []);
   const check = async (i) => {
     setChecking(i.id);
-    try { const r = await api.post(`/integrations/${i.id}/check`); r.data.ok ? toast.success(`Saldo: ${r.data.credits ?? "—"} créditos`) : toast.error(r.data.error); load(); }
+    try { const r = await api.post(`/integrations/${i.id}/check`); r.data.ok ? toast.success(r.data.credits != null ? `Saldo: ${r.data.credits} créditos` : "Conectado") : toast.error(r.data.error); load(); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível consultar"); }
     finally { setChecking(null); }
   };

@@ -727,3 +727,5 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Baixa na mensalidade (on_charge_paid) → panels.on_paid em segundo plano: desbloqueia se bloqueado por atraso + renova. Cron 15 min: bloqueia vencidos nas integrações com "Bloquear quem venceu".
 - /launcher-box: página "Em preparação" aguardando vídeo/detalhes do usuário.
 - FastPlay AO VIVO (2026-12): Painel Cliente API v2 (spec pública em https://painelcliente.com/openapi.json). POST https://api.painelcliente.com/{rota}/{token} com {"secret"} no corpo: profile (saldo), renew_client {username, month}, block_client {username, status} (assumido status=true → bloqueado; CONFIRMAR com cliente de teste real), get_client. Meses de renovação = period_days/30 do plano.
+- Warez AO VIVO (2026-12): API https://mcapi.knewcms.com:2087 com header x-api-key (wz_...). GET /lines?generalSearch (acha id), PATCH /lines/v2/extend/{id} {months}, PATCH /lines/{id} {status 0/1}. API não tem rota de saldo (só valida a key). Formulário Warez pede só API Key.
+- Uniplay: ainda aguardando manual.

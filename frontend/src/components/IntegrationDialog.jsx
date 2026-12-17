@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 export const PANEL_FIELDS = {
   sigma: [["url", "URL do painel", "https://seu-painel-sigma.com"], ["username", "Usuário", "Usuário do painel Sigma"], ["password", "Senha", "Senha do painel Sigma", true],
     ["proxy", "Proxy (opcional)", "http://usuario:senha@host:porta", true, "Só se o painel bloquear o acesso do servidor (aviso de Cloudflare)."]],
-  warez: [["username", "Usuário", "Usuário do painel Warez"], ["password", "Senha", "Senha do painel Warez", true]],
+  warez: [["token", "API Key", "wz_...", true, "Crie em Integrações no painel Warez (a chave só aparece uma vez)."]],
   uniplay: [["url", "URL da franquia", "https://warpwanted.com"], ["username", "Usuário", "Usuário do painel Uniplay"], ["password", "Senha", "Senha do painel Uniplay", true]],
   fastplay: [["token", "Token de acesso", "Token obtido no painel Fast", true], ["secret", "Secret de acesso", "Secret obtido no painel Fast", true]],
 };
