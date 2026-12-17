@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Ban } from "lucide-react";
+import { Ban, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -39,5 +39,23 @@ export function BlockedBanner({ conv }) {
       <p className="flex-1">Número bloqueado{conv.wa_blocked_by ? ` por ${conv.wa_blocked_by}` : ""}. Ele não consegue mais falar com você (mensagens e ligações são barradas) e nada é enviado para ele. Para desbloquear, use o menu ⋮ da conversa.
         {conv.wa_block_synced === false && " (O WhatsApp estava desconectado: o bloqueio será aplicado assim que ele reconectar.)"}</p>
     </div>
+  );
+}
+
+// "Mover para Novos clientes" in the chat menu; resolving the chat also takes it out.
+export function NewClientMenuItem({ conv, onDone }) {
+  if (conv.is_group) return null;
+  const on = !!conv.new_client;
+  const run = async () => {
+    try {
+      await api.post(`/conversations/${conv.id}/new-client`, { on: !on });
+      toast.success(on ? "Retirado de Novos clientes" : "Movido para Novos clientes");
+      onDone?.();
+    } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível alterar"); }
+  };
+  return (
+    <DropdownMenuItem data-testid="chat-new-client-btn" onSelect={run} className="text-sky-300 focus:text-sky-200">
+      <Sparkles className="h-4 w-4 mr-2" /> {on ? "Tirar de Novos clientes" : "Mover para Novos clientes"}
+    </DropdownMenuItem>
   );
 }

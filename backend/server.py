@@ -718,16 +718,10 @@ def msg_out(doc: dict) -> dict:
     return doc
 
 
-def _today_start_iso() -> str:
-    """Midnight in Brasília, as the UTC ISO string conversations store."""
-    sp = datetime.now(timezone(timedelta(hours=-3))).replace(hour=0, minute=0, second=0, microsecond=0)
-    return sp.astimezone(timezone.utc).isoformat()
-
-
 def _list_query(status: Optional[str], assigned: Optional[str], search: Optional[str], user: dict) -> dict:
     q: dict = {"merged_into": None}
     if status == "new":
-        q["created_at"] = {"$gte": _today_start_iso()}
+        q["new_client"] = True
     elif status and status != "all":
         q["status"] = status
     q["is_group"] = True if assigned == "groups" else {"$ne": True}
@@ -789,7 +783,7 @@ async def status_counts(assigned: Optional[str] = None, search: Optional[str] = 
     async for r in db.conversations.aggregate([{"$match": q}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
         if r["_id"] in counts:
             counts[r["_id"]] = r["n"]
-    counts["new"] = await db.conversations.count_documents({**q, "created_at": {"$gte": _today_start_iso()}})
+    counts["new"] = await db.conversations.count_documents({**q, "new_client": True})
     return counts
 
 
@@ -1720,7 +1714,7 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)
     conv = await get_conv_or_404(conv_id)
     patch = {"status": body.status}
     if body.status == "resolved":
-        patch["resolved_at"] = now_iso()
+        patch.update(resolved_at=now_iso(), new_client=False)
     if body.status == "pending":
         note = (body.note or "").strip()
         if len(note) < 3:
@@ -1730,6 +1724,23 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)
         await record_outbound(conv, user, f"Pendência: {note}", "note")
         return {"ok": True}
     await db.conversations.update_one({"_id": conv_id}, {"$set": patch, "$unset": {"pending_note": "", "pending_at": "", "pending_by_name": ""}})
+    await notify(conv_id)
+    return {"ok": True}
+
+
+class NewClientBody(BaseModel):
+    on: bool
+
+
+@api.post("/conversations/{conv_id}/new-client")
+async def set_new_client(conv_id: str, body: NewClientBody, user=Depends(approved_user)):
+    """Moves the chat into (or out of) "Novos clientes"; resolving it also takes it out."""
+    conv = await get_conv_or_404(conv_id)
+    if conv.get("is_group"):
+        raise HTTPException(400, "Grupos não entram em Novos clientes")
+    patch = {"new_client": body.on, **({"status": "open"} if body.on and conv.get("status") == "resolved" else {})}
+    await db.conversations.update_one({"_id": conv_id}, {"$set": patch})
+    await record_outbound(conv, user, f"{'Movido para' if body.on else 'Retirado de'} Novos clientes por {user.get('name') or user.get('email')}", "note")
     await notify(conv_id)
     return {"ok": True}
 

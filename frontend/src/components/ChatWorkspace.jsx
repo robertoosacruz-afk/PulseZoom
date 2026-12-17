@@ -32,7 +32,7 @@ import { ForwardDialog } from "@/components/ForwardDialog";
 import { prepareUpload } from "@/lib/chunkedUpload";
 import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
-import { BlockMenuItem, BlockedBanner } from "@/components/BlockContact";
+import { BlockMenuItem, BlockedBanner, NewClientMenuItem } from "@/components/BlockContact";
 import { DueDateControl } from "@/components/DueDate";
 import { GestaoChatCard } from "@/components/gestao/GestaoChatCard";
 import { StickerPicker } from "@/components/StickerPicker";
@@ -420,6 +420,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               <DropdownMenuItem onClick={() => setStatus("resolved")}><CheckCircle2 className="h-4 w-4 mr-2" /> Marcar como resolvido</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStatus("open")}>Reabrir atendimento</DropdownMenuItem>
               <DropdownMenuSeparator />
+              <NewClientMenuItem conv={conv} onDone={() => { load(); onChange?.(); }} />
               <BlockMenuItem conv={conv} onDone={() => { load(); onChange?.(); }} />
             </DropdownMenuContent>
           </DropdownMenu>

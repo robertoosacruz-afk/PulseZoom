@@ -715,5 +715,5 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Banners > Enviar em massa: escolha de grupos (Vencidos, Vencem hoje, Vão vencer 7 dias) com contagem; mesmas variáveis das cobranças ({nome},{valor},{vencimento},{plano},{servidor},{pix},{empresa}); números bloqueados ficam de fora.
 
 ## 2026-12 — Inbox: Novos clientes + grupos rápidos
-- Filtro "Novos clientes" (status=new): conversas criadas hoje (Brasília), com contador; ao lado esquerdo de Resolvido.
+- Filtro "Novos clientes" (status=new → flag new_client): conversa criada pela 1ª mensagem do cliente ou movida pelo menu ⋮ (POST /conversations/{id}/new-client); sai ao marcar Resolvido.
 - Abertura de chats/grupos paginada: GET /conversations/{id}/messages?limit=150&before=<created_at>; botão "Carregar mensagens anteriores" mantendo a posição. RCA produção: grupos com 9k+ mensagens carregavam 3.000 por abertura e a cada evento.

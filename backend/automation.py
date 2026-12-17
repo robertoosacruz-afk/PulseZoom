@@ -211,6 +211,7 @@ async def _create_conversation(msg: Inbound) -> dict:
         "customer_phone": "" if msg.is_group else msg.phone or "", "phone_key": pk, "customer_jid": pn_alt or msg.jid,
         "customer_avatar": None, "is_group": msg.is_group, "status": "open", "assigned_to": None, "assigned_to_name": None,
         "tags": [], "unread": 0, "last_message": "", "last_message_at": now_iso(), "created_at": now_iso(),
+        "new_client": not msg.is_group and not msg.from_me,  # first contact: listed under "Novos clientes" until resolved
         "company_id": "company_1",  # Fase 3 will set the company of the WhatsApp number that received it
     }
     if not msg.jid:
