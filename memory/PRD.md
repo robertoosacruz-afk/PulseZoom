@@ -730,3 +730,10 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Warez AO VIVO (2026-12): API https://mcapi.knewcms.com:2087 com header x-api-key (wz_...). GET /lines?generalSearch (acha id), PATCH /lines/v2/extend/{id} {months}, PATCH /lines/{id} {status 0/1}. API não tem rota de saldo (só valida a key). Formulário Warez pede só API Key.
 - Uniplay: ainda aguardando manual.
 - Botão Ativa/Desativada por integração (PUT /integrations/{id}/enabled): desativada não renova na baixa, não bloqueia vencidos e recusa ações manuais.
+
+## 2026-12 — Launcher Box (painel; app Android fica para depois)
+- backend/launcher.py (/api/launcher): itens (app/banner/background) com imagem (POST /files, purpose=launcher), layouts (logo, fundo, banners e apps em ordem, mensagem), aparelhos (código/MAC normalizado, layout, revenda, cliente da Gestão), créditos anual/2 anos (carteira lb_wallet; recarga só admin), ativar consome 1 crédito (+365/+730 dias), bloquear/desbloquear/liberar mesmo vencido, revendas (enviar/recolher créditos), logs (gerais/enviados/recargas), resumo.
+- Vencido = expires_at passou OU cliente da Gestão com mensalidade vencida (libera sozinho ao dar baixa); keep_unlocked libera até a próxima ativação.
+- PÚBLICO p/ o app da TV Box: GET /api/launcher/{company_id}/device/{codigo} → status unknown|inactive|active|expired|blocked + layout com URLs públicas /api/launcher/{company}/img/{file_id}; vencido traz mensagem + pix.
+- Frontend /launcher-box: abas Página inicial, Gerenciar launcher (layouts com prévia da TV, apps, banners, fundos), Dispositivos/clientes, Revendas e créditos, Logs. Testado: iteration_35 (backend 15/15; bug de toast corrigido).
+- Pendente: aplicativo Android da TV Box (consumir o endpoint público); temas, gavetas, links, packs de fundo.

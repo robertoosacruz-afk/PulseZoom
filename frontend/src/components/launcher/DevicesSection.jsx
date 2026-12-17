@@ -3,7 +3,7 @@ import { Plus, Trash2, Pencil, Check, Lock, Unlock, Zap, Search } from "lucide-r
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { STATE, fmtD, inputCls } from "@/components/launcher/shared";
+import { STATE, fmtD, inputCls, inputSm, errMsg } from "@/components/launcher/shared";
 
 const sel = "h-9 rounded-md bg-[#0A0D14] border border-white/[0.08] px-2 text-sm";
 
@@ -20,7 +20,7 @@ export function DevicesSection({ devices, layouts, resellers, clients, onChanged
   };
   const act = async (dev, path, body) => {
     try { await api.post(`/launcher/devices/${dev.id}/${path}`, body); toast.success("Feito"); onChanged(); }
-    catch (e) { toast.error(e.response?.data?.detail || "Não foi possível"); }
+    catch (e) { toast.error(errMsg(e)); }
   };
   const remove = async (dev) => { if (window.confirm(`Excluir o aparelho ${dev.code}?`)) { await api.delete(`/launcher/devices/${dev.id}`); onChanged(); } };
   const list = devices.filter((x) => !q || `${x.code} ${x.name} ${x.client_name}`.toLowerCase().includes(q.toLowerCase()));
@@ -29,7 +29,7 @@ export function DevicesSection({ devices, layouts, resellers, clients, onChanged
       <div className="flex flex-wrap items-center gap-2 justify-between">
         <h2 className="text-base md:text-lg font-bold">Gerenciar dispositivos/clientes <span className="text-xs text-slate-500 font-normal">({devices.length})</span></h2>
         <div className="flex gap-2">
-          <div className="relative"><Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input data-testid="lb-device-search" className={`${inputCls} pl-8 w-48`} placeholder="Buscar" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div className="relative"><Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" /><input data-testid="lb-device-search" className={`${inputSm} pl-8 w-48`} placeholder="Buscar" value={q} onChange={(e) => setQ(e.target.value)} /></div>
           <Button data-testid="lb-add-device" size="sm" onClick={() => setD({})} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Plus className="h-4 w-4 mr-1" /> Novo aparelho</Button>
         </div>
       </div>

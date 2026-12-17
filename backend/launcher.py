@@ -84,7 +84,9 @@ async def device_state(d: dict) -> str:
         return "blocked"
     if not d.get("expires_at"):
         return "inactive"
-    if d["expires_at"] < today() or (await _client_late(d.get("gestao_client_id")) and not d.get("keep_unlocked")):
+    if d.get("keep_unlocked"):
+        return "active"  # liberado mesmo vencido, até a próxima ativação/desbloqueio
+    if d["expires_at"] < today() or await _client_late(d.get("gestao_client_id")):
         return "expired"
     return "active"
 
@@ -208,7 +210,7 @@ def router(approved_user) -> APIRouter:
             raise HTTPException(400, "Sem créditos " + ("anuais" if body.plan == "annual" else "de 2 anos"))
         start = max(d.get("expires_at") or today(), today())
         exp = (date.fromisoformat(start) + timedelta(days=PLAN_DAYS[body.plan])).isoformat()
-        await db.lb_devices.update_one({"_id": did}, {"$set": {"expires_at": exp, "blocked": False}})
+        await db.lb_devices.update_one({"_id": did}, {"$set": {"expires_at": exp, "blocked": False, "keep_unlocked": False}})
         await _log(user, "Ativação", f"{d['code']} até {exp[8:10]}/{exp[5:7]}/{exp[:4]}", plan=body.plan, credits=-1)
         return {"ok": True, "expires_at": exp}
 
@@ -239,6 +241,8 @@ def router(approved_user) -> APIRouter:
     async def recharge(body: CreditsIn, user=Depends(approved_user)):
         if user.get("role") != "admin":
             raise HTTPException(403, "Só o administrador lança recargas")
+        if body.qty == 0:
+            raise HTTPException(400, "Informe a quantidade")
         w = await _wallet()
         if w.get(body.plan, 0) + body.qty < 0:
             raise HTTPException(400, "O saldo não pode ficar negativo")

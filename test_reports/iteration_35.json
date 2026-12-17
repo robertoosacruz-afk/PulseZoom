@@ -1,0 +1,40 @@
+{
+  "summary": "Launcher Box module tested end-to-end. Backend: 15/15 pytest pass (files upload + public img, items/layouts/devices CRUD, code normalization + duplicate 400, admin-only credits, activation +365/+730 from wallet or reseller, 'Sem créditos' 400, block/unblock, expired by date, expired by overdue Gestão receivable + keep_unlocked, resellers send/take/insufficient/delete-guard, logs filters, summary counts, item delete pulls from layout, layout delete unlinks devices). Frontend: home stats + device URL, create app/banner/background with image upload, layout chips + live preview + save, device create/duplicate toast/activate/block/unblock/no-credit toast, recharge, reseller add/send/take/delete, logs tabs, mobile layout all work. One crash bug: empty reseller name kills the whole app.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/launcher/devices/{id}/keep_unlocked", "issue": "Only overrides the 'overdue Gestão client' rule. A device whose expires_at has passed stays 'expired', but the UI shows 'Liberar mesmo vencido' for every expired device, so the button does nothing for date-expired ones. Either show it only when the device is late because of Gestão, or make keep_unlocked also cover date expiry."},
+      {"endpoint": "POST /api/launcher/credits", "issue": "qty=0 is accepted and logs a '+0 crédito(s)' Recarga. The UI sends 0 when the qty field is empty. It should return 400 like the resellers route does."},
+      {"endpoint": "POST /api/launcher/devices/{id}/activate", "issue": "Uses a credit even when the device will stay 'expired' because its linked Gestão client is overdue. Consider a warning, or setting keep_unlocked."},
+      {"endpoint": "POST /api/launcher/resellers/{id}/credits", "issue": "The transfer takes two separate updates, with no transaction or rollback. Also, any approved user (not only admin) can move wallet credits to resellers and activate devices. Confirm this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ResellersSection add reseller", "issue": "Clicking + with an empty name gets a 422 back, and detail is an array. run() calls toast.error(detail) with the array, which throws 'Objects are not valid as a React child' and crashes the whole app (runtime error screen). The same unsafe toast.error(e.response?.data?.detail) is in ResellersSection.run, Recharge.go and DevicesSection.act. Fix: use the string form, as in DevicesSection.save, or disable + when name is empty.", "selector": "[data-testid='lb-reseller-add']", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Revendas e créditos", "issues": ["The recharge qty input and the reseller qty inputs stretch to full width. inputCls has w-full, which beats w-24/w-20, so the 'Lançar' button wraps under the input and the reseller rows look stretched."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration35_launcher_box.py", "/app/test_reports/pytest/pytest_iter35.xml"],
+  "action_items": [
+    "Fix the app crash on empty reseller name: make error toasts safe for array (422) detail in ResellersSection.run, Recharge.go and DevicesSection.act",
+    "Make 'Liberar mesmo vencido' consistent with the backend: only show it for Gestão-overdue devices, or let keep_unlocked override date expiry",
+    "Reject qty=0 in POST /launcher/credits, and validate empty qty in the UI",
+    "Fix qty input widths in the Recharge and reseller rows (remove w-full from inputCls for those inputs)"
+  ],
+  "critical_code_review_comments": [
+    "Activating a Gestão-overdue device uses a credit and the device stays expired",
+    "Uploaded launcher files are never deleted when an item or layout is deleted (orphan files)",
+    "The public /device/{code} endpoint is unauthenticated, so device codes can be enumerated (status and expiry are exposed). Acceptable for the TV app, but codes should be hard to guess (MACs are guessable)",
+    "Credit transfers are not atomic (two separate updates)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration35_launcher_box.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "~95% (1 crash bug on empty reseller name)"},
+  "seed_data_creation": "All ZZT* data (items, layouts, devices, resellers) was created and then deleted by id. Wallet restored to annual=1, two_years=0. Gestão receivable b1275404... was temporarily backdated and restored to 2026-12-20. ZZ seed data was not changed. Side effects: lb_logs got test entries, including 2 '+0' Recarga logs from probing qty=0, and orphan uploaded 1x1 PNG files (purpose=launcher).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the tests with ADMIN_TOKEN/MEMBER_TOKEN env vars taken from seed_test_session.py output, plus REACT_APP_BACKEND_URL, and use '-n 0'. The fixture restores the wallet and the receivable automatically. The UI ticket is single-use and the session does not carry over between browser_automation calls, so get a fresh ticket for each call. The 'Recargas feitas' tab showed 3 rows correctly; the 'recharges rows: 0' in the script output was a counting bug in my script."
+}

@@ -11,6 +11,8 @@ export const STATE = {
   blocked: ["Bloqueado", "text-orange-300 border-orange-500/40 bg-orange-500/10"],
   inactive: ["Não ativado", "text-slate-300 border-white/15 bg-white/5"],
 };
+export const errMsg = (e, fallback = "Não foi possível") => (typeof e?.response?.data?.detail === "string" ? e.response.data.detail : fallback);
+export const inputSm = "h-9 rounded-md bg-[#0A0D14] border border-white/[0.08] px-3 text-sm outline-none focus:border-emerald-500/50";
 export const inputCls = "w-full h-9 rounded-md bg-[#0A0D14] border border-white/[0.08] px-3 text-sm outline-none focus:border-emerald-500/50";
 
 // Square image picker that uploads to /launcher/files and returns the file id.
