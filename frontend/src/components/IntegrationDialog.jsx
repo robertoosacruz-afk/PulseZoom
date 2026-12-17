@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 
 // Same fields each panel asks for (Sigma/Uniplay: URL + login, Warez: login, FastPlay: token + secret).
 export const PANEL_FIELDS = {
-  sigma: [["url", "URL do painel", "https://seu-painel-sigma.com"], ["username", "Usuário", "Usuário do painel Sigma"], ["password", "Senha", "Senha do painel Sigma", true],
+  sigma: [["url", "URL do painel", "https://azonixplay.sigma.st"], ["token", "Token da Reseller API (recomendado)", "Token criado em Integrações > Reseller API", true, "Marque os escopos me.read, customers.read e customers.renew. Renova e mostra o saldo."],
+    ["username", "Usuário (opcional)", "Só para bloquear/desbloquear"], ["password", "Senha (opcional)", "Senha do painel Sigma", true],
     ["proxy", "Proxy (opcional)", "http://usuario:senha@host:porta", true, "Só se o painel bloquear o acesso do servidor (aviso de Cloudflare)."]],
   warez: [["token", "API Key", "wz_...", true, "Crie em Integrações no painel Warez (a chave só aparece uma vez)."]],
   uniplay: [["url", "URL da franquia", "https://warpwanted.com"], ["username", "Usuário", "Usuário do painel Uniplay"], ["password", "Senha", "Senha do painel Uniplay", true]],

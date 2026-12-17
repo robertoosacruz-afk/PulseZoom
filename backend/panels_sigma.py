@@ -259,3 +259,45 @@ class Warez:
             return False
         await self.call("PATCH", f"/lines/{c['id']}", json={"status": 1 if active else 0})
         return True
+
+
+class SigmaApi:
+    """Official Sigma Reseller API (Bearer token from the panel's integration page): saldo e renovação."""
+
+    def __init__(self, url: str, token: str):
+        u = url.rstrip("/")
+        self.base = u if "/api/reseller-api/" in u else u + "/api/reseller-api/v1"
+        self.token = token
+
+    async def call(self, method: str, path: str, **kw):
+        try:
+            async with httpx.AsyncClient(timeout=40) as c:
+                r = await c.request(method, self.base + path, headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json"}, **kw)
+            d = r.json() if r.text.strip() else {}
+        except httpx.HTTPError:
+            raise PanelError("Não foi possível falar com o painel Sigma (confira a URL)")
+        except ValueError:
+            raise PanelError("A URL não parece ser de um painel Sigma", r.status_code)
+        if r.status_code >= 400:
+            code = str(d.get("error") or d.get("code") or "")
+            msg = {401: "Token da API Sigma inválido", 404: "Cliente não encontrado no Sigma", 409: "Há mais de um cliente com esse usuário no Sigma",
+                   429: "O Sigma pediu para esperar um pouco"}.get(r.status_code)
+            if r.status_code == 403:
+                msg = {"insufficient_scope": "O token não tem permissão para esta ação (marque o escopo no painel)", "ip_not_allowed": "O token está limitado a outro IP",
+                       "panel_expired": "A assinatura do painel Sigma venceu"}.get(code, "O Sigma negou o acesso a esta ação")
+            raise PanelError(msg or str(d.get("message") or f"O Sigma respondeu com erro {r.status_code}"), r.status_code)
+        return d.get("data", d) if isinstance(d, dict) else d
+
+    async def credits(self):
+        return (await self.call("GET", "/me")).get("creditsBalance")
+
+    async def find(self, username: str) -> dict:
+        from urllib.parse import quote
+        return await self.call("GET", f"/customers/by-username/{quote(username, safe='')}")
+
+    async def renew(self, username: str) -> dict:
+        c = await self.find(username)
+        return await self.call("POST", f"/customers/{c['id']}/renew", json={})
+
+    async def set_active(self, username: str, active: bool) -> bool:
+        raise PanelError("A API oficial do Sigma não tem bloquear/desbloquear. Para isso, preencha também usuário e senha do painel na integração.")

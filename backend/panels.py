@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from core import db, new_id, now_iso
-from panels_sigma import FastPlay, PanelError, Sigma, Warez
+from panels_sigma import FastPlay, PanelError, Sigma, SigmaApi, Warez
 
 log = logging.getLogger("panels")
 KINDS = {"sigma": "Sigma", "warez": "Warez", "uniplay": "Uniplay", "fastplay": "FastPlay"}
@@ -51,9 +51,16 @@ def _client(d: dict):
     return Sigma(d.get("url", ""), d.get("username", ""), d.get("password", ""), d.get("session"), d.get("proxy"))
 
 
-async def _run(integ: dict, fn):
+def _sigma_for(d: dict, action: str):
+    """Sigma with Reseller API token: token for saldo/renovar; block/unblock need the panel login (if filled)."""
+    if d.get("token") and (action in ("check", "renew") or not d.get("password")):
+        return SigmaApi(d.get("url", ""), d["token"])
+    return _client(d)
+
+
+async def _run(integ: dict, fn, action: str = ""):
     """Runs an action on the panel and keeps its login session for next time."""
-    c = _client(integ)
+    c = _sigma_for(integ, action) if integ["kind"] == "sigma" else _client(integ)
     try:
         return await fn(c)
     finally:
@@ -63,7 +70,7 @@ async def _run(integ: dict, fn):
 
 async def check(integ: dict) -> dict:
     try:
-        credits = await _run(integ, lambda c: c.credits())
+        credits = await _run(integ, lambda c: c.credits(), "check")
         st = {"ok": True, "credits": credits, "at": now_iso(), "error": ""}
     except PanelError as e:
         st = {"ok": False, "credits": None, "at": now_iso(), "error": str(e)}
@@ -90,11 +97,11 @@ async def client_action(c: dict, action: str) -> str:
     try:
         if action == "renew":
             months = max(1, round((((c.get("plan") or {}).get("period_days")) or 30) / 30))
-            res = await _run(integ, lambda p: p.renew(user) if isinstance(p, Sigma) else p.renew(user, months))
+            res = await _run(integ, lambda p: p.renew(user) if isinstance(p, (Sigma, SigmaApi)) else p.renew(user, months), "renew")
             exp = (res or {}).get("expires_at") or (res or {}).get("expires_at_tz") or ""
             msg = f"Renovado no {integ['name']}" + (f" até {exp[:10].split('-')[2]}/{exp[5:7]}/{exp[:4]}" if len(exp) >= 10 and exp[4] == "-" else "")
         else:
-            changed = await _run(integ, lambda p: p.set_active(user, action == "unblock"))
+            changed = await _run(integ, lambda p: p.set_active(user, action == "unblock"), action)
             msg = f"{'Desbloqueado' if action == 'unblock' else 'Bloqueado'} no {integ['name']}" + ("" if changed else " (já estava assim)")
         patch = {"block": {"panel.blocked_by_us": True}, "unblock": {"panel.blocked_by_us": False, "panel.keep_unlocked": True},
                  "renew": {}}[action]
@@ -127,7 +134,8 @@ async def on_paid(cid: str) -> None:
 async def block_overdue() -> int:
     """Cron: bloqueia no painel quem tem mensalidade vencida (a não ser que tenha sido liberado mesmo vencido)."""
     from gestao import today
-    ids = [i["_id"] async for i in db.panel_integrations.find({"block_late": True, "enabled": {"$ne": False}, "kind": {"$in": list(LIVE)}}, {"_id": 1})]
+    ids = [i["_id"] async for i in db.panel_integrations.find({"block_late": True, "enabled": {"$ne": False}, "kind": {"$in": list(LIVE)}}, {"_id": 1, "kind": 1, "password": 1})
+           if i["kind"] != "sigma" or i.get("password")]  # Sigma só bloqueia com usuário e senha do painel
     if not ids:
         return 0
     late = {r["plan_client_id"] async for r in db.gestao_receivables.find(
@@ -153,7 +161,7 @@ def router(approved_user) -> APIRouter:
         return d
 
     def _validate(b: IntegrationIn) -> None:
-        need = {"sigma": ("url", "username"), "uniplay": ("url", "username"), "warez": ("token",), "fastplay": ("token",)}[b.kind]
+        need = {"sigma": ("url",), "uniplay": ("url", "username"), "warez": ("token",), "fastplay": ("token",)}[b.kind]
         if any(not getattr(b, f).strip() for f in need):
             raise HTTPException(400, "Preencha todos os campos da integração")
         if b.url and not b.url.strip().startswith(("http://", "https://")):
@@ -173,8 +181,10 @@ def router(approved_user) -> APIRouter:
     @r.post("/integrations")
     async def create_integration(body: IntegrationIn):
         _validate(body)
-        if body.kind in ("sigma", "uniplay") and not body.password:
+        if body.kind == "uniplay" and not body.password:
             raise HTTPException(400, "Informe a senha do painel")
+        if body.kind == "sigma" and not body.token and not (body.username and body.password):
+            raise HTTPException(400, "Informe o Token da API Sigma (ou usuário e senha do painel)")
         if body.kind == "fastplay" and not body.secret:
             raise HTTPException(400, "Informe o Secret do painel")
         d = {"_id": new_id(), **body.model_dump(), "url": body.url.strip().rstrip("/"), "created_at": now_iso()}
