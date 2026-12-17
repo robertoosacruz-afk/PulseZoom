@@ -161,3 +161,55 @@ class Sigma:
             return False
         await self.call("PUT", f"/api/customers/{c['id']}/toggle-status", json={})
         return True
+
+
+class FastPlay:
+    """FastPlay / Painel Cliente API v2: every call is POST {base}/{route}/{token} with the secret in the JSON body."""
+    BASE = "https://api.painelcliente.com"
+
+    def __init__(self, token: str, secret: str):
+        self.token, self.secret = token, secret
+
+    async def call(self, route: str, **body) -> dict:
+        try:
+            async with httpx.AsyncClient(timeout=40) as c:
+                r = await c.post(f"{self.BASE}/{route}/{self.token}", json={"secret": self.secret, **body}, headers={"Accept": "application/json"})
+            d = r.json()
+        except httpx.HTTPError:
+            raise PanelError("Não foi possível falar com o painel FastPlay")
+        except ValueError:
+            raise PanelError("O painel FastPlay respondeu algo inesperado", r.status_code)
+        if r.status_code == 429:
+            raise PanelError("O painel pede 1 minuto entre renovações do mesmo cliente", 429)
+        if not d.get("result"):
+            msg = d.get("mens") or d.get("message") or "O painel FastPlay recusou o pedido"
+            raise PanelError(msg, 401 if "inválido" in msg.lower() and "token" in msg.lower() else r.status_code)
+        return d.get("data") if d.get("data") is not None else {}
+
+    @staticmethod
+    def _pick(d, words):
+        """First number under a key containing one of the words (the API doesn't publish its response fields)."""
+        if isinstance(d, dict):
+            for k, v in d.items():
+                if any(w in k.lower() for w in words) and isinstance(v, (int, float, str)) and str(v).replace(".", "", 1).isdigit():
+                    return float(v) if "." in str(v) else int(v)
+            for v in d.values():
+                found = FastPlay._pick(v, words)
+                if found is not None:
+                    return found
+        return None
+
+    async def credits(self):
+        return self._pick(await self.call("profile"), ("credit", "credito", "saldo", "balance"))
+
+    async def renew(self, username: str, months: int = 1) -> dict:
+        d = await self.call("renew_client", username=username, month=max(1, months))
+        exp = self._pick(d, ("exp",))
+        if isinstance(exp, int) and exp > 10**9:
+            from datetime import datetime, timezone
+            return {"expires_at": datetime.fromtimestamp(exp, timezone.utc).strftime("%Y-%m-%d")}
+        return {}
+
+    async def set_active(self, username: str, active: bool) -> bool:
+        await self.call("block_client", username=username, status=not active)  # status true = bloqueado
+        return True

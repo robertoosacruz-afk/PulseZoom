@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from core import db, new_id, now_iso
-from panels_sigma import PanelError, Sigma
+from panels_sigma import FastPlay, PanelError, Sigma
 
 log = logging.getLogger("panels")
 KINDS = {"sigma": "Sigma", "warez": "Warez", "uniplay": "Uniplay", "fastplay": "FastPlay"}
-LIVE = {"sigma"}  # panels with an automatic connection today
+LIVE = {"sigma", "fastplay"}  # panels with an automatic connection today
 SECRET = ("password", "secret", "session", "proxy")
 
 
@@ -40,6 +40,8 @@ def _out(d: dict) -> dict:
 def _client(d: dict):
     if d["kind"] not in LIVE:
         raise PanelError(f"A conexão automática com o painel {KINDS[d['kind']]} ainda não está disponível")
+    if d["kind"] == "fastplay":
+        return FastPlay(d.get("token", ""), d.get("secret", ""))
     return Sigma(d.get("url", ""), d.get("username", ""), d.get("password", ""), d.get("session"), d.get("proxy"))
 
 
@@ -49,7 +51,7 @@ async def _run(integ: dict, fn):
     try:
         return await fn(c)
     finally:
-        if c.token and c.token != integ.get("session"):
+        if isinstance(c, Sigma) and c.token and c.token != integ.get("session"):
             await db.panel_integrations.update_one({"_id": integ["_id"]}, {"$set": {"session": c.token}})
 
 
@@ -79,7 +81,8 @@ async def client_action(c: dict, action: str) -> str:
     label = {"renew": "Renovar", "block": "Bloquear", "unblock": "Desbloquear"}[action]
     try:
         if action == "renew":
-            res = await _run(integ, lambda p: p.renew(user))
+            months = max(1, round((((c.get("plan") or {}).get("period_days")) or 30) / 30))
+            res = await _run(integ, lambda p: p.renew(user, months) if isinstance(p, FastPlay) else p.renew(user))
             exp = (res or {}).get("expires_at") or (res or {}).get("expires_at_tz") or ""
             msg = f"Renovado no {integ['name']}" + (f" até {exp[:10].split('-')[2]}/{exp[5:7]}/{exp[:4]}" if len(exp) >= 10 and exp[4] == "-" else "")
         else:
@@ -163,6 +166,8 @@ def router(approved_user) -> APIRouter:
         _validate(body)
         if body.kind in ("sigma", "uniplay", "warez") and not body.password:
             raise HTTPException(400, "Informe a senha do painel")
+        if body.kind == "fastplay" and not body.secret:
+            raise HTTPException(400, "Informe o Secret do painel")
         d = {"_id": new_id(), **body.model_dump(), "url": body.url.strip().rstrip("/"), "created_at": now_iso()}
         await db.panel_integrations.insert_one(d)
         if body.kind in LIVE:
@@ -177,7 +182,7 @@ def router(approved_user) -> APIRouter:
         for k in ("password", "secret", "token", "proxy"):
             if not patch[k]:
                 patch.pop(k)  # blank = keep the saved value
-        changed_login = any(patch.get(k, old.get(k)) != old.get(k) for k in ("url", "username", "password", "proxy"))
+        changed_login = any(patch.get(k, old.get(k)) != old.get(k) for k in ("url", "username", "password", "proxy", "token", "secret"))
         await db.panel_integrations.update_one({"_id": iid}, {"$set": patch, **({"$unset": {"session": ""}} if changed_login else {})})
         d = await get(iid)
         if d["kind"] in LIVE and changed_login:
