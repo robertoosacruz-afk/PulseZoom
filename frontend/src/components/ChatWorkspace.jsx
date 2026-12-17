@@ -47,11 +47,14 @@ const DOC_ACCEPT = "application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
+const PAGE = 150;
 const STATUS_LABELS = { open: "Aberto", in_progress: "Em Atendimento", pending: "Pendências", resolved: "Resolvido" };
 
 export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen }) {
   const [conv, setConv] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [text, setText] = useState("");
   const [kind, setKind] = useState("message"); // "message" | "note"
   const [team, setTeam] = useState([]);
@@ -89,10 +92,26 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     if (!conversationId) return;
     const [c, m] = await Promise.all([
       api.get(`/conversations/${conversationId}`),
-      api.get(`/conversations/${conversationId}/messages`),
+      api.get(`/conversations/${conversationId}/messages`, { params: { limit: PAGE } }),
     ]);
     setConv(c.data);
-    setMessages(m.data);
+    setMessages((prev) => {  // keep older pages already loaded above the newest one
+      const first = m.data[0];
+      const older = first && prev[0]?.conversation_id === conversationId ? prev.filter((x) => x.created_at < first.created_at) : [];
+      if (!older.length) setHasOlder(m.data.length >= PAGE);
+      return [...older, ...m.data];
+    });
+  };
+  const loadOlder = async () => {
+    const el = scrollRef.current;
+    setLoadingOlder(true);
+    try {
+      const r = await api.get(`/conversations/${conversationId}/messages`, { params: { limit: PAGE, before: messages[0].created_at } });
+      keepScroll.current = el ? el.scrollHeight - el.scrollTop : null;
+      setHasOlder(r.data.length >= PAGE);
+      setMessages((prev) => [...r.data, ...prev]);
+    } catch { toast.error("Não foi possível carregar as mensagens anteriores"); }
+    finally { setLoadingOlder(false); }
   };
   useEffect(() => {
     setContact(null);
@@ -116,13 +135,16 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
     api.get("/quick-replies").then((r) => setQuick(r.data));
   }, []);
   const scrolledConv = useRef(null);
-  const prevLen = useRef(0);
+  const lastId = useRef(null);
+  const keepScroll = useRef(null);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !messages.length || messages[0].conversation_id !== conversationId) return;
-    if (scrolledConv.current !== conversationId) { el.scrollTop = el.scrollHeight; scrolledConv.current = conversationId; }
-    else if (messages.length > prevLen.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    prevLen.current = messages.length;
+    const last = messages[messages.length - 1].id;
+    if (keepScroll.current !== null) { el.scrollTop = el.scrollHeight - keepScroll.current; keepScroll.current = null; }
+    else if (scrolledConv.current !== conversationId) { el.scrollTop = el.scrollHeight; scrolledConv.current = conversationId; }
+    else if (last !== lastId.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    lastId.current = last;
   }, [messages, conversationId]);
   // media that finishes loading after the first paint must not leave the chat above the last message
   const onMediaLoad = () => {
@@ -437,6 +459,14 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
 
       {/* Messages */}
       <div ref={scrollRef} onLoadCapture={onMediaLoad} data-testid="messages-scroll" className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-8 py-6 space-y-3">
+        {hasOlder && (
+          <div className="flex justify-center">
+            <button type="button" data-testid="load-older-messages-btn" onClick={loadOlder} disabled={loadingOlder}
+              className="text-xs px-3 py-1.5 rounded-full border border-white/[0.08] bg-[#111622] text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40 transition-colors inline-flex items-center gap-1.5">
+              {loadingOlder && <Loader2 className="h-3 w-3 animate-spin" />} Carregar mensagens anteriores
+            </button>
+          </div>
+        )}
         <AnimatePresence initial={false}>
           {messages.map((m, i) => (
             <motion.div key={m.id} id={`msg-${m.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}

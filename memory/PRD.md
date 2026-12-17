@@ -713,3 +713,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 ## 2026-12 — Bloqueio de número completo + banner em massa por grupo
 - Número bloqueado: mensagens recebidas são descartadas (não entram no chat) e ligações são recusadas em silêncio; bloqueios feitos com WhatsApp offline são reaplicados ao reconectar (_resync_blocklist).
 - Banners > Enviar em massa: escolha de grupos (Vencidos, Vencem hoje, Vão vencer 7 dias) com contagem; mesmas variáveis das cobranças ({nome},{valor},{vencimento},{plano},{servidor},{pix},{empresa}); números bloqueados ficam de fora.
+
+## 2026-12 — Inbox: Novos clientes + grupos rápidos
+- Filtro "Novos clientes" (status=new): conversas criadas hoje (Brasília), com contador; ao lado esquerdo de Resolvido.
+- Abertura de chats/grupos paginada: GET /conversations/{id}/messages?limit=150&before=<created_at>; botão "Carregar mensagens anteriores" mantendo a posição. RCA produção: grupos com 9k+ mensagens carregavam 3.000 por abertura e a cada evento.

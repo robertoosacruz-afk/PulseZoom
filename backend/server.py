@@ -20,7 +20,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Literal
 
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query
 from fastapi.responses import StreamingResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -821,9 +821,11 @@ async def get_conversation(conv_id: str, user=Depends(approved_user)):
 
 
 @api.get("/conversations/{conv_id}/messages")
-async def get_messages(conv_id: str, user=Depends(approved_user)):
+async def get_messages(conv_id: str, limit: int = Query(150, ge=1, le=1000), before: Optional[str] = None, user=Depends(approved_user)):
+    """Newest `limit` messages (older pages with `before` = oldest created_at already shown)."""
     await get_conv_or_404(conv_id)
-    docs = await db.messages.find({"conversation_id": conv_id}).sort("created_at", -1).to_list(3000)
+    q = {"conversation_id": conv_id, **({"created_at": {"$lt": before}} if before else {})}
+    docs = await db.messages.find(q).sort("created_at", -1).to_list(limit)
     return [msg_out(d) for d in reversed(docs)]
 
 
