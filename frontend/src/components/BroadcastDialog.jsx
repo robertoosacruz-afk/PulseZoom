@@ -12,10 +12,13 @@ import { toast } from "sonner";
 const fmt = (d) => d.split("-").reverse().join("/");
 const minutes = (s) => (s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`);
 
-// Sends a banner to every customer that is late or due within 7 days, one by one 5-10 s apart.
-const TAGS = [["{primeiro_nome}", "Primeiro nome"], ["{nome}", "Nome completo"], ["{vencimento}", "Vencimento"]];
-const fill = (t, c) => t.replaceAll("{primeiro_nome}", (c.name || "").trim().split(/\s+/)[0] || "")
-  .replaceAll("{nome}", (c.name || "").trim()).replaceAll("{vencimento}", fmt(c.date));
+// Sends a banner to the chosen groups (vencidos / vencem hoje / vão vencer), one by one 5-10 s apart.
+const TAGS = [["{nome}", "Nome"], ["{valor}", "Valor"], ["{vencimento}", "Vencimento"], ["{plano}", "Plano"], ["{servidor}", "Servidor"], ["{pix}", "Pix"], ["{empresa}", "Empresa"]];
+const GROUPS = [["late", "Vencidos", "text-rose-300 border-rose-500/40 bg-rose-500/10"], ["today", "Vencem hoje", "text-amber-300 border-amber-500/40 bg-amber-500/10"],
+  ["soon", "Vão vencer (7 dias)", "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"]];
+const key = (raw) => raw.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_-]/g, "");
+const fill = (t, c) => t.replace(/\{([^{}\n]{1,40})\}/g, (m, k) => c.tags?.[key(k)] ?? m);
+const LABEL = { late: "Vencido", today: "Vence hoje", soon: "Vence" };
 
 export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   const [audience, setAudience] = useState(null);
@@ -23,6 +26,8 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   const [sending, setSending] = useState(false);
   const [editFile, setEditFile] = useState(null);
   const [custom, setCustom] = useState(null);
+  const [groups, setGroups] = useState(["late", "today", "soon"]);
+  const toggle = (g) => setGroups((x) => (x.includes(g) ? (x.length > 1 ? x.filter((y) => y !== g) : x) : [...x, g]));
   const openEditor = async () => {
     try { setEditFile(custom?.file || await fetchMediaFile(banner.image.file_id, banner.image.filename, banner.image.content_type)); }
     catch { toast.error("Não foi possível abrir a imagem"); }
@@ -31,8 +36,8 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
 
   useEffect(() => {
     if (!open) { setAudience(null); setCaption(""); setCustom(null); return; }
-    api.get("/banners/audience").then((r) => setAudience(r.data)).catch(() => setAudience({ count: 0, items: [] }));
-  }, [open]);
+    api.get("/banners/audience", { params: { groups: groups.join(",") } }).then((r) => setAudience(r.data)).catch(() => setAudience({ count: 0, items: [] }));
+  }, [open, groups.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async () => {
     setSending(true);
@@ -44,7 +49,7 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
         if (fields.file) form.append("file", fields.file); else form.append("upload_id", fields.upload_id);
         image_file_id = (await api.post("/banners/images", form)).data.file_id;
       }
-      const r = await api.post(`/banners/${banner.id}/broadcast`, { caption, image_file_id });
+      const r = await api.post(`/banners/${banner.id}/broadcast`, { caption, image_file_id, groups });
       toast.success(`${r.data.queued} envio(s) na fila · termina em cerca de ${minutes(r.data.eta_seconds)}`);
       onOpenChange(false);
       onStarted?.();
@@ -60,8 +65,16 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
       <DialogContent data-testid="broadcast-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-md">
         <DialogHeader>
           <DialogTitle>Enviar em massa</DialogTitle>
-          <DialogDescription className="text-slate-400">Clientes atrasados ou que vencem nos próximos 7 dias. Um por vez, com 5 a 10 segundos entre cada envio.</DialogDescription>
+          <DialogDescription className="text-slate-400">Escolha para quem enviar. Um por vez, com 5 a 10 segundos entre cada envio.</DialogDescription>
         </DialogHeader>
+        <div data-testid="broadcast-groups" className="flex flex-wrap gap-1.5">
+          {GROUPS.map(([g, label, on]) => (
+            <button key={g} type="button" data-testid={`broadcast-group-${g}`} aria-pressed={groups.includes(g)} onClick={() => toggle(g)}
+              className={`px-3 py-1 rounded-full text-xs border transition-colors ${groups.includes(g) ? on : "border-white/[0.08] text-slate-500 hover:text-slate-300"}`}>
+              {label} <span data-testid={`broadcast-group-count-${g}`} className="ml-1 opacity-80">{audience?.counts?.[g] ?? "…"}</span>
+            </button>
+          ))}
+        </div>
         {!audience ? <Loader2 className="h-5 w-5 animate-spin text-emerald-400 mx-auto" /> : (
           <>
             <p data-testid="broadcast-count" className="text-sm"><span className="text-2xl font-semibold text-emerald-300 mr-1.5">{audience.count}</span>cliente(s) vão receber</p>
@@ -69,8 +82,8 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
               {audience.items.map((c) => (
                 <div key={c.id} data-testid={`broadcast-target-${c.id}`} className="flex items-center justify-between px-3 py-1.5 text-xs">
                   <span className="truncate">{c.name}</span>
-                  <span className={c.status === "late" ? "text-rose-400" : c.status === "rescheduled" ? "text-amber-300" : "text-emerald-300"}>
-                    {c.status === "late" ? "Atrasado" : "Vence"} {fmt(c.date)}
+                  <span className={c.group === "late" ? "text-rose-400" : c.group === "today" ? "text-amber-300" : "text-emerald-300"}>
+                    {LABEL[c.group]}{c.group === "today" ? "" : ` ${fmt(c.date)}`}
                   </span>
                 </div>
               ))}
@@ -86,10 +99,10 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
           {custom && <Button data-testid="broadcast-edit-reset" type="button" variant="ghost" size="sm" onClick={() => setCustom(null)} className="text-xs text-slate-400"><X className="h-3.5 w-3.5 mr-1" /> Usar original</Button>}
         </div>
         <Textarea data-testid="broadcast-caption-input" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={1000} rows={3}
-          placeholder="Ex.: Olá {primeiro_nome}, sua mensalidade vence em {vencimento}." className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
+          placeholder="Ex.: Olá, {nome}! Seu plano {plano} de {valor} vence em {vencimento}. Pix: {pix}" className="resize-none bg-[#111622] border-white/[0.08] text-sm" />
         <div className="flex flex-wrap gap-1.5 -mt-1">
           {TAGS.map(([tag, label]) => (
-            <button key={tag} type="button" data-testid={`broadcast-tag-${tag.slice(1, -1)}`} onClick={() => setCaption((c) => `${c}${c && !c.endsWith(" ") ? " " : ""}${tag}`)}
+            <button key={tag} type="button" data-testid={`broadcast-tag-${tag.slice(1, -1)}`} onClick={() => setCaption((c) => `${c}${c && !/\s$/.test(c) ? " " : ""}${tag}`)}
               className="px-2 py-0.5 rounded-full text-[11px] border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 transition-colors">+ {label}</button>
           ))}
         </div>

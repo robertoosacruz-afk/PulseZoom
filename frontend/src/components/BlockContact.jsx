@@ -26,7 +26,7 @@ export function BlockMenuItem({ conv, onDone }) {
       <Confirm open={ask} onOpenChange={setAsk} confirmLabel={blocked ? "Desbloquear" : "Bloquear"} onConfirm={run}
         title={blocked ? `Desbloquear ${conv.customer_name}?` : `Bloquear ${conv.customer_name}?`}
         description={blocked ? "O número volta a poder falar com você e a receber mensagens, cobranças e lembretes."
-          : "O número é bloqueado no seu WhatsApp: ele não consegue mais te mandar mensagens e o sistema não envia nada para ele (nem cobranças ou lembretes). Dá para desbloquear depois."} />
+          : "O número é bloqueado no seu WhatsApp: ele não consegue mais te mandar mensagens nem ligar, e o sistema não envia nada para ele (nem cobranças ou lembretes). Dá para desbloquear depois."} />
     </>
   );
 }
@@ -36,8 +36,8 @@ export function BlockedBanner({ conv }) {
   return (
     <div data-testid="chat-blocked-banner" className="px-4 py-2 border-b border-rose-500/20 bg-rose-500/10 text-xs text-rose-200 flex items-center gap-2">
       <Ban className="h-3.5 w-3.5 shrink-0" />
-      <p className="flex-1">Número bloqueado{conv.wa_blocked_by ? ` por ${conv.wa_blocked_by}` : ""}. Nada é enviado para ele. Para desbloquear, use o menu ⋮ da conversa.
-        {conv.wa_block_synced === false && " (O WhatsApp estava desconectado: bloqueie também pelo celular.)"}</p>
+      <p className="flex-1">Número bloqueado{conv.wa_blocked_by ? ` por ${conv.wa_blocked_by}` : ""}. Ele não consegue mais falar com você (mensagens e ligações são barradas) e nada é enviado para ele. Para desbloquear, use o menu ⋮ da conversa.
+        {conv.wa_block_synced === false && " (O WhatsApp estava desconectado: o bloqueio será aplicado assim que ele reconectar.)"}</p>
     </div>
   );
 }

@@ -358,6 +358,17 @@ class WhatsAppBridge:
         await db.conversations.update_one({"_id": cmd.get("conversation_id")}, {"$set": {"wa_block_synced": ok}})
         await notify(cmd.get("conversation_id"))
 
+    @staticmethod
+    async def _blocked(jid: str, alt_jid: str | None, phone: str | None) -> bool:
+        pk = phone_key(phone or "")
+        ors = [{"customer_jid": j} for j in (jid, alt_jid) if j] + ([{"phone_key": pk}] if pk else [])
+        return bool(ors) and bool(await db.conversations.find_one({"wa_blocked": True, "is_group": {"$ne": True}, "$or": ors}, {"_id": 1}))
+
+    async def _resync_blocklist(self) -> None:
+        """Blocks that could not reach WhatsApp (offline at the time) are applied once it connects."""
+        async for conv in db.conversations.find({"wa_blocked": True, "wa_block_synced": {"$ne": True}, "customer_jid": {"$nin": [None, ""]}}, {"customer_jid": 1}):
+            await self._block({"jid": conv["customer_jid"], "block": True, "conversation_id": conv["_id"]})
+
     async def _import_contacts(self, job_id: str) -> None:
         """Runs on the owner replica (the only one with a live client); progress lives in db.import_jobs."""
 
@@ -627,6 +638,7 @@ class WhatsAppBridge:
         await set_state(**fields)
         log.info("WhatsApp connected")
         asyncio.create_task(self.backup_session(force=True))
+        asyncio.create_task(self._resync_blocklist())
 
     async def _on_logged_out(self, _c, _ev) -> None:
         log.info("WhatsApp logged out from phone")
@@ -725,6 +737,8 @@ class WhatsAppBridge:
             if not text and not attachment:
                 return
             msg = await self._inbound_from(c, ev, text, attachment, contact)
+            if not msg.from_me and not msg.is_group and await self._blocked(msg.jid, msg.alt_jid, msg.phone):
+                return  # blocked customer: the message never reaches the chat
             conv_id, auto_reply = await ingest_customer_message(msg)
             if conv_id and not msg.is_group:
                 asyncio.create_task(self.refresh_avatar(conv_id))
@@ -812,6 +826,12 @@ class WhatsAppBridge:
         block = settings["calls"].get("block")
         meta = ev.basicCallMeta
         caller = getattr(meta, "from")
+        if await self._blocked(jid_str(caller), None, await self._caller_phone(c, meta)):
+            try:
+                await c.reject_call(caller, meta.callID)
+            except Exception as e:
+                log.warning("reject_call failed: %s", e)
+            return
         if block:
             try:
                 await c.reject_call(caller, meta.callID)

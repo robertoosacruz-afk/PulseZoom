@@ -55,12 +55,12 @@ from gestao_docs import build_pdf, due_by_client, get_gsettings, kind_of, remind
 from realtime import notify, fanout_loop, subscribers, event_out, STREAM_SECONDS
 from automation import Inbound, get_settings, save_settings, ingest_customer_message, store_system_message, ATTACHMENT_LABELS
 from storage import attachment_out, drop_file, init_storage, open_stream, save_file, MAX_FILE_BYTES
-from billing import DUE_FILTERS, attach_billing, due_buckets, due_soon_or_late, router as billing_router
+from billing import DUE_FILTERS, attach_billing, due_buckets, router as billing_router
 from uploads import UploadInit, chunk_target, finish_upload, put_chunk, release_upload, start_upload, take_upload
 from lessons import LessonIn, create_lesson, router as lessons_router
 from stickers import MAX_PER_BATCH, add_stickers, router as stickers_router
 from banners import banner_out, create_banner, get_banner, router as banners_router
-from broadcasts import personalize, router as broadcasts_router, spacing, start_broadcast
+from broadcasts import router as broadcasts_router, spacing, start_broadcast
 from io import BytesIO
 from PIL import Image
 from outbox import enqueue_text, enqueue_file, enqueue_contact, enqueue_command, enqueue_action
@@ -1368,39 +1368,67 @@ async def banner_send(banner_id: str, body: BannerSend, user=Depends(approved_us
     return {"sent": sent}
 
 
+BANNER_GROUPS = ("late", "today", "soon")
+
+
 class BroadcastBody(BaseModel):
     caption: str = Field(default="", max_length=1000)
     image_file_id: Optional[str] = None
+    groups: list[Literal["late", "today", "soon"]] = Field(default_factory=lambda: list(BANNER_GROUPS), min_length=1)
 
 
-async def _due_audience() -> list[dict]:
-    """Customer chats that are late or due within 7 days."""
-    convs = await db.conversations.find(scoped({"is_group": {"$ne": True}, "customer_jid": {"$nin": [None, ""]}})).to_list(20000)
-    return [c for c in await attach_billing(convs) if due_soon_or_late(c["billing"])]
+def _due_group(view: dict) -> str | None:
+    """late = vencido, today = vence hoje, soon = vence nos próximos 7 dias."""
+    if view["status"] == "late":
+        return "late"
+    days = (gestao.date.fromisoformat(view["shown_date"]) - gestao.date.fromisoformat(gestao.today())).days
+    return "today" if days == 0 else "soon" if 0 < days <= 7 else None
+
+
+async def _due_audience(groups=BANNER_GROUPS) -> list[dict]:
+    """Customer chats in the chosen groups, one per phone, each with the same tags as the Gestão charges."""
+    convs = await db.conversations.find(scoped({"is_group": {"$ne": True}, "customer_jid": {"$nin": [None, ""]}, "wa_blocked": {"$ne": True}})).to_list(20000)
+    out, seen = [], set()
+    for c in await attach_billing(convs):
+        g = c["billing"] and _due_group(c["billing"])
+        key = c.get("phone_key") or c["customer_jid"]
+        if g in groups and key not in seen:
+            seen.add(key)
+            out.append({**c, "due_group": g})
+    gids = [c["billing"]["gestao_client_id"] for c in out if c["billing"].get("gestao_client_id")]
+    clients = {g["_id"]: g for g in await db.gestao_clients.find({"_id": {"$in": gids}}).to_list(20000)}
+    charges = {r["plan_client_id"]: r["amount_cents"] for r in await db.gestao_receivables.find(
+        {"plan_client_id": {"$in": gids}, "status": "open"}, {"plan_client_id": 1, "amount_cents": 1}).sort("due_date", -1).to_list(20000)}
+    company = _company()
+    for c in out:
+        g = clients.get(c["billing"].get("gestao_client_id")) or {}
+        plan = g.get("plan") or {}
+        name = (g.get("name") or c.get("customer_name") or "").strip()
+        c["tags"] = {"nome": name.split()[0] if name else "", "primeironome": name.split()[0] if name else "", "nomecompleto": name,
+                     "valor": gestao_docs.brl(_amount(g, charges) or 0) if g else "", "vencimento": gestao_docs.br_date(c["billing"]["shown_date"]),
+                     "plano": plan.get("plan") or "", "servidor": plan.get("server") or "", "pix": plan.get("pix") or "", "empresa": company}
+    return out
 
 
 @api.get("/banners/audience")
-async def banner_audience(user=Depends(approved_user)):
-    convs = await _due_audience()
-    return {"count": len(convs), "items": [{"id": c["_id"], "name": c.get("customer_name"), "status": c["billing"]["status"],
-                                            "date": c["billing"]["shown_date"]} for c in convs]}
+async def banner_audience(groups: str = "late,today,soon", user=Depends(approved_user)):
+    chosen = tuple(g for g in groups.split(",") if g in BANNER_GROUPS)
+    convs = await _due_audience(BANNER_GROUPS)
+    counts = {g: sum(1 for c in convs if c["due_group"] == g) for g in BANNER_GROUPS}
+    items = [{"id": c["_id"], "name": c.get("customer_name"), "status": c["billing"]["status"], "group": c["due_group"],
+              "date": c["billing"]["shown_date"], "tags": c["tags"]} for c in convs if c["due_group"] in chosen]
+    return {"count": len(items), "counts": counts, "items": items}
 
 
 @api.post("/banners/{banner_id}/broadcast")
 async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(approved_user)):
-    """Queues the banner to every late / due-soon customer, one at a time 5-10 s apart."""
+    """Queues the banner to the chosen groups (vencidos / vencem hoje / vão vencer), one at a time 5-10 s apart."""
     b = await get_banner(banner_id)
     if not await wa_paired():
         raise HTTPException(400, "Conecte o WhatsApp antes de enviar em massa")
-    convs = await _due_audience()
-    if not convs:
-        raise HTTPException(400, "Nenhum cliente vencido ou com vencimento nos próximos 7 dias")
-    at, seen, targets = datetime.now(timezone.utc), set(), []
-    for conv in convs:
-        key = conv.get("phone_key") or conv["customer_jid"]
-        if key not in seen:
-            seen.add(key)
-            targets.append(conv)
+    targets = await _due_audience(tuple(body.groups))
+    if not targets:
+        raise HTTPException(400, "Nenhum cliente nos grupos escolhidos")
     image = b["image"]
     if body.image_file_id:
         rec = await db.files.find_one({"_id": body.image_file_id, "uploaded_by": str(user["_id"]), "is_deleted": False})
@@ -1408,8 +1436,9 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
             raise HTTPException(404, "Imagem editada não encontrada")
         image = attachment_out(rec)
     bc = await start_broadcast(b, len(targets), body.caption.strip(), user)
+    at = datetime.now(timezone.utc)
     for conv in targets:
-        await _deliver_file(conv, user, personalize(bc["caption"], conv), image, {"broadcast": True},
+        await _deliver_file(conv, user, gestao_docs.fill_tags(bc["caption"], conv["tags"]), image, {"broadcast": True},
                             {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
         at += spacing()
     return {"queued": len(targets), "broadcast_id": bc["_id"], "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}

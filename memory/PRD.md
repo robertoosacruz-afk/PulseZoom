@@ -709,3 +709,7 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 ## 2026-12 — Revenda: tela de pagamento ao suspender + aviso 3 dias antes
 - DebtBlocked.jsx: revenda suspensa vê valor, mês, empresas × tarifa e botão Pagar (Mercado Pago); empresas dos clientes veem "Acesso pausado pela revenda".
 - saas.warn_before_suspension (cron 15 min, 1x por fatura via warned_at): WhatsApp para a revenda no 12º dia da fatura em aberto, com valor, data da suspensão, nº de empresas e link de pagamento.
+
+## 2026-12 — Bloqueio de número completo + banner em massa por grupo
+- Número bloqueado: mensagens recebidas são descartadas (não entram no chat) e ligações são recusadas em silêncio; bloqueios feitos com WhatsApp offline são reaplicados ao reconectar (_resync_blocklist).
+- Banners > Enviar em massa: escolha de grupos (Vencidos, Vencem hoje, Vão vencer 7 dias) com contagem; mesmas variáveis das cobranças ({nome},{valor},{vencimento},{plano},{servidor},{pix},{empresa}); números bloqueados ficam de fora.
