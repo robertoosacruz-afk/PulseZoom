@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls, methodCode } from "@/components/gestao/shared";
+import { UndoPayButton } from "@/components/gestao/UndoPayButton";
 const TABS = [["resumo", "Resumo"], ["lucro", "Lucro por plano"], ["lembretes", "Lembretes automáticos"], ["contas", "Contas"]];
 
 const FILTERS = [["open", "Todas em aberto"], ["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
@@ -110,7 +111,7 @@ export default function GFinance() {
             )}
             {r.status === "open" ? (
               <Button data-testid={`grec-pay-${r.id}`} size="sm" onClick={() => setPay(r)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 h-8"><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Paga</Button>
-            ) : <CheckCircle2 className="h-5 w-5 text-emerald-400" />}
+            ) : <><UndoPayButton rec={r} onDone={load} /><CheckCircle2 className="h-5 w-5 text-emerald-400" /></>}
           </div>
         ))}
       </div>

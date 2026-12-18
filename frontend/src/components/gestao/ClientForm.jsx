@@ -43,7 +43,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved, prefill }) {
     if (p.billing && !p.value_cents && !p.due_date) p.billing = false;
     if (p.billing && (!p.value_cents || !p.due_date)) return toast.error("Para gerar cobrança, informe o valor e o vencimento na aba Pagamento");
     setBusy(true);
-    const { id, sales, owed_cents, created_at, updated_at, plan_charge, history, ...rest } = f;
+    const { id, sales, owed_cents, created_at, updated_at, plan_charge, history, paid_recent, ...rest } = f;
     const body = { ...rest, birth_date: rest.birth_date || null, plan: p, info: { ...info, app_due: info.app_due || null, signup_date: info.signup_date || null, no_messages_until: info.no_messages_until || null,
       no_messages_until_time: (info.no_messages_until && info.no_messages_until_time) || null } };
     try {

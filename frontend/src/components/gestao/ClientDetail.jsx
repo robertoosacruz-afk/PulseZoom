@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ClientHistory } from "@/components/gestao/ClientHistory";
 import { ClientPanelBox } from "@/components/gestao/ClientPanelBox";
+import { UndoPayButton } from "@/components/gestao/UndoPayButton";
 import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
@@ -57,6 +58,22 @@ export function ClientDetail({ clientId, onOpenChange }) {
               <p className="text-xs text-slate-400">Falta pagar</p>
               <p data-testid="gclient-owed" className="text-xl font-bold text-amber-300 tabular-nums">{brl(c.owed_cents)}</p>
             </div>
+            {c.paid_recent?.length > 0 && (
+              <div data-testid="gclient-paid-recent">
+                <p className="text-sm font-semibold mb-2">Últimas baixas</p>
+                <div className="space-y-2">
+                  {c.paid_recent.map((r) => (
+                    <div key={r.id} data-testid={`gclient-paid-${r.id}`} className="rounded-lg border border-white/[0.06] p-3 text-sm flex items-center gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p>{r.of ? `Parcela ${r.number}/${r.of}` : `Mensalidade ${r.number || ""}`} · <span className="font-semibold tabular-nums">{brl(r.amount_cents)}</span></p>
+                        <p className="text-[11px] text-slate-500">vence {fmtDate(r.due_date)} · paga {fmtDate(r.paid_date)}{r.paid_by_name ? ` por ${r.paid_by_name}` : ""}</p>
+                      </div>
+                      <UndoPayButton rec={{ ...r, client_name: c.name }} onDone={reload} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div>
               <p className="text-sm font-semibold mb-2">Compras ({c.sales.length})</p>
               <div className="space-y-2">

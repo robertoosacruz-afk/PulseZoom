@@ -503,7 +503,8 @@ def router(approved_user) -> APIRouter:
         owed = await db.gestao_receivables.find({"client_id": cid, "status": "open"}).to_list(2000)
         charge = next((x for x in owed if x.get("plan_client_id") == cid), None)
         hist = await db.gestao_client_history.find({"client_id": cid}).sort("at", -1).to_list(100)
-        return {**out(c), "sales": [out(s) for s in sales], "owed_cents": sum(x["amount_cents"] for x in owed),
+        paid = await db.gestao_receivables.find({"client_id": cid, "status": "paid"}).sort("paid_at", -1).to_list(5)
+        return {**out(c), "sales": [out(s) for s in sales], "owed_cents": sum(x["amount_cents"] for x in owed), "paid_recent": [out(x) for x in paid],
                 "plan_charge": out(charge) if charge else None, "history": [out(h) for h in hist]}
 
     @r.post("/clients/{cid}/discount")
@@ -754,7 +755,30 @@ def router(approved_user) -> APIRouter:
         await on_charge_paid(rec)
         return out(rec)
 
-    # ---------------- Summary ----------------
+    @r.post("/receivables/{rid}/undo")
+    async def undo_pay(rid: str, user=Depends(approved_user)):
+        """Desfaz uma baixa feita por engano: a parcela volta a ficar em aberto e, se for mensalidade, o vencimento volta junto."""
+        rec = await db.gestao_receivables.find_one({"_id": rid, "status": "paid"})
+        if not rec:
+            raise HTTPException(404, "Parcela não encontrada ou não está paga")
+        cid = rec.get("plan_client_id")
+        if cid:
+            cur = await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "open"})
+            if cur and cur.get("sale_id"):
+                await db.gestao_receivables.update_one({"_id": cur["_id"]}, {"$set": {"plan_client_id": None}})
+            elif cur:
+                await db.gestao_receivables.update_one({"_id": cur["_id"]}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "replaced_by_undo": rid}})
+        await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"status": "open", "undone_by_name": who(user), "undone_at": now_iso()},
+                                                              "$unset": {"paid_date": "", "paid_method": "", "paid_method_label": "", "paid_at": "", "paid_by_name": ""}})
+        if cid:
+            await db.gestao_clients.update_one({"_id": cid}, {"$set": {"plan.due_date": rec["due_date"], "plan.due_day": int(rec["due_date"][8:])}})
+            from gestao_plan import notify_client_chats
+            await notify_client_chats(cid)
+        if rec.get("client_id"):
+            what = f"Parcela {rec['number']}/{rec['of']}" if rec.get("of") else f"Mensalidade {rec.get('number', '')}".strip()
+            await log_history(rec["client_id"], who(user), "Baixa desfeita", [{"field": what, "old": f"paga {fmt_val('d', rec.get('paid_date'))}",
+                                                                               "new": f"em aberto, vence {fmt_val('d', rec['due_date'])}"}])
+        return out(await db.gestao_receivables.find_one({"_id": rid}))
     @r.get("/summary")
     async def summary():
         t = today()
