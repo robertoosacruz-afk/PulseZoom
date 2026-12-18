@@ -746,3 +746,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Vencimento da ficha chega ao chat ao vivo: notify_client_chats casa chave do chat (55+DDD sem 9º dígito) e é chamado também ao criar cliente.
 - Chat sem ficha (ex.: empresas de revendas): botão "Gestão +" cria a ficha já com nome e telefone. Testado: iteration_36.
 - Lucro por plano (Financeiro): + Margem %, Lucro previsto (valor dos planos ativos − custo) e aviso "sem custo cadastrado".
+- Fix 2026-12: custo do plano agora entra no Lucro mesmo quando o cliente tem "Custo total" 0/vazio (antes o 0 do cliente anulava o custo do plano); PUT /plan-costs mescla por plano (não apaga os outros). lb_wallet entrou em KEYED (carteira da Launcher por empresa).

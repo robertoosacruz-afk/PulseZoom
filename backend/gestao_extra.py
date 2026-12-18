@@ -569,13 +569,13 @@ def router(approved_user) -> APIRouter:
             rw = row(name)
             rw["received_cents"] += x["amount_cents"]
             rw["paid_count"] += 1
-            rw["cost_cents"] += p.get("total_cost_cents") if p.get("total_cost_cents") is not None else costs.get(name, 0)
+            rw["cost_cents"] += p.get("total_cost_cents") or costs.get(name, 0)  # 0/vazio no cliente = usa o custo do plano
         async for c in db.gestao_clients.find({"plan.billing": True, "status": {"$ne": "cancelled"}}, {"plan": 1}):
             p = c.get("plan") or {}
             rw = row(p.get("plan") or "Sem plano")
             rw["active_clients"] += 1
             rw["expected_cents"] += p.get("value_cents") or 0
-            rw["expected_cost_cents"] += p.get("total_cost_cents") if p.get("total_cost_cents") is not None else costs.get(p.get("plan") or "Sem plano", 0)
+            rw["expected_cost_cents"] += p.get("total_cost_cents") or costs.get(p.get("plan") or "Sem plano", 0)
         out_rows = sorted(({**v, "profit_cents": v["received_cents"] - v["cost_cents"], "expected_profit_cents": v["expected_cents"] - v["expected_cost_cents"],
                             "has_cost": v["plan"] in costs} for v in rows.values()), key=lambda v: -v["received_cents"])
         tot = {k: sum(v[k] for v in out_rows) for k in ("received_cents", "cost_cents", "profit_cents", "expected_cents", "expected_profit_cents", "active_clients")}
@@ -583,8 +583,10 @@ def router(approved_user) -> APIRouter:
 
     @r.put("/plan-costs")
     async def save_plan_costs(body: PlanCostsIn):
-        costs = {k.strip()[:60]: max(0, v) for k, v in body.costs.items() if k.strip()}
-        await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_costs": costs}}, upsert=True)
-        return costs
+        """Merges per plan (never wipes the other plans' costs)."""
+        costs = {k.strip()[:60]: max(0, v) for k, v in body.costs.items() if k.strip() and "." not in k and not k.startswith("$")}
+        cur = (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_costs": {**cur, **costs}}}, upsert=True)
+        return {**cur, **costs}
 
     return r
