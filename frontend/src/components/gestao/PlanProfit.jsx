@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, TrendingUp } from "lucide-react";
 import { api } from "@/lib/api";
 import { brl } from "@/components/gestao/shared";
+import { PlanCostsEditor } from "@/components/gestao/PlanCostsEditor";
 
 const shift = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -11,8 +12,11 @@ const label = (ym) => new Date(`${ym}-15T12:00:00`).toLocaleDateString("pt-BR", 
 export function PlanProfit() {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [d, setD] = useState(null);
-  useEffect(() => { api.get("/gestao/plan-profit", { params: { month } }).then((r) => setD(r.data)).catch(() => setD(null)); }, [month]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { api.get("/gestao/plan-profit", { params: { month } }).then((r) => setD(r.data)).catch(() => setD(null)); }, [month, tick]);
   return (
+    <>
+    <PlanCostsEditor onSaved={() => setTick((t) => t + 1)} />
     <section data-testid="gfin-plan-profit" className="rounded-xl border border-white/[0.07] bg-[#111622]/80 p-4">
       <div className="flex flex-wrap items-center gap-2">
         <TrendingUp className="h-4 w-4 text-emerald-400" />
@@ -58,5 +62,6 @@ export function PlanProfit() {
         </div>
       )}
     </section>
+    </>
   );
 }

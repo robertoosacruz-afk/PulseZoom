@@ -577,7 +577,7 @@ def router(approved_user) -> APIRouter:
             rw["expected_cents"] += p.get("value_cents") or 0
             rw["expected_cost_cents"] += p.get("total_cost_cents") or costs.get(p.get("plan") or "Sem plano", 0)
         out_rows = sorted(({**v, "profit_cents": v["received_cents"] - v["cost_cents"], "expected_profit_cents": v["expected_cents"] - v["expected_cost_cents"],
-                            "has_cost": v["plan"] in costs} for v in rows.values()), key=lambda v: -v["received_cents"])
+                            "has_cost": costs.get(v["plan"], 0) > 0} for v in rows.values()), key=lambda v: -v["received_cents"])
         tot = {k: sum(v[k] for v in out_rows) for k in ("received_cents", "cost_cents", "profit_cents", "expected_cents", "expected_profit_cents", "active_clients")}
         return {"month": m, "plans": out_rows, "total": tot}
 
