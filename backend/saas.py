@@ -406,8 +406,19 @@ def admin_router(admin_user) -> APIRouter:
 
     @r.get("/reseller-invoices")
     async def all_invoices():
-        return [{k: i.get(k) for k in ("rid", "reseller", "month", "active", "amount_cents", "status", "paid_at", "error")}
+        return [{**{k: i.get(k) for k in ("rid", "reseller", "month", "active", "amount_cents", "status", "paid_at", "error", "paid_manually")}, "id": i["_id"]}
                 async for i in db.reseller_invoices.find({"status": {"$ne": "free"}}).sort("month", -1).limit(200)]
+
+    @r.post("/reseller-invoices/{iid}/pay")
+    async def pay_invoice_manually(iid: str):
+        """Baixa manual (Pix/dinheiro por fora): marca paga e, se estava suspensa, reativa a revenda e as empresas dela."""
+        inv = await db.reseller_invoices.find_one_and_update({"_id": iid, "status": "open"}, {"$set": {"status": "paid", "paid_at": now_iso(), "paid_manually": True}})
+        if not inv:
+            raise HTTPException(404, "Mensalidade não encontrada ou já paga")
+        if inv.get("suspended_at"):
+            await _lift_debt(inv)
+        await _to_reseller(inv["rid"], f"✅ Recebemos o pagamento da revenda de {_month_label(inv['month'])}: R$ {inv['amount_cents'] / 100:.2f}. Obrigado!".replace(".", ",", 1))
+        return {"ok": True}
 
     class ResellerSet(BaseModel):
         enabled: bool

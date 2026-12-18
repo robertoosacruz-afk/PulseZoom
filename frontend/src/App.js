@@ -34,7 +34,6 @@ import GImport from "./pages/gestao/GImport";
 import Releases from "@/pages/Releases";
 import PendingApproval from "@/pages/PendingApproval";
 import SubscriptionBlocked from "@/pages/saas/SubscriptionBlocked";
-import { Loader2 } from "lucide-react";
 import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
 import { SessionError } from "@/pages/SessionError";
 import { BrandProvider } from "@/context/BrandContext";
@@ -44,8 +43,8 @@ function Protected({ children }) {
   if (error) return <SessionError />;
   if (user === undefined)
     return (
-      <div className="min-h-screen grid place-items-center bg-[#0A0D14] text-slate-200">
-        <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
+      <div data-testid="page-loader" className="min-h-screen grid place-items-center bg-[#0A0D14] text-slate-200">
+        <img src="/pz-logo-p.png" alt="Carregando" className="pz-loader h-16 w-16 rounded-2xl" />
       </div>
     );
   if (!user) return <Navigate to="/sign-in" replace />;

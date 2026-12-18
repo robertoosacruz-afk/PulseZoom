@@ -34,7 +34,8 @@
     </head>
     <body>
         <noscript>Ative o JavaScript para usar o Pulse Zoom.</noscript>
-        <div id="root"></div>
+        <div id="root"><div style="min-height:100vh;display:grid;place-items:center;background:#0A0D14"><img src="/pz-logo-p.png" alt="Carregando" style="width:64px;height:64px;border-radius:16px;box-shadow:0 0 28px rgba(56,189,248,.35);animation:pz-spin 1.1s linear infinite"/></div></div>
+        <style>@keyframes pz-spin{from{transform:perspective(400px) rotateY(0)}to{transform:perspective(400px) rotateY(360deg)}}</style>
         <!--
       This HTML file is a template.
       If you open it directly in the browser, you will see an empty page.

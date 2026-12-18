@@ -21,7 +21,7 @@ const planOut = ({ value, total_cost, ...p }) => ({ ...p, value_cents: value ===
   screens: p.screens === "" ? null : Number(p.screens) || null, due_date: p.due_date || null,
   period_days: p.period_days === "" || p.period_days == null ? null : Number(p.period_days) || null });
 
-export function ClientForm({ open, onOpenChange, client, onSaved }) {
+export function ClientForm({ open, onOpenChange, client, onSaved, prefill }) {
   const [f, setF] = useState(EMPTY);
   const [plan, setPlan] = useState(EMPTY_PLAN);
   const [info, setInfo] = useState(EMPTY_INFO);
@@ -29,7 +29,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setF(client ? { ...EMPTY, ...client, phone2: client.phone2 || "", birth_date: client.birth_date || "", address: { ...EMPTY.address, ...client.address } } : EMPTY);
+    setF(client ? { ...EMPTY, ...client, phone2: client.phone2 || "", birth_date: client.birth_date || "", address: { ...EMPTY.address, ...client.address } } : { ...EMPTY, ...prefill });
     setPlan(planIn(client?.plan));
     setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "", signup_date: client?.info?.signup_date || "", no_messages_until: client?.info?.no_messages_until || "", no_messages_until_time: client?.info?.no_messages_until_time || "" });
     Promise.all([api.get("/gestao/lists"), api.get("/gestao/payment-methods")])

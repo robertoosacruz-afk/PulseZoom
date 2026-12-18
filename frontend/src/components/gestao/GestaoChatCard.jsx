@@ -5,20 +5,32 @@ import { api } from "@/lib/api";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { brl, fmtDate, todayISO, payLabel } from "@/components/gestao/shared";
 import { ChatPlanBox } from "@/components/gestao/ChatPlanBox";
+import { ClientForm } from "@/components/gestao/ClientForm";
 
 // Chat header button: shows the Gestão record of this customer (purchases and what is still owed).
-export function GestaoChatCard({ phone, conversationId }) {
+export function GestaoChatCard({ phone, conversationId, name }) {
   const [d, setD] = useState(null);
   const [pick, setPick] = useState("");
   const [tick, setTick] = useState(0);
   const [switching, setSwitching] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   useEffect(() => {
     let live = true;
-    if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => { if (live) { setD(r.data); setSwitching(false); } }).catch(() => {});
+    if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => { if (live) { setD(r.data); setSwitching(false); setLoaded(true); } }).catch(() => {});
     return () => { live = false; };
   }, [phone, pick, tick]);
-  useEffect(() => { setD(null); setPick(""); }, [phone]);
+  useEffect(() => { setD(null); setPick(""); setLoaded(false); }, [phone]);
+  if (!d && loaded) return (  // no ficha yet (e.g. a new reseller company): offer to create it from the chat
+    <>
+      <button type="button" data-testid="chat-gestao-btn" title="Cadastrar na Gestão" onClick={() => setCreating(true)}
+        className="h-9 inline-flex items-center gap-1.5 rounded-md border border-dashed border-white/[0.12] px-2.5 text-xs text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40">
+        <Store className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Gestão</span> +
+      </button>
+      <ClientForm open={creating} onOpenChange={setCreating} prefill={{ name: (name || "").replace(/^\+?[\d\s()-]+·\s*/, ""), phone: phone || "" }} onSaved={() => setTick((x) => x + 1)} />
+    </>
+  );
   if (!d) return null;
   const t = todayISO();
   return (

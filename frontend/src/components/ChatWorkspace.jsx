@@ -359,7 +359,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
             </Button>
           )}
           <MediaGallery conversationId={conversationId} open={galleryOpen} onOpenChange={setGalleryOpen} triggerClassName="hidden sm:inline-flex" />
-          {!conv.is_group && <GestaoChatCard phone={conv.customer_phone || conv.phone_key} conversationId={conv.id} />}
+          {!conv.is_group && <GestaoChatCard phone={conv.customer_phone || conv.phone_key} conversationId={conv.id} name={conv.customer_name} />}
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
           <Select value={conv.status} onValueChange={setStatus}>
             <SelectTrigger data-testid="status-select" className="h-9 w-[132px] sm:w-[160px] bg-[#111622] border-white/[0.08] text-xs">

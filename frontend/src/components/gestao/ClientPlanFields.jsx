@@ -13,12 +13,12 @@ export const F = ({ label, className = "", children }) => <div className={classN
 const LISTS = { servers: "Servidores", plans: "Planos", devices: "Dispositivos", apps: "Aplicativos", sources: "Captação" };
 
 // Shared by both tabs: a field backed by one of the editable lists.
-export function ListField({ label, k, listKey, obj, set, lists, setLists, className = "col-span-6" }) {
+export function ListField({ label, k, listKey, obj, set, lists, setLists, className = "col-span-6", note }) {
   const endpoint = listKey === "payment_methods" ? "/gestao/payment-methods" : `/gestao/lists/${listKey}`;
   return (
     <F label={label} className={className}>
       <ListSelect testId={`gclient-${k}`} value={obj[k]} onChange={(v) => set(k, v)} items={lists[listKey] || []}
-        onItems={(l) => setLists({ ...lists, [listKey]: l })} endpoint={endpoint} title={LISTS[listKey] || "Formas de pagamento"} />
+        onItems={(l) => setLists({ ...lists, [listKey]: l })} endpoint={endpoint} title={LISTS[listKey] || "Formas de pagamento"} note={note} />
     </F>
   );
 }
@@ -27,7 +27,7 @@ export function ListField({ label, k, listKey, obj, set, lists, setLists, classN
 function PlanCost({ plan, costs, setCosts }) {
   const [v, setV] = useState("");
   useEffect(() => setV(costs[plan] != null ? centsInput(costs[plan]) : ""), [plan, costs]);
-  if (!plan) return null;
+  if (!plan) return <p data-testid="gclient-plan-cost-hint" className="col-span-6 text-[11px] text-slate-500 rounded-lg border border-dashed border-white/[0.08] p-2.5">Escolha o plano para definir quanto ele custa para você. O custo entra no lucro.</p>;
   const save = () => api.put("/gestao/plan-costs", { costs: { ...costs, [plan]: v === "" ? 0 : toCents(v) } })
     .then((r) => { setCosts(r.data); toast.success(`Custo do plano ${plan} salvo`); }).catch(() => toast.error("Não foi possível salvar o custo"));
   return (
@@ -50,7 +50,7 @@ export function PlanTab({ plan, setPlan, lists, setLists }) {
   return (
     <div className="grid grid-cols-6 gap-3">
       <ListField label="Servidor" k="server" listKey="servers" {...common} />
-      <ListField label="Plano" k="plan" listKey="plans" className="col-span-6 sm:col-span-3" {...common} />
+      <ListField label="Plano" k="plan" listKey="plans" className="col-span-6 sm:col-span-3" note={(m) => (costs[m] ? `custo R$ ${centsInput(costs[m])}` : "")} {...common} />
       <PlanCost plan={plan.plan} costs={costs} setCosts={setCostsFill} />
       <F label="Valor (R$)" className="col-span-6 sm:col-span-3">{inp("value", { inputMode: "decimal", placeholder: "0,00" })}</F>
       <ListField label="Forma de pagamento" k="payment_method" listKey="payment_methods" className="col-span-6 sm:col-span-3" {...common} />

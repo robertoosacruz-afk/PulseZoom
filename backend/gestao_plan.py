@@ -224,7 +224,8 @@ async def notify_client_chats(cid: str) -> None:
     """Chats of this client refresh their due-date badge."""
     from realtime import notify
     c = await db.gestao_clients.find_one({"_id": cid}, {"phone_key": 1, "phone2_key": 1}) or {}
-    keys = [k for k in (c.get("phone_key"), c.get("phone2_key")) if k]
+    from core import phone_key
+    keys = [v for k in (c.get("phone_key"), c.get("phone2_key")) if k for v in (k, phone_key(k)) if v]  # chat keys are canonical (55 + DDD, no 9th digit)
     if keys:
         async for conv in db.conversations.find({"phone_key": {"$in": keys}}, {"_id": 1}):
             await notify(conv["_id"], "billing")
