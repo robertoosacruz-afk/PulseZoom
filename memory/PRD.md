@@ -748,3 +748,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Lucro por plano (Financeiro): + Margem %, Lucro previsto (valor dos planos ativos − custo) e aviso "sem custo cadastrado".
 - Fix 2026-12: custo do plano agora entra no Lucro mesmo quando o cliente tem "Custo total" 0/vazio (antes o 0 do cliente anulava o custo do plano); PUT /plan-costs mescla por plano (não apaga os outros). lb_wallet entrou em KEYED (carteira da Launcher por empresa).
 - Financeiro > Lucro por plano: card "Custo dos planos" (PlanCostsEditor) edita o custo de todos os planos da lista e salva junto; tabela recarrega.
+
+## 2026-12 — Assinar agora com PIX (aprovação automática)
+- "Assinar agora" (TrialBanner, SubscriptionBlocked, /assinatura) abre SubscribeDialog: PIX (1 mês) ou Cartão (assinatura Mercado Pago).
+- POST /api/signup/company/{cid}/pix → pagamento PIX no Mercado Pago da conta certa (revenda: conta própria, notification_url ?rev=) com QR + copia-e-cola (30 min). GET /api/signup/company/{cid}/pix/{pid} (polling 5s) aplica o pagamento se o webhook atrasar.
+- sync_payment: PIX aprovado (sem preapproval) soma 30 dias em pix_paid_until (idempotente por pix_paid_ids) e ativa. trial_over() bloqueia quando pix_paid_until passa e não há cartão.

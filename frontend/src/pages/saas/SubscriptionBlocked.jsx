@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { DebtBlocked } from "@/components/DebtBlocked";
 import { CreditCard, LogOut, RefreshCw, Loader2 } from "lucide-react";
-import { startCheckout } from "@/pages/saas/SignupThanks";
+import { SubscribeDialog } from "@/components/SubscribeDialog";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 
@@ -13,7 +13,8 @@ export default function SubscriptionBlocked() {
   const [busy, setBusy] = useState(false);
   const [debt, setDebt] = useState(null);
   useEffect(() => { if (user?.company_status === "suspended") api.get("/company/debt").then((r) => r.data.debt && setDebt(r.data)).catch(() => {}); }, [user?.company_status]);
-  const subscribe = () => { setBusy(true); startCheckout(user.company_id).catch(() => setBusy(false)); };
+  const [choose, setChoose] = useState(false);
+  const subscribe = () => setChoose(true);
   if (debt) return <DebtBlocked debt={debt} user={user} refresh={refresh} logout={logout} />;
   return (
     <div data-testid="subscription-blocked-screen" className="min-h-screen bg-[#0A0D14] bg-grid text-slate-100 grid place-items-center p-6">
@@ -38,6 +39,7 @@ export default function SubscriptionBlocked() {
               {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CreditCard className="h-4 w-4 mr-2" />} Assinar agora
             </Button>
           )}
+          <SubscribeDialog open={choose} onOpenChange={setChoose} companyId={user?.company_id} />
           <Button asChild variant={expired || pending ? "outline" : "default"} data-testid="subscription-blocked-manage-btn"
             className={expired || pending ? "bg-transparent border-white/[0.12]" : "bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"}>
             <a href={`/assinatura?empresa=${user?.company_id}`}>Ver minha assinatura</a>

@@ -90,8 +90,29 @@ async def _cancel_at_mp(preapproval_id: str) -> None:
 
 
 def trial_over(c: dict) -> bool:
-    """Free trial ended and no card was registered in Mercado Pago."""
-    return c.get("status") == "trial" and (c.get("trial_ends_at") or "") < now_iso() and c.get("mp_status") != "authorized"
+    """Free trial ended (or the month paid by PIX ran out) and no card is registered in Mercado Pago."""
+    if c.get("mp_status") == "authorized":
+        return False
+    if c.get("status") == "active" and c.get("pix_paid_until"):
+        return c["pix_paid_until"] < now_iso()
+    return c.get("status") == "trial" and (c.get("trial_ends_at") or "") < now_iso()
+
+
+PIX_DAYS = 30
+
+
+async def pix_charge(c: dict) -> dict:
+    """One-month PIX payment on the right Mercado Pago account (the reseller's for its companies)."""
+    front = os.environ["FRONTEND_URL"].rstrip("/")
+    amount = (c["price_cents"] / 100) if c.get("price_cents") else PRICE
+    exp = (datetime.now(timezone(timedelta(hours=-3))) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000-03:00")
+    p = await mp_request("POST", "/v1/payments", idem=f"pix-{c['_id']}-{int(time.time() // 60)}", json={
+        "transaction_amount": round(amount, 2), "payment_method_id": "pix", "description": f"{c.get('reseller_brand') or 'Pulse Zoom'} - 1 mês",
+        "external_reference": c["_id"], "payer": {"email": c["email"]}, "date_of_expiration": exp,
+        "notification_url": f"{front}/api/webhooks/mercadopago" + (f"?rev={c['reseller_id']}" if c.get("reseller_id") else "")})
+    td = (p.get("point_of_interaction") or {}).get("transaction_data") or {}
+    await db.companies.update_one({"_id": c["_id"]}, {"$set": {"pix_last": {"id": str(p["id"]), "at": now_iso()}}})
+    return {"payment_id": str(p["id"]), "qr_code": td.get("qr_code"), "qr_code_base64": td.get("qr_code_base64"), "amount_cents": int(round(amount * 100)), "expires_at": exp}
 
 
 async def _checkout(c: dict) -> str:
@@ -128,13 +149,14 @@ def _same_account(c: dict) -> bool:
     return (c.get("reseller_id") or None) == (acc["rid"] if acc else None)
 
 
-async def mp_request(method: str, path: str, **kw) -> dict:
+async def mp_request(method: str, path: str, idem: str | None = None, **kw) -> dict:
     acc = MP_ACCOUNT.get()
     token = acc["token"] if acc else os.environ.get("MP_ACCESS_TOKEN")
     if not token:
         raise HTTPException(503, "Pagamento ainda não configurado. Tente novamente mais tarde.")
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", **({"X-Idempotency-Key": idem} if idem else {})}
     async with httpx.AsyncClient(base_url=MP, timeout=15.0) as c:
-        r = await c.request(method, path, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, **kw)
+        r = await c.request(method, path, headers=headers, **kw)
     if r.status_code in (401, 403):
         log.error("mercado pago auth error %s on %s", r.status_code, path)
         raise HTTPException(424, "Pagamento indisponível no momento (credencial do Mercado Pago inválida).")
@@ -216,6 +238,13 @@ async def sync_payment(payment_id: str, authorized: bool = False) -> None:
     if c.get("status") == "cancelled" or c.get("admin_suspended"):
         await db.companies.update_one({"_id": c["_id"]}, {"$set": patch})
         return
+    if st in ("approved", "processed") and p.get("payment_method_id") == "pix" and not pre:
+        # PIX month: counted once per payment id, stacked on top of what is still paid
+        start = max(c.get("pix_paid_until") or "", now_iso())
+        until = (datetime.fromisoformat(start) + timedelta(days=PIX_DAYS)).isoformat()
+        if (await db.companies.update_one({"_id": c["_id"], "pix_paid_ids": {"$ne": str(p["id"])}},
+                                          {"$set": {"pix_paid_until": until}, "$push": {"pix_paid_ids": str(p["id"])}})).modified_count == 0:
+            return
     if st in ("approved", "processed"):
         patch.update(last_payment_at=now_iso(), status="active")
         if c.get("reseller_id"):
@@ -313,6 +342,31 @@ def public_router() -> APIRouter:
             return {"init_point": await _reuse_or_create(c)}
         finally:
             await db.companies.update_one({"_id": cid}, {"$set": {"checkout_lock_until": None}})
+
+    @r.post("/signup/company/{cid}/pix")
+    async def signup_pix(cid: str):
+        """Public (the random id is the key): a PIX QR code for one month; approved = liberado sozinho."""
+        c = await db.companies.find_one({"_id": cid})
+        if not c or c["_id"] == "company_1" or c["status"] in ("cancelled", "checkout_error"):
+            raise HTTPException(404, "Cadastro não encontrado")
+        if c.get("admin_suspended"):
+            raise HTTPException(409, "Acesso suspenso pelo suporte. Fale com quem te vendeu o sistema.")
+        await use_account(c)
+        return await pix_charge(c)
+
+    @r.get("/signup/company/{cid}/pix/{pid}")
+    async def signup_pix_status(cid: str, pid: str):
+        """Polled by the PIX window; also applies the payment if the webhook has not arrived yet."""
+        c = await db.companies.find_one({"_id": cid}, {"pix_last": 1, "pix_paid_ids": 1, "reseller_id": 1})
+        if not c or (c.get("pix_last") or {}).get("id") != pid:
+            raise HTTPException(404, "Pagamento não encontrado")
+        if pid in (c.get("pix_paid_ids") or []):
+            return {"status": "approved"}
+        await use_account(c)
+        p = await mp_request("GET", f"/v1/payments/{pid}")
+        if p.get("status") == "approved":
+            await sync_payment(pid)
+        return {"status": p.get("status")}
 
     @r.get("/signup/reseller/{rid}")
     async def reseller_public(rid: str):

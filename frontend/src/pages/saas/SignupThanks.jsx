@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { CheckCircle2, Clock, AlertTriangle, CreditCard, XCircle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { SubscribeDialog } from "@/components/SubscribeDialog";
 
 const MP_SUBSCRIPTIONS = "https://www.mercadopago.com.br/subscriptions";
 const TEXT = {
@@ -45,7 +46,8 @@ export default function SignupThanks() {
   const [Icon, color, title, desc] = TEXT[key] || [AlertTriangle, "text-rose-300", c ? "Assinatura não encontrada" : "Carregando…", c ? "Confira o link ou fale com o suporte." : ""];
   const canEnter = ["trial", "active"].includes(c?.status);
   const needsCard = ["trial", "expired", "pending_payment"].includes(c?.status) && !c?.has_card;
-  const subscribe = () => { setBusy(true); startCheckout(id).catch(() => setBusy(false)); };
+  const [choose, setChoose] = useState(false);
+  const subscribe = () => setChoose(true);
   return (
     <div data-testid="subscription-page" className="min-h-screen bg-[#07090D] text-slate-100 grid place-items-center p-6">
       <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#111622]/90 p-8 text-center">
@@ -71,9 +73,10 @@ export default function SignupThanks() {
             <button data-testid="subscription-subscribe" onClick={subscribe} disabled={busy}
               className={`${btn} ${c.status === "trial" ? "border border-white/[0.12] text-slate-200 hover:bg-white/[0.04]" : "bg-emerald-500 text-emerald-950 hover:bg-emerald-400"}`}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
-              {c.status === "trial" ? "Cadastrar cartão agora (teste continua grátis)" : "Assinar agora no Mercado Pago"}
+              {c.status === "trial" ? "Pagar agora (cartão ou PIX)" : "Assinar agora (cartão ou PIX)"}
             </button>
           )}
+          <SubscribeDialog open={choose} onOpenChange={setChoose} companyId={id} />
           {c?.has_card && ["trial", "active", "suspended"].includes(c?.status) && (
             <>
               <a data-testid="subscription-update-card" href={MP_SUBSCRIPTIONS} target="_blank" rel="noreferrer"
