@@ -8,7 +8,7 @@ const brl = (c) => ((c || 0) / 100).toLocaleString("pt-BR", { style: "currency",
 export function ResellerInvoices() {
   const [list, setList] = useState([]);
   const load = () => api.get("/admin/companies/reseller-invoices").then((r) => setList(r.data)).catch(() => {});
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); window.addEventListener("reseller-invoices", load); return () => window.removeEventListener("reseller-invoices", load); }, []);
   const pay = async (i) => {
     if (!window.confirm(`Dar baixa manual na mensalidade de ${i.reseller} (${brl(i.amount_cents)})? Se estiver suspensa, ela e as empresas dela voltam a funcionar.`)) return;
     try { await api.post(`/admin/companies/reseller-invoices/${i.id}/pay`); toast.success("Baixa feita, revenda liberada"); load(); }

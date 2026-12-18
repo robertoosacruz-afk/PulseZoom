@@ -66,6 +66,11 @@ export default function Companies() {
             )}
             {!c.reseller_name && <ResellerToggle c={c} onDone={load} />}
             {c.is_reseller && <ResellerReportButton c={c} />}
+            {c.is_reseller && <button type="button" data-testid={`company-reseller-pay-${c.id}`} title="Dar baixa manual na mensalidade da revenda"
+              onClick={() => { if (window.confirm(`Dar baixa manual na mensalidade de ${c.company}? Se estiver suspensa, ela e as empresas dela voltam a funcionar.`))
+                api.post(`/admin/companies/${c.id}/reseller-pay-month`).then(() => { toast.success("Baixa feita na mensalidade da revenda"); load(); window.dispatchEvent(new Event("reseller-invoices")); })
+                  .catch((e) => toast.error(e.response?.data?.detail || "Não foi possível dar baixa")); }}
+              className="h-8 rounded-md border border-emerald-500/40 px-3 text-xs text-emerald-300 hover:bg-emerald-500/10 transition-colors">Dar baixa mensalidade</button>}
             <button type="button" data-testid={`company-sublink-${c.id}`} title="Copiar o link da assinatura para enviar ao cliente"
               onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/assinatura?empresa=${c.id}`); toast.success("Link da assinatura copiado"); }}
               className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-slate-200"><Copy className="h-3.5 w-3.5" /></button>

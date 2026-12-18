@@ -474,6 +474,27 @@ def admin_router(admin_user) -> APIRouter:
         await _to_reseller(inv["rid"], f"✅ Recebemos o pagamento da revenda de {_month_label(inv['month'])}: R$ {inv['amount_cents'] / 100:.2f}. Obrigado!".replace(".", ",", 1))
         return {"ok": True}
 
+    @r.post("/{cid}/reseller-pay-month")
+    async def pay_reseller_month(cid: str):
+        """Baixa manual do mês atual da revenda; cria a mensalidade se ainda não foi gerada."""
+        r = await db.companies.find_one({"_id": cid, "reseller.enabled": True}, {"company": 1, "reseller": 1})
+        if not r:
+            raise HTTPException(404, "Revenda não encontrada")
+        month = datetime.now(timezone.utc).strftime("%Y-%m")
+        iid = f"{cid}:{month}"
+        open_inv = await db.reseller_invoices.find_one({"rid": cid, "status": "open"}, sort=[("month", 1)])
+        if open_inv:
+            return await pay_invoice_manually(open_inv["_id"])
+        if await db.reseller_invoices.find_one({"_id": iid, "status": "paid"}, {"_id": 1}):
+            raise HTTPException(400, "A mensalidade deste mês já está paga")
+        active = await db.companies.count_documents({"reseller_id": cid, "status": "active"})
+        fee = r["reseller"].get("fee_cents", 0)
+        await db.reseller_invoices.update_one({"_id": iid}, {"$set": {
+            "rid": cid, "reseller": r.get("company"), "month": month, "active": active, "fee_cents": fee, "amount_cents": active * fee,
+            "status": "paid", "paid_at": now_iso(), "paid_manually": True, "created_at": now_iso()}}, upsert=True)
+        await _to_reseller(cid, f"✅ Recebemos o pagamento da revenda de {_month_label(month)}: R$ {active * fee / 100:.2f}. Obrigado!".replace(".", ",", 1))
+        return {"ok": True}
+
     class ResellerSet(BaseModel):
         enabled: bool
         fee_cents: int = Field(0, ge=0, le=10_000_00)

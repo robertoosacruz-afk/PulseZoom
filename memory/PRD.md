@@ -753,3 +753,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - "Assinar agora" (TrialBanner, SubscriptionBlocked, /assinatura) abre SubscribeDialog: PIX (1 mês) ou Cartão (assinatura Mercado Pago).
 - POST /api/signup/company/{cid}/pix → pagamento PIX no Mercado Pago da conta certa (revenda: conta própria, notification_url ?rev=) com QR + copia-e-cola (30 min). GET /api/signup/company/{cid}/pix/{pid} (polling 5s) aplica o pagamento se o webhook atrasar.
 - sync_payment: PIX aprovado (sem preapproval) soma 30 dias em pix_paid_until (idempotente por pix_paid_ids) e ativa. trial_over() bloqueia quando pix_paid_until passa e não há cartão.
+- 2026-12: Botão "Dar baixa mensalidade" em cada revenda (Empresas assinantes). POST /api/admin/companies/{cid}/reseller-pay-month: paga a mensalidade em aberto mais antiga (reativa se suspensa) ou cria/paga a do mês atual se ainda não gerada.
