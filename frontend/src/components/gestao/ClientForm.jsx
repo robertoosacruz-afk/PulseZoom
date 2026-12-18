@@ -47,7 +47,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved, prefill }) {
     const body = { ...rest, birth_date: rest.birth_date || null, plan: p, info: { ...info, app_due: info.app_due || null, signup_date: info.signup_date || null, no_messages_until: info.no_messages_until || null,
       no_messages_until_time: (info.no_messages_until && info.no_messages_until_time) || null } };
     try {
-      const r = client ? await api.put(`/gestao/clients/${client.id}`, body) : await api.post("/gestao/clients", body);
+      const r = client ? await api.put(`/gestao/clients/${client.id}`, body, { params: { loaded_due: client.plan?.due_date || "" } }) : await api.post("/gestao/clients", body);
       toast.success(client ? "Cliente atualizado" : "Cliente cadastrado");
       onSaved(r.data); onOpenChange(false);
     } catch (e) { toast.error(e.response?.data?.detail?.[0]?.msg || e.response?.data?.detail || "Não foi possível salvar"); }

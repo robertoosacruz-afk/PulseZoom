@@ -464,14 +464,20 @@ def router(approved_user) -> APIRouter:
         return out(doc)
 
     @r.put("/clients/{cid}")
-    async def update_client(cid: str, body: ClientIn, user=Depends(approved_user)):
+    async def update_client(cid: str, body: ClientIn, loaded_due: str | None = None, user=Depends(approved_user)):
         c = await _get(db.gestao_clients, cid, "Cliente")
         from gestao_import import client_keys
         from gestao_plan import sync_plan_charge
         old = c.get("plan") or {}
-        if body.plan.due_date and old.get("due_date") and body.plan.due_date != old["due_date"] and await db.gestao_receivables.find_one(
-                {"plan_client_id": cid, "status": "paid", "due_date": body.plan.due_date}, {"_id": 1}):
-            body.plan.due_date = old["due_date"]  # form opened before a payment moved the due date: keep the newer one
+        undone = None
+        if body.plan.due_date and old.get("due_date") and body.plan.due_date != old["due_date"] and (paid := await db.gestao_receivables.find_one(
+                {"plan_client_id": cid, "status": "paid", "due_date": body.plan.due_date})):
+            if loaded_due is not None and loaded_due != old["due_date"]:
+                body.plan.due_date = old["due_date"]  # form opened before a payment moved the due date: keep the newer one
+            else:  # the owner moved the due date back on purpose: that baixa was a mistake, undo it
+                await db.gestao_receivables.update_one({"_id": paid["_id"], "status": "paid"}, {"$set": {
+                    "status": "cancelled", "cancelled_at": now_iso(), "undone_payment": True, "undone_by": who(user)}})
+                undone = paid
         # the billing day only changes when the owner picks a new due date
         body.plan.due_day = (old.get("due_day") if body.plan.due_date == old.get("due_date") and old.get("due_day") else None) or (
             int(body.plan.due_date[8:]) if body.plan.due_date else None)
@@ -480,6 +486,9 @@ def router(approved_user) -> APIRouter:
                                                                "phone2_key": client_keys("", body.phone2)["phone_key"]}})
         if changes:
             await log_history(cid, who(user), "Ficha editada", changes)
+        if undone:
+            await log_history(cid, who(user), "Baixa desfeita", [{"field": "Mensalidade", "old": f"paga, vence {fmt_val('d', undone['due_date'])}",
+                                                                  "new": "em aberto de novo"}])
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await sync_plan_charge(cid)
