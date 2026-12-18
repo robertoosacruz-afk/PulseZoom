@@ -474,6 +474,15 @@ def admin_router(admin_user) -> APIRouter:
         await _to_reseller(inv["rid"], f"✅ Recebemos o pagamento da revenda de {_month_label(inv['month'])}: R$ {inv['amount_cents'] / 100:.2f}. Obrigado!".replace(".", ",", 1))
         return {"ok": True}
 
+    @r.post("/reseller-invoices/{iid}/unpay")
+    async def undo_manual_payment(iid: str):
+        """Desfaz uma baixa manual: a mensalidade volta a ficar em aberto e segue a regra normal de aviso/suspensão."""
+        inv = await db.reseller_invoices.find_one_and_update({"_id": iid, "status": "paid", "paid_manually": True},
+                                                             {"$set": {"status": "open"}, "$unset": {"paid_at": "", "paid_manually": "", "suspended_at": ""}})
+        if not inv:
+            raise HTTPException(404, "Só dá para desfazer uma baixa manual")
+        return {"ok": True}
+
     @r.post("/{cid}/reseller-pay-month")
     async def pay_reseller_month(cid: str):
         """Baixa manual do mês atual da revenda; cria a mensalidade se ainda não foi gerada."""
