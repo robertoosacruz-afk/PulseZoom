@@ -562,7 +562,7 @@ def router(approved_user) -> APIRouter:
         rows: dict[str, dict] = {}
 
         def row(name):
-            return rows.setdefault(name, {"plan": name, "received_cents": 0, "cost_cents": 0, "paid_count": 0, "active_clients": 0, "expected_cents": 0})
+            return rows.setdefault(name, {"plan": name, "received_cents": 0, "cost_cents": 0, "paid_count": 0, "active_clients": 0, "expected_cents": 0, "expected_cost_cents": 0})
         for x in paid:
             p = clients.get(x["plan_client_id"], {})
             name = p.get("plan") or "Sem plano"
@@ -575,8 +575,10 @@ def router(approved_user) -> APIRouter:
             rw = row(p.get("plan") or "Sem plano")
             rw["active_clients"] += 1
             rw["expected_cents"] += p.get("value_cents") or 0
-        out_rows = sorted(({**v, "profit_cents": v["received_cents"] - v["cost_cents"]} for v in rows.values()), key=lambda v: -v["received_cents"])
-        tot = {k: sum(v[k] for v in out_rows) for k in ("received_cents", "cost_cents", "profit_cents", "expected_cents", "active_clients")}
+            rw["expected_cost_cents"] += p.get("total_cost_cents") if p.get("total_cost_cents") is not None else costs.get(p.get("plan") or "Sem plano", 0)
+        out_rows = sorted(({**v, "profit_cents": v["received_cents"] - v["cost_cents"], "expected_profit_cents": v["expected_cents"] - v["expected_cost_cents"],
+                            "has_cost": v["plan"] in costs} for v in rows.values()), key=lambda v: -v["received_cents"])
+        tot = {k: sum(v[k] for v in out_rows) for k in ("received_cents", "cost_cents", "profit_cents", "expected_cents", "expected_profit_cents", "active_clients")}
         return {"month": m, "plans": out_rows, "total": tot}
 
     @r.put("/plan-costs")

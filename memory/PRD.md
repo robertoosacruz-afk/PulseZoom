@@ -745,3 +745,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Loader de página: "P" do logo girando (/pz-logo-p.png) no index.html e no Protected.
 - Vencimento da ficha chega ao chat ao vivo: notify_client_chats casa chave do chat (55+DDD sem 9º dígito) e é chamado também ao criar cliente.
 - Chat sem ficha (ex.: empresas de revendas): botão "Gestão +" cria a ficha já com nome e telefone. Testado: iteration_36.
+- Lucro por plano (Financeiro): + Margem %, Lucro previsto (valor dos planos ativos − custo) e aviso "sem custo cadastrado".
