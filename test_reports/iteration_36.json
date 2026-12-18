@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend-only test of 6 items, signed in as the admin through a Clerk ticket. 5 work fully. Item 5 (the due date reaching the chat) works only when you edit a client, not when you create one. (1) /empresas 'Mensalidades das revendas': ZZ Rev 11/2026 R$ 30,00 showed 'Em aberto'. Dar baixa opened the confirm dialog, accepted, and the row became 'Paga (baixa manual)' with the button gone. A second POST returns 404 'já paga'; with no token it returns 401. (2) Searchable selects: server, plan, payment_method, device, app and source all open a popover, filter by the typed text (e.g. 'uni' gives Uniplay and UniTV; 'trim' gives Trimestral), set the value when picked, and 'Editar lista' opens the list editor while the client form stays open. (3) Plan cost: the hint shows when no plan is chosen. After picking a plan the cost box appears; saving 12,50 shows a toast, fills Custo total with 12,50, and the option shows 'custo R$ 12,50'. (4) Page loader: with /api/auth/me held back on purpose, page-loader shows /pz-logo-p.png turning (pz-spin, 1.1s). (5) Due date to chat: EDITING a client (Gestão tab) with its chat open in another tab updates the chat header to 'Em dia · 20/01/2027' within about 1s. CREATING a new client with a due date does NOT update the open chat: it still showed 'Vencimento' after 8s. It also fails when the client is created from the chat's own 'Gestão +' button: the Gestão card refreshes but the due-date control stays 'Vencimento' until the chat reloads (the backend billing was already 2027-01-15). (6) A chat with no Gestão client shows a dashed 'Gestão +' button. It opens the form filled in with name 'ZZT Cliente Chat' and phone 5511987650231; after saving, the regular card shows R$ 35,00, Trimestral · Uniplay and Vencimento 15/01/2027.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/gestao/clients (create_client, gestao.py ~line 451)", "issue": "Calls sync_plan_charge but never calls notify_client_chats(doc['_id']). Only update_client and the other paths do. So a NEW client's due date does not reach an open chat until the 30s poll or a reload."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Create a client with Vencimento (from the chat 'Gestão +' or from Gestão > Novo cliente) while the chat is open", "issue": "The due-date control (due-date-trigger / chat-due-badge) stays 'Vencimento'. Root cause: the create endpoint sends no 'billing' live event. Also, GestaoChatCard.onSaved only bumps its own tick and does not call the ChatWorkspace load().", "affected_selectors": ["due-date-trigger", "chat-due-badge"]},
+      {"flow": "Client created in another tab for an open chat", "issue": "The chat's 'Gestão +' button stays the dashed create button: GestaoChatCard does not listen to live events. Low priority.", "affected_selectors": ["chat-gestao-btn"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "gestao.py create_client: after sync_plan_charge(doc['_id']) add `from gestao_plan import notify_client_chats; await notify_client_chats(doc['_id'])`",
+    "Optional: in GestaoChatCard, also refresh the chat header after saving from 'Gestão +' (pass ChatWorkspace's load as a callback), and/or make the card react to useLiveEvents billing events for its conversation"
+  ],
+  "critical_code_review_comments": [
+    "saas.py pay_invoice_manually: find_one_and_update on status=open is atomic, so a double click is safe. Good.",
+    "ResellerInvoices.jsx uses window.confirm, which is out of style with the shadcn dialogs used elsewhere (cosmetic)."
+  ],
+  "updated_files": ["/app/test_reports/iteration_36.json"],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "~92% (the due-date sync works on edit, not on create)"},
+  "seed_data_creation": "Made 2 simulated conversations (ZZT Cliente Chat 5511987650231, ZZT Cliente Dois 5511987650232) and 2 Gestão clients. Deleted all of them afterwards by id, along with their messages and cancelled receivables. plan-costs reset to {} (it was {}). Invoice zz-inv-1 (test data) is now paid manually.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The owner page route is /empresas (not /admin/empresas). For a Clerk ticket, run seed_test_session.py inside the browser script (each ticket works once). To see the loader, slow down /api/auth/me with page.route. To test the due-date sync, use 2 tabs in the same context: tab A has the chat open, tab B edits or creates the client in /gestao/clientes. zz-inv-1 is now paid, so re-testing Dar baixa needs a new open invoice.",
+  "rca of the issue": "notify_client_chats was only wired into update_client, on_charge_paid, discounts and mute. create_client was missed, so no 'billing' event is written for new clients and ChatWorkspace's useLiveEvents never reloads conv.billing. Reproduce: open a chat, create a Gestão client with the same phone and a due date, and the header stays 'Vencimento'. Fix: add the notify call to create_client."
+}

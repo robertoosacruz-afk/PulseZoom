@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Store, ChevronDown, UserRound, ShoppingCart } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
+import { useLiveEvents } from "@/lib/realtime";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { brl, fmtDate, todayISO, payLabel } from "@/components/gestao/shared";
 import { ChatPlanBox } from "@/components/gestao/ChatPlanBox";
@@ -22,6 +23,7 @@ export function GestaoChatCard({ phone, conversationId, name }) {
     return () => { live = false; };
   }, [phone, pick, tick]);
   useEffect(() => { setD(null); setPick(""); setLoaded(false); }, [phone]);
+  useLiveEvents((ev) => { if (ev.conv_id === conversationId && ev.kind === "billing") setTick((x) => x + 1); });
   if (!d && loaded) return (  // no ficha yet (e.g. a new reseller company): offer to create it from the chat
     <>
       <button type="button" data-testid="chat-gestao-btn" title="Cadastrar na Gestão" onClick={() => setCreating(true)}

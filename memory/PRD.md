@@ -738,3 +738,10 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Frontend /launcher-box: abas Página inicial, Gerenciar launcher (layouts com prévia da TV, apps, banners, fundos), Dispositivos/clientes, Revendas e créditos, Logs. Testado: iteration_35 (backend 15/15; bug de toast corrigido).
 - Pendente: aplicativo Android da TV Box (consumir o endpoint público); temas, gavetas, links, packs de fundo.
 - Sigma Reseller API oficial (2026-12, doc do painel Azonix): base {url}/api/reseller-api/v1, Bearer token (escopos me.read, customers.read, customers.renew). /me → creditsBalance; GET /customers/by-username/{u}; POST /customers/{id}/renew. API NÃO tem bloquear/desbloquear: com token usa API p/ saldo+renovar; bloquear/desbloquear usa login do painel (CAP) se usuário+senha preenchidos; sem senha o cron não tenta bloquear.
+
+## 2026-12 — Ajustes (revendas, cadastro, loader, chat)
+- Mensalidades das revendas (/empresas): botão "Dar baixa" manual (POST /admin/companies/reseller-invoices/{id}/pay) → paga (paid_manually), reativa se suspensa, avisa a revenda no WhatsApp.
+- Cadastro do cliente: listas (Servidor, Plano, Forma de pagamento, Dispositivo, Aplicativo, Captação) viraram combobox com pesquisa (ListSelect); custo do plano sempre visível (dica sem plano; opções mostram "custo R$").
+- Loader de página: "P" do logo girando (/pz-logo-p.png) no index.html e no Protected.
+- Vencimento da ficha chega ao chat ao vivo: notify_client_chats casa chave do chat (55+DDD sem 9º dígito) e é chamado também ao criar cliente.
+- Chat sem ficha (ex.: empresas de revendas): botão "Gestão +" cria a ficha já com nome e telefone. Testado: iteration_36.

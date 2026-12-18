@@ -459,6 +459,8 @@ def router(approved_user) -> APIRouter:
         await db.gestao_clients.insert_one(doc)
         await log_history(doc["_id"], who(user), "Cadastro criado")
         await sync_plan_charge(doc["_id"])
+        from gestao_plan import notify_client_chats
+        await notify_client_chats(doc["_id"])  # the chat with this number shows the due date right away
         return out(doc)
 
     @r.put("/clients/{cid}")
