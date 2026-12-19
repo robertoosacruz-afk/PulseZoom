@@ -614,6 +614,7 @@ def router(approved_user) -> APIRouter:
                 continue
             row = {**cur.get(plan, {}), **{str(int(k)): max(0, v) for k, v in by.items() if k.isdigit() and 1 <= int(k) <= 20}}
             cur[plan] = {k: v for k, v in row.items() if v > 0}
+        cur = {k: v for k, v in cur.items() if v}
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_prices": cur}}, upsert=True)
         return cur
 

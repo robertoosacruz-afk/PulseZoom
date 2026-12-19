@@ -49,7 +49,7 @@ function PayDialog({ rec, onOpenChange, onDone }) {
     <Dialog open={!!rec} onOpenChange={onOpenChange}>
       <DialogContent data-testid="gpay-dialog" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-sm">
         <DialogHeader><DialogTitle>Marcar como paga</DialogTitle></DialogHeader>
-        {rec && <p className="text-sm text-slate-300">{rec.client_name} · parcela {rec.number}/{rec.of} · <b>{brl(rec.amount_cents)}</b></p>}
+        {rec && <p className="text-sm text-slate-300">{rec.client_name} · {rec.of ? `parcela ${rec.number}/${rec.of}` : `Mensalidade ${rec.number || ""}`} · <b>{brl(rec.amount_cents)}</b></p>}
         <div><Label className="text-xs text-slate-400">Data do pagamento</Label><Input data-testid="gpay-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${fieldCls} mt-1`} /></div>
         <div className="flex gap-2 flex-wrap">
           {methods.map((m) => (

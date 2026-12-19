@@ -769,7 +769,10 @@ def router(approved_user) -> APIRouter:
             elif cur:
                 await db.gestao_receivables.update_one({"_id": cur["_id"]}, {"$set": {"status": "cancelled", "cancelled_at": now_iso(), "replaced_by_undo": rid}})
         await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"status": "open", "undone_by_name": who(user), "undone_at": now_iso()},
-                                                              "$unset": {"paid_date": "", "paid_method": "", "paid_method_label": "", "paid_at": "", "paid_by_name": ""}})
+                                                              "$unset": {"paid_date": "", "paid_method": "", "paid_method_label": "", "paid_at": "", "paid_by_name": "", "proof": ""}})
+        if (rec.get("proof") or {}).get("file_id"):
+            from storage import drop_file
+            await drop_file(rec["proof"]["file_id"])
         if cid:
             await db.gestao_clients.update_one({"_id": cid}, {"$set": {"plan.due_date": rec["due_date"], "plan.due_day": int(rec["due_date"][8:])}})
             from gestao_plan import notify_client_chats

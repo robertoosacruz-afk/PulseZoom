@@ -43,16 +43,19 @@ function PlanCost({ plan, costs, setCosts }) {
 export function PlanTab({ plan, setPlan, lists, setLists }) {
   const [costs, setCosts] = useState({});
   const [prices, setPrices] = useState({});
+  const [auto, setAuto] = useState(null); // last Valor filled from the price table (cleared again if the new plan/telas has no price)
   useEffect(() => {
     api.get("/gestao/plan-costs").then((r) => setCosts(r.data)).catch(() => {});
     api.get("/gestao/plan-prices").then((r) => setPrices(r.data)).catch(() => {});
   }, []);
   const set = (k, v) => {
     const next = k === "plan" && costs[v] != null ? { ...plan, plan: v, total_cost: centsInput(costs[v]) } : { ...plan, [k]: v };
-    const price = (k === "plan" || k === "screens") && priceFor(prices, next.plan, next.screens);
-    setPlan(price ? { ...next, value: price } : next);
+    if (k !== "plan" && k !== "screens") { if (k === "value") setAuto(null); return setPlan(next); }
+    const price = priceFor(prices, next.plan, next.screens);
+    setAuto(price);
+    setPlan(price ? { ...next, value: price } : auto && next.value === auto ? { ...next, value: "" } : next);
   };
-  const setPricesFill = (pr) => { setPrices(pr); setPlan((p) => { const v = priceFor(pr, p.plan, p.screens); return v ? { ...p, value: v } : p; }); };
+  const setPricesFill = (pr) => { setPrices(pr); setPlan((p) => { const v = priceFor(pr, p.plan, p.screens); if (v) setAuto(v); return v ? { ...p, value: v } : p; }); };
   // functional update: keeps whatever was typed while the cost was being saved
   const setCostsFill = (c) => { setCosts(c); setPlan((p) => (p.plan && c[p.plan] != null ? { ...p, total_cost: centsInput(c[p.plan]) } : p)); };
   const inp = (k, extra = {}) => <Input data-testid={`gclient-${k}`} value={plan[k] ?? ""} onChange={(e) => set(k, e.target.value)} className={fieldCls} {...extra} />;

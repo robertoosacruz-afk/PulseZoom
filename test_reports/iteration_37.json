@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the 6 new features in the browser (admin, desktop 1920x1080) plus a 6-test pytest file. Working: attaching a proof in the pay dialog and in Pagas, the 'Comprovante' link (opens the image, 200 image/png), 'Desfazer baixa', the Envios tab and its Todas/Enviadas/Com falha filters (a reminder sent with the bell shows as Falhou with 'WhatsApp desconectado'), the Gestão chart legend and totals and the month counts (cancelling a client raised cancelamentos from 0 to 1 and Cancelado to R$ 30,00), the Caixa 'Recebido no período' block (PIX went from R$ 295,00 to R$ 305,00 after a R$ 10,00 PIX baixa), Data de cadastro pre-filled with today on a new client and the stored value kept on edit, and per-screen plan prices filling Valor (Mensal 1 tela 30,00, 2 telas 50,00; saving Trimestral prices refilled Valor right away). Found 1 functional bug and a few minor issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/gestao/receivables/{rid}/undo (gestao.py ~line 771)", "issue": "Undoing a payment does not remove 'proof' from the reopened charge. If the charge is paid again without a file, Pagas shows the OLD proof's Comprovante link. Seen in the UI and in pytest test_undo_clears_proof. The old file also stays in storage with nothing pointing to it."},
+      {"endpoint": "PUT /api/gestao/plan-prices", "issue": "Setting every screen count of a plan to 0 leaves an empty entry ({\"Trimestral\": {}}) instead of removing the plan key. Harmless."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PlanTab set() in ClientPlanFields.jsx", "issue": "When the chosen plan + Telas has no saved price, Valor keeps the price filled in for an earlier plan. Example: Mensal 2 telas (50,00) -> switch to Trimestral, which has no prices -> Valor still 50,00. Trimestral 90,00 -> Telas 3 -> back to Mensal -> Valor 90,00, which is Trimestral's price. Suggest clearing an auto-filled Valor when no price matches, or only keeping a value the user typed.", "selector": "[data-testid=gclient-value]", "priority": "LOW"},
+      {"component": "PayDialog (GFinance.jsx line 52)", "issue": "For mensalidades (of=0) the dialog shows 'parcela 1/0'. It should read 'Mensalidade 1', as the row does.", "selector": "[data-testid=gpay-dialog]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Caixa diário", "issues": ["The open register was auto-opened 13/12 and is still open on 19/12, so 'Recebido no período' adds up 6 days, not 'today'. This could confuse the user who asked for a daily cash view. Check that the automatic daily close runs."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration38_proof_sendlog_planprices.py", "/app/backend/tests/iter38_setup.py", "/app/test_reports/pytest/iter38.xml"],
+  "action_items": [
+    "In the receivable undo, also $unset 'proof' and drop the stored file, so a paid-again charge does not show the old proof",
+    "PlanTab: do not keep an auto-filled Valor from another plan or screen count when no price matches",
+    "PayDialog: show 'Mensalidade N' when rec.of is 0, instead of 'parcela N/0'",
+    "Optional: remove empty plan entries in /plan-prices; check that the automatic daily cash close runs"
+  ],
+  "critical_code_review_comments": [
+    "gestao.py undo: $unset covers the paid_* fields but not proof",
+    "ProofButton links to /api/media/{id}: opening it in a new tab works because the session cookie is accepted (checked, 200)",
+    "SendLog: rows from the reminder include the 'Abrir chat' link; only failed rows could be seen because WhatsApp is not paired"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration38_proof_sendlog_planprices.py", "/app/backend/tests/iter38_setup.py"],
+  "success_rate": {"backend": "83% (5/6; the 1 failure is the proof-survives-undo bug)", "frontend": "~92% (every requested flow works; 1 stale-proof bug plus 2 low UI issues)"},
+  "seed_data_creation": "Created TEST_Iter38 Proof, TEST_Iter38 Plan and TEST_Iter38 Pytest clients. All deleted afterwards (the baixas were undone first); the 2 conversations the reminders created were deleted by id. Trimestral plan prices were set and then reset to 0 (an empty {} entry remains). Kept: send-log rows for the test clients and the uploaded test proof files. Mensal prices 30/50 were already there and were left as is.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Clerk tickets are single-use: run seed_test_session.py again before each browser login. Run pytest with -n 0 and env TOKEN + REACT_APP_BACKEND_URL. Chat Gestão card proof picker (chat-gestao-proof-btn) was NOT tested, only seen in code. With WhatsApp unpaired, the 'Enviadas' filter is always empty."
+}
