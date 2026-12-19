@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { brl, fmtDate, todayISO, addMonths } from "@/components/gestao/shared";
 import { ChatDiscount } from "@/components/gestao/ChatDiscount";
 import { ChatReceiptBox } from "@/components/gestao/ChatReceiptBox";
+import { ProofPicker, uploadProof } from "@/components/gestao/ProofButton";
 
 const PERIOD = (plan = "") => { const n = plan.toLowerCase(); return n.includes("anual") ? 12 : n.includes("semestr") ? 6 : n.includes("trimestr") ? 3 : n.includes("bimestr") ? 2 : 1; };
 
@@ -15,6 +16,7 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
   const [method, setMethod] = useState("");
   const [busy, setBusy] = useState(false);
   const [paid, setPaid] = useState(null);
+  const [file, setFile] = useState(null);
   useEffect(() => { api.get("/gestao/payment-methods").then((r) => setMethods(r.data)).catch(() => {}); }, []);
   useEffect(() => { setMethod(["Assinatura", "Parcelamento"].includes(p.payment_method) ? "PIX" : p.payment_method || "PIX"); }, [p.payment_method, charge?.id]);
   if (!p.plan && !p.server && !charge && !paid) return null;
@@ -23,6 +25,7 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
     setBusy(true);
     try {
       await api.post(`/gestao/receivables/${charge.id}/pay`, { paid_date: todayISO(), method });
+      if (file) await uploadProof(charge.id, file).then(() => setFile(null)).catch(() => toast.error("Baixa feita, mas o comprovante não foi anexado"));
       toast.success("Baixa registrada. O próximo vencimento já foi criado.");
       const [y, mo] = addMonths(charge.due_date, PERIOD(p.plan)).split("-").map(Number);
       const day = Math.min(p.due_day || Number(charge.due_date.slice(8)), new Date(y, mo, 0).getDate());
@@ -49,7 +52,9 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
             <CheckCircle2 className="h-3.5 w-3.5" /> Dar baixa {brl(charge.amount_cents)}
           </button>
         </div>
-      ) : paid ? null : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
+      ) : null}
+      {charge && <div className="mt-1.5"><ProofPicker file={file} setFile={setFile} testId="chat-gestao-proof" /></div>}
+      {charge ? null : paid ? null : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
       {p.billing && !paid && <ChatDiscount client={client} charge={charge} onDone={onPaid} />}
       {paid && <ChatReceiptBox paid={paid} onClose={() => setPaid(null)} />}
     </div>

@@ -789,6 +789,13 @@ def router(approved_user) -> APIRouter:
             {"$group": {"_id": {"m": {"$substr": ["$sale_date", 0, 7]}, "s": "$status"}, "total": {"$sum": "$total_cents"}, "n": {"$sum": 1}}}]).to_list(48)
         by_month = {a["_id"]["m"]: a["total"] for a in agg if a["_id"]["s"] == "active"}
         cancelled = {a["_id"]["m"]: (a["total"], a["n"]) for a in agg if a["_id"]["s"] == "cancelled"}
+        plans = {a["_id"]: a["t"] for a in await db.gestao_receivables.aggregate([
+            {"$match": {"status": "paid", "plan_client_id": {"$type": "string"}, "paid_date": {"$gte": f"{months[0]}-01"}}},
+            {"$group": {"_id": {"$substr": ["$paid_date", 0, 7]}, "t": {"$sum": "$amount_cents"}}}]).to_list(24)}
+        # clients cancelled in the month (their plan value is what is lost each month)
+        lost = {a["_id"]: (a["t"], a["n"]) for a in await db.gestao_clients.aggregate([
+            {"$match": {"status": "cancelled", "cancelled_at": {"$gte": f"{months[0]}-01"}}},
+            {"$group": {"_id": {"$substr": ["$cancelled_at", 0, 7]}, "t": {"$sum": {"$ifNull": ["$plan.value_cents", 0]}}, "n": {"$sum": 1}}}]).to_list(24)}
         open_recs = await db.gestao_receivables.find({"status": "open"}, {"amount_cents": 1, "due_date": 1}).to_list(10000)
         paid = await db.gestao_receivables.aggregate([
             {"$match": {"status": "paid", "paid_date": {"$regex": f"^{month}"}}},
@@ -812,8 +819,10 @@ def router(approved_user) -> APIRouter:
             "open_count": len(open_recs), "open_cents": sum(x["amount_cents"] for x in open_recs),
             "overdue_count": sum(1 for x in open_recs if x["due_date"] < t),
             "received_month_cents": (paid[0]["t"] if paid else 0) + (cash[0]["t"] if cash else 0),
-            "chart": [{"month": m, "total_cents": by_month.get(m, 0), "cancelled_cents": cancelled.get(m, (0, 0))[0],
-                       "cancelled_count": cancelled.get(m, (0, 0))[1]} for m in months],
+            "month_plans_cents": plans.get(month, 0), "month_client_cancels": lost.get(month, (0, 0))[1],
+            "chart": [{"month": m, "total_cents": by_month.get(m, 0), "plans_cents": plans.get(m, 0),
+                       "cancelled_cents": cancelled.get(m, (0, 0))[0] + lost.get(m, (0, 0))[0],
+                       "cancelled_count": cancelled.get(m, (0, 0))[1] + lost.get(m, (0, 0))[1]} for m in months],
         }
 
     return r

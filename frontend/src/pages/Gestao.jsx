@@ -32,18 +32,19 @@ const MonthTick = ({ x, y, payload }) => (
   </g>
 );
 
-const LEGEND = [["#10b981", "Vendas"], ["#f43f5e", "Cancelamentos"]];
+const LEGEND = [["#10b981", "Vendas"], ["#38bdf8", "Mensalidades"], ["#f43f5e", "Cancelamentos"]];
 
 function SalesChart({ data }) {
-  const rows = data.map((d) => ({ name: d.month, v: d.total_cents / 100, c: d.cancelled_cents / 100, n: d.cancelled_count }));
+  const rows = data.map((d) => ({ name: d.month, v: d.total_cents / 100, p: (d.plans_cents || 0) / 100, c: d.cancelled_cents / 100, n: d.cancelled_count }));
+  const plans = data.reduce((t, d) => t + (d.plans_cents || 0), 0);
   const sold = data.reduce((t, d) => t + d.total_cents, 0);
   const lost = data.reduce((t, d) => t + d.cancelled_cents, 0);
   return (
     <div data-testid="gestao-chart" className="rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <p className="text-sm font-semibold">Vendas e cancelamentos · últimos 12 meses</p>
-          <p data-testid="gestao-chart-totals" className="text-[11px] text-slate-400 mt-0.5">Vendido {brl(sold)} · Cancelado {brl(lost)}</p>
+          <p className="text-sm font-semibold">Vendas, mensalidades e cancelamentos · últimos 12 meses</p>
+          <p data-testid="gestao-chart-totals" className="text-[11px] text-slate-400 mt-0.5">Vendido {brl(sold)} · Mensalidades {brl(plans)} · Cancelado {brl(lost)}</p>
         </div>
         <div className="flex gap-3">{LEGEND.map(([c, l]) => <span key={l} className="flex items-center gap-1.5 text-[11px] text-slate-400"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
       </div>
@@ -52,9 +53,10 @@ function SalesChart({ data }) {
           <BarChart data={rows} barGap={2}>
             <XAxis dataKey="name" tick={<MonthTick />} height={34} axisLine={false} tickLine={false} interval={0} />
             <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }} labelFormatter={(m) => monthLabel(m)}
-              formatter={(v, key, item) => (key === "c" ? [`${brl(Math.round(v * 100))} (${item.payload.n})`, "Cancelado"] : [brl(Math.round(v * 100)), "Vendido"])}
+              formatter={(v, key, item) => (key === "c" ? [`${brl(Math.round(v * 100))} (${item.payload.n})`, "Cancelado"] : [brl(Math.round(v * 100)), key === "p" ? "Mensalidades recebidas" : "Vendido"])}
               contentStyle={{ background: "#0A0D14", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12 }} />
             <Bar dataKey="v" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="p" fill="#38bdf8" radius={[4, 4, 0, 0]} />
             <Bar dataKey="c" fill="#f43f5e" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
@@ -89,7 +91,7 @@ export default function Gestao() {
               {hide ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
             </button>
           </div>
-          {s && <p className="text-xs text-slate-400 mt-1">{s.month_sales} {s.month_sales === 1 ? "venda" : "vendas"} no mês · {hide ? "•••" : brl(s.open_cents)} a receber · lucro <span data-testid="gestao-profit" className={s.profit_month_cents >= 0 ? "text-emerald-300" : "text-rose-300"}>{hide ? "•••" : brl(s.profit_month_cents)}</span></p>}
+          {s && <p className="text-xs text-slate-400 mt-1">{s.month_sales} {s.month_sales === 1 ? "venda" : "vendas"} no mês · <span data-testid="gestao-month-plans">{hide ? "•••" : brl(s.month_plans_cents || 0)} em mensalidades</span> · <span data-testid="gestao-month-cancels">{s.month_client_cancels || 0} cancelamento(s)</span> · {hide ? "•••" : brl(s.open_cents)} a receber · lucro <span data-testid="gestao-profit" className={s.profit_month_cents >= 0 ? "text-emerald-300" : "text-rose-300"}>{hide ? "•••" : brl(s.profit_month_cents)}</span></p>}
         </div>
         <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Tile to="/gestao/clientes" icon={Users} label="Clientes" count={s?.clients} testId="gestao-tile-clientes" delay={0} />

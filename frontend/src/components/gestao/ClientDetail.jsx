@@ -4,6 +4,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { ClientHistory } from "@/components/gestao/ClientHistory";
 import { ClientPanelBox } from "@/components/gestao/ClientPanelBox";
 import { UndoPayButton } from "@/components/gestao/UndoPayButton";
+import { ProofButton } from "@/components/gestao/ProofButton";
 import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
@@ -68,7 +69,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                         <p>{r.of ? `Parcela ${r.number}/${r.of}` : `Mensalidade ${r.number || ""}`} · <span className="font-semibold tabular-nums">{brl(r.amount_cents)}</span></p>
                         <p className="text-[11px] text-slate-500">vence {fmtDate(r.due_date)} · paga {fmtDate(r.paid_date)}{r.paid_by_name ? ` por ${r.paid_by_name}` : ""}</p>
                       </div>
-                      <UndoPayButton rec={{ ...r, client_name: c.name }} onDone={reload} />
+                      <div className="flex flex-col gap-1 items-end"><ProofButton rec={r} onDone={reload} /><UndoPayButton rec={{ ...r, client_name: c.name }} onDone={reload} /></div>
                     </div>
                   ))}
                 </div>

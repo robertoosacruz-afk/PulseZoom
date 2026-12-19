@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { F, PlanTab, InfoTab } from "@/components/gestao/ClientPlanFields";
 import { WaCheck } from "@/components/gestao/WaCheck";
-import { fieldCls, toCents, centsInput } from "@/components/gestao/shared";
+import { fieldCls, toCents, centsInput, todayISO } from "@/components/gestao/shared";
 
 const EMPTY = { name: "", phone: "", phone2: "", document: "", email: "", birth_date: "", notes: "",
   address: { street: "", number: "", district: "", city: "", state: "", zip: "" } };
@@ -31,7 +31,7 @@ export function ClientForm({ open, onOpenChange, client, onSaved, prefill }) {
     if (!open) return;
     setF(client ? { ...EMPTY, ...client, phone2: client.phone2 || "", birth_date: client.birth_date || "", address: { ...EMPTY.address, ...client.address } } : { ...EMPTY, ...prefill });
     setPlan(planIn(client?.plan));
-    setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "", signup_date: client?.info?.signup_date || "", no_messages_until: client?.info?.no_messages_until || "", no_messages_until_time: client?.info?.no_messages_until_time || "" });
+    setInfo({ ...EMPTY_INFO, ...client?.info, app_due: client?.info?.app_due || "", signup_date: client ? client.info?.signup_date || "" : todayISO(), no_messages_until: client?.info?.no_messages_until || "", no_messages_until_time: client?.info?.no_messages_until_time || "" });
     Promise.all([api.get("/gestao/lists"), api.get("/gestao/payment-methods")])
       .then(([l, pm]) => setLists({ ...l.data, payment_methods: pm.data })).catch(() => {});
   }, [open, client]);

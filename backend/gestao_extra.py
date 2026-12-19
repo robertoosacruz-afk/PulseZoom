@@ -109,6 +109,10 @@ class PlanCostsIn(BaseModel):
     costs: dict[str, int]
 
 
+class PlanPricesIn(BaseModel):
+    prices: dict[str, dict[str, int]]
+
+
 class NameIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
 
@@ -139,7 +143,7 @@ async def auto_cash() -> None:
     for c in await db.gestao_cash.find({"status": "open", "date": {"$lt": t}}).to_list(50):
         end = datetime.fromisoformat(f"{c['date']}T23:59:59.999999").replace(tzinfo=TZ).astimezone(timezone.utc).isoformat()
         view = await cash_view({**c, "closed_at": end})
-        keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents")
+        keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents", "received_by_method", "received_cents")
         await db.gestao_cash.update_one({"_id": c["_id"], "status": "open"}, {"$set": {
             "status": "closed", "closed_at": end, "closed_by_name": "Fechamento automático", "counted_cents": view["expected_cents"],
             "closing_expected_cents": view["expected_cents"], "snapshot": {k: view[k] for k in keys}, "auto_closed": True}})
@@ -206,7 +210,14 @@ async def cash_view(c: dict) -> dict:
     recs = await db.gestao_receivables.find({"status": "paid", "paid_method": "dinheiro", "paid_at": rng}, {"amount_cents": 1}).to_list(10000)
     exps = await db.gestao_expenses.find({"method": "dinheiro", "created_at": rng}, {"amount_cents": 1}).to_list(10000)
     moves = c.get("movements", [])
-    parts = {"sales_cents": sum(x["total_cents"] for x in sales), "installments_cents": sum(x["amount_cents"] for x in recs),
+    by_method: dict[str, int] = {}  # everything received in the period, any payment method (PIX, cartão...)
+    for x in await db.gestao_receivables.find({"status": "paid", "paid_at": rng}, {"amount_cents": 1, "paid_method_label": 1, "paid_method": 1}).to_list(10000):
+        k = x.get("paid_method_label") or x.get("paid_method") or "Outros"
+        by_method[k] = by_method.get(k, 0) + x["amount_cents"]
+    for x in await db.gestao_sales.find({"status": "active", "created_at": rng, "payment": {"$nin": ["prazo", "assinatura"]}}, {"total_cents": 1, "payment_label": 1, "payment": 1}).to_list(10000):
+        k = x.get("payment_label") or x.get("payment") or "Outros"
+        by_method[k] = by_method.get(k, 0) + x["total_cents"]
+    parts = {"received_by_method": by_method, "received_cents": sum(by_method.values()), "sales_cents": sum(x["total_cents"] for x in sales), "installments_cents": sum(x["amount_cents"] for x in recs),
              "expenses_cents": sum(x["amount_cents"] for x in exps),
              "supply_cents": sum(m["amount_cents"] for m in moves if m["type"] == "suprimento"),
              "withdraw_cents": sum(m["amount_cents"] for m in moves if m["type"] == "sangria")}
@@ -436,7 +447,7 @@ def router(approved_user) -> APIRouter:
             raise HTTPException(400, "O caixa não está aberto")
         closed_at = now_iso()
         view = await cash_view({**c, "closed_at": closed_at})
-        keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents")
+        keys = ("sales_cents", "installments_cents", "expenses_cents", "supply_cents", "withdraw_cents", "expected_cents", "received_by_method", "received_cents")
         res = await db.gestao_cash.update_one({"_id": c["_id"], "status": "open", "movements": c.get("movements", [])}, {"$set": {
             "status": "closed", "closed_at": closed_at, "closed_by_name": user.get("name") or user.get("email"),
             "counted_cents": body.counted_cents, "closing_expected_cents": view["expected_cents"],
@@ -588,5 +599,36 @@ def router(approved_user) -> APIRouter:
         cur = (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_costs", {})
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_costs": {**cur, **costs}}}, upsert=True)
         return {**cur, **costs}
+
+    @r.get("/plan-prices")
+    async def read_plan_prices():
+        return (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_prices", {})
+
+    @r.put("/plan-prices")
+    async def save_plan_prices(body: PlanPricesIn):
+        """Price of a plan by number of screens ("1", "2"...); merges per plan, 0 removes that screen count."""
+        cur = (await db.settings.find_one({"_id": "gestao"}) or {}).get("plan_prices", {})
+        for plan, by in body.prices.items():
+            plan = plan.strip()[:60]
+            if not plan or "." in plan or plan.startswith("$"):
+                continue
+            row = {**cur.get(plan, {}), **{str(int(k)): max(0, v) for k, v in by.items() if k.isdigit() and 1 <= int(k) <= 20}}
+            cur[plan] = {k: v for k, v in row.items() if v > 0}
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_prices": cur}}, upsert=True)
+        return cur
+
+    @r.get("/send-log")
+    async def send_log(status: Literal["all", "sent", "failed"] = "all"):
+        """Automatic messages (reminders, bulk charges, receipts, summaries) with their current WhatsApp delivery state."""
+        rows = await db.gestao_send_log.find({}).sort("at", -1).to_list(500)
+        live = {m["_id"]: m.get("delivery") for m in await db.messages.find(
+            {"_id": {"$in": [x["message_id"] for x in rows if x.get("message_id")]}}, {"delivery": 1}).to_list(500)}
+        res = []
+        for x in rows:
+            d = live.get(x.get("message_id")) or x.get("delivery") or "failed"
+            ok = d not in ("failed", "local")
+            if status == "all" or (status == "sent") == ok:
+                res.append({**{k: x.get(k) for k in ("kind", "client_id", "client_name", "phone", "conversation_id", "error", "at")}, "id": x["_id"], "delivery": d, "ok": ok})
+        return res[:300]
 
     return r

@@ -10,6 +10,19 @@ import { GPage, Empty, brl, toCents, fmtDate, fieldCls } from "@/components/gest
 const time = (iso) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const Line = ({ k, v, tone = "" }) => <div className="flex justify-between text-sm py-1"><span className="text-slate-400">{k}</span><span className={`tabular-nums ${tone}`}>{v}</span></div>;
 
+// Everything received in this register's period, any method (mensalidades por PIX, cartão...).
+export function Received({ c }) {
+  const rows = Object.entries(c.received_by_method || {}).sort((a, b) => b[1] - a[1]);
+  return (
+    <div data-testid="gcash-received" className="mt-3 border-t border-white/[0.06] pt-2">
+      <div className="flex justify-between text-sm py-1"><span className="font-semibold">Recebido no período (todas as formas)</span><span data-testid="gcash-received-total" className="tabular-nums font-bold text-emerald-300">{brl(c.received_cents || 0)}</span></div>
+      {rows.map(([m, v]) => <Line key={m} k={m} v={brl(v)} />)}
+      {!rows.length && <p className="text-[11px] text-slate-500">Nenhuma baixa ou venda à vista ainda.</p>}
+      <p className="text-[10px] text-slate-500 mt-1">Só o que foi pago em dinheiro entra em "Deve ter na gaveta".</p>
+    </div>
+  );
+}
+
 function OpenCash({ c, onChange }) {
   const [move, setMove] = useState({ type: "sangria", amount: "", note: "" });
   const [counted, setCounted] = useState("");
@@ -31,6 +44,7 @@ function OpenCash({ c, onChange }) {
           <Line k="Sangrias" v={`- ${brl(c.withdraw_cents)}`} tone="text-rose-300" />
           <Line k="Despesas pagas em dinheiro" v={`- ${brl(c.expenses_cents)}`} tone="text-rose-300" />
         </div>
+        <Received c={c} />
       </div>
       <div className="space-y-4">
         <div className="rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-5">
@@ -90,7 +104,7 @@ export default function GCash() {
           const diff = h.counted_cents - h.closing_expected_cents;
           return (
             <div key={h.id} data-testid={`gcash-history-${h.id}`} className="px-4 py-3 flex items-center gap-3 text-sm">
-              <div className="flex-1 min-w-0"><p>{fmtDate(h.date)}</p><p className="text-[11px] text-slate-500 truncate">{time(h.opened_at)} – {time(h.closed_at)} · fechado por {h.closed_by_name}</p></div>
+              <div className="flex-1 min-w-0"><p>{fmtDate(h.date)}</p><p className="text-[11px] text-slate-500 truncate">{time(h.opened_at)} – {time(h.closed_at)} · fechado por {h.closed_by_name}</p>{h.received_cents != null && <p data-testid={`gcash-history-received-${h.id}`} className="text-[11px] text-emerald-300/90">Recebido no dia (todas as formas): {brl(h.received_cents)}</p>}</div>
               <div className="text-right"><p className="tabular-nums">{brl(h.counted_cents)}</p><p className={`text-[11px] tabular-nums ${diff === 0 ? "text-emerald-300" : "text-amber-300"}`}>{diff === 0 ? "Conferido" : `Diferença ${brl(diff)}`}</p></div>
             </div>
           );

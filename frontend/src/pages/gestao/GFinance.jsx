@@ -16,7 +16,9 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { GPage, Empty, brl, fmtDate, todayISO, PAYMENT_LABELS, fieldCls, methodCode } from "@/components/gestao/shared";
 import { UndoPayButton } from "@/components/gestao/UndoPayButton";
-const TABS = [["resumo", "Resumo"], ["lucro", "Lucro por plano"], ["lembretes", "Lembretes automáticos"], ["contas", "Contas"]];
+import { ProofButton, ProofPicker, uploadProof } from "@/components/gestao/ProofButton";
+import { SendLog } from "@/components/gestao/SendLog";
+const TABS = [["resumo", "Resumo"], ["lucro", "Lucro por plano"], ["lembretes", "Lembretes automáticos"], ["contas", "Contas"], ["envios", "Envios"]];
 
 const FILTERS = [["open", "Todas em aberto"], ["overdue", "Vencidas"], ["today", "Vencem hoje"], ["upcoming", "Próximas"], ["paid", "Pagas"]];
 
@@ -24,9 +26,11 @@ function PayDialog({ rec, onOpenChange, onDone }) {
   const [date, setDate] = useState(todayISO());
   const [methods, setMethods] = useState([]);
   const [method, setMethod] = useState("PIX");
+  const [file, setFile] = useState(null);
   useEffect(() => {
     if (!rec) return;
     setDate(todayISO());
+    setFile(null);
     api.get("/gestao/payment-methods").then((r) => {
       const list = r.data.filter((m) => !["prazo", "assinatura"].includes(methodCode(m)));
       setMethods(list.length ? list : r.data);
@@ -34,7 +38,11 @@ function PayDialog({ rec, onOpenChange, onDone }) {
     });
   }, [rec]);
   const pay = async () => {
-    try { await api.post(`/gestao/receivables/${rec.id}/pay`, { paid_date: date, method }); toast.success("Parcela marcada como paga"); onDone(); onOpenChange(false); }
+    try {
+      await api.post(`/gestao/receivables/${rec.id}/pay`, { paid_date: date, method });
+      if (file) await uploadProof(rec.id, file).catch(() => toast.error("Baixa feita, mas o comprovante não foi anexado. Anexe de novo em Pagas."));
+      toast.success("Parcela marcada como paga"); onDone(); onOpenChange(false);
+    }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível marcar"); }
   };
   return (
@@ -49,6 +57,7 @@ function PayDialog({ rec, onOpenChange, onDone }) {
               className={`flex-1 min-w-[30%] rounded-lg border px-2 py-2 text-xs transition-colors ${method === m ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400"}`}>{m}</button>
           ))}
         </div>
+        <ProofPicker file={file} setFile={setFile} />
         <DialogFooter><Button data-testid="gpay-confirm" onClick={pay} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold">Confirmar pagamento</Button></DialogFooter>
       </DialogContent>
     </Dialog>
@@ -86,6 +95,7 @@ export default function GFinance() {
         </TabsContent>
         <TabsContent value="lucro" className="mt-4"><PlanProfit /></TabsContent>
         <TabsContent value="lembretes" className="mt-4"><ReminderSettings onRun={load} /><CustomReminders /><DailySummarySettings /><ReferralSettings /></TabsContent>
+        <TabsContent value="envios" className="mt-4"><SendLog /></TabsContent>
         <TabsContent value="contas" className="mt-4">
       <div className="flex gap-2 flex-wrap">
         {FILTERS.map(([id, label]) => (
@@ -111,7 +121,7 @@ export default function GFinance() {
             )}
             {r.status === "open" ? (
               <Button data-testid={`grec-pay-${r.id}`} size="sm" onClick={() => setPay(r)} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 h-8"><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Paga</Button>
-            ) : <><UndoPayButton rec={r} onDone={load} /><CheckCircle2 className="h-5 w-5 text-emerald-400" /></>}
+            ) : <><ProofButton rec={r} onDone={load} /><UndoPayButton rec={r} onDone={load} /><CheckCircle2 className="h-5 w-5 text-emerald-400" /></>}
           </div>
         ))}
       </div>

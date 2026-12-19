@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { fieldCls, toCents, centsInput } from "@/components/gestao/shared";
 import { ClientSearchField } from "@/components/gestao/ClientSearchField";
+import { PlanPrices, priceFor } from "@/components/gestao/PlanPrices";
 
 export const F = ({ label, className = "", children }) => <div className={className}><Label className="text-xs text-slate-400">{label}</Label><div className="mt-1">{children}</div></div>;
 
@@ -41,8 +42,17 @@ function PlanCost({ plan, costs, setCosts }) {
 
 export function PlanTab({ plan, setPlan, lists, setLists }) {
   const [costs, setCosts] = useState({});
-  useEffect(() => { api.get("/gestao/plan-costs").then((r) => setCosts(r.data)).catch(() => {}); }, []);
-  const set = (k, v) => setPlan(k === "plan" && costs[v] != null ? { ...plan, plan: v, total_cost: centsInput(costs[v]) } : { ...plan, [k]: v });
+  const [prices, setPrices] = useState({});
+  useEffect(() => {
+    api.get("/gestao/plan-costs").then((r) => setCosts(r.data)).catch(() => {});
+    api.get("/gestao/plan-prices").then((r) => setPrices(r.data)).catch(() => {});
+  }, []);
+  const set = (k, v) => {
+    const next = k === "plan" && costs[v] != null ? { ...plan, plan: v, total_cost: centsInput(costs[v]) } : { ...plan, [k]: v };
+    const price = (k === "plan" || k === "screens") && priceFor(prices, next.plan, next.screens);
+    setPlan(price ? { ...next, value: price } : next);
+  };
+  const setPricesFill = (pr) => { setPrices(pr); setPlan((p) => { const v = priceFor(pr, p.plan, p.screens); return v ? { ...p, value: v } : p; }); };
   // functional update: keeps whatever was typed while the cost was being saved
   const setCostsFill = (c) => { setCosts(c); setPlan((p) => (p.plan && c[p.plan] != null ? { ...p, total_cost: centsInput(c[p.plan]) } : p)); };
   const inp = (k, extra = {}) => <Input data-testid={`gclient-${k}`} value={plan[k] ?? ""} onChange={(e) => set(k, e.target.value)} className={fieldCls} {...extra} />;
@@ -52,6 +62,7 @@ export function PlanTab({ plan, setPlan, lists, setLists }) {
       <ListField label="Servidor" k="server" listKey="servers" {...common} />
       <ListField label="Plano" k="plan" listKey="plans" className="col-span-6 sm:col-span-3" note={(m) => (costs[m] ? `custo R$ ${centsInput(costs[m])}` : "")} {...common} />
       <PlanCost plan={plan.plan} costs={costs} setCosts={setCostsFill} />
+      <PlanPrices plan={plan.plan} prices={prices} setPrices={setPricesFill} />
       <F label="Valor (R$)" className="col-span-6 sm:col-span-3">{inp("value", { inputMode: "decimal", placeholder: "0,00" })}</F>
       <ListField label="Forma de pagamento" k="payment_method" listKey="payment_methods" className="col-span-6 sm:col-span-3" {...common} />
       <F label="Vencimento" className="col-span-6 sm:col-span-3">{inp("due_date", { type: "date" })}</F>

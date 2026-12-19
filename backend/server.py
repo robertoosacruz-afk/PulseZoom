@@ -2497,6 +2497,7 @@ async def gestao_send_receipt(sid: str, user=Depends(approved_user)):
     recs = await db.gestao_receivables.find({"sale_id": sid, "status": {"$ne": "cancelled"}}).sort("number", 1).to_list(48)
     conv = await _gestao_conv(client, user)
     msg = await _gestao_pdf(conv, user, "receipt", sale, client, recs, f"Olá, {client['name'].split()[0]}! Segue o comprovante da sua compra.")
+    await _glog("Recibo de venda", client, conv, msg)
     await db.gestao_sales.update_one({"_id": sid}, {"$set": {"receipt_sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
 
@@ -2509,8 +2510,35 @@ async def gestao_send_quote(qid: str, user=Depends(approved_user)):
     client = await db.gestao_clients.find_one({"_id": q["client_id"]}) or {"name": q["client_name"]}
     conv = await _gestao_conv(client, user)
     msg = await _gestao_pdf(conv, user, "quote", q, client, None, f"Olá, {client['name'].split()[0]}! Segue o orçamento solicitado.")
+    await _glog("Orçamento", client, conv, msg)
     await db.gestao_quotes.update_one({"_id": qid}, {"$set": {"sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+PROOF_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"}
+MAX_PROOF = 15 * 1024 * 1024
+
+
+@api.post("/gestao/receivables/{rid}/proof")
+async def gestao_payment_proof(rid: str, file: UploadFile = File(...), user=Depends(approved_user)):
+    """The customer's payment proof (photo or PDF) kept with the paid installment."""
+    rec = await db.gestao_receivables.find_one({"_id": rid, "status": "paid"}, {"proof": 1, "client_id": 1})
+    if not rec:
+        raise HTTPException(404, "Parcela não encontrada ou não está paga")
+    ctype = (file.content_type or "").lower()
+    if ctype not in PROOF_TYPES:
+        raise HTTPException(400, "Envie uma foto (JPG, PNG, WEBP) ou um PDF")
+    raw = await file.read(MAX_PROOF + 1)
+    if len(raw) > MAX_PROOF:
+        raise HTTPException(413, "Comprovante maior que 15 MB")
+    att = await save_file(raw, file.filename or "comprovante", ctype, uploaded_by=str(user["_id"]))
+    proof = {**att, "by_name": user.get("name") or user.get("email"), "at": now_iso()}
+    await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"proof": proof}})
+    if (rec.get("proof") or {}).get("file_id"):
+        await drop_file(rec["proof"]["file_id"])
+    if rec.get("client_id"):
+        await gestao.log_history(rec["client_id"], proof["by_name"], "Comprovante anexado", [{"field": "Comprovante", "old": "—", "new": att["filename"]}])
+    return proof
 
 
 class GMessageIn(BaseModel):
@@ -2560,6 +2588,7 @@ async def gestao_send_payment_receipt(rid: str, body: GMessageIn, user=Depends(a
             await _deliver_file(conv, user, "", media, {}, {})
     else:
         msg = await (_deliver_file(conv, user, text, media, {}, {}) if media else _deliver_text(conv, user, text, {}, {}))
+    await _glog("Comprovante de pagamento", client, conv, msg)
     await db.gestao_receivables.update_one({"_id": rid}, {"$set": {"receipt_sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
 
@@ -2628,10 +2657,12 @@ async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], messag
                 text = gestao_docs.charge_text(message, c, _amount(c, charges), _company())
                 msg = await (_deliver_file(conv, user, text, dict(media), {}, {}) if media else _deliver_text(conv, user, text, {}, {}))
                 key = "failed" if msg["delivery"] == "failed" else "sent"
+                await _glog("Cobrança em massa", c, conv, msg, "WhatsApp desconectado" if key == "failed" else "")
                 if key == "failed":  # allow another try today once WhatsApp is back
                     await db.gestao_clients.update_one({"_id": cid}, {"$unset": {"bulk_charged_on": ""}})
-            except Exception:
+            except Exception as e:
                 log.exception("bulk charge %s", cid)
+                await _glog("Cobrança em massa", c, None, None, getattr(e, "detail", None) or "Erro ao enviar")
                 await db.gestao_clients.update_one({"_id": cid}, {"$unset": {"bulk_charged_on": ""}})
                 key = "failed"
         await db.gestao_bulk.update_one({"_id": job_id}, {"$inc": {key: 1, "done": 1}})
@@ -2772,13 +2803,35 @@ async def gestao_bulk_stop(job_id: str, user=Depends(approved_user)):
 BULK_TASKS: set = set()
 
 
+REMINDER_LABELS = {"before": "Lembrete antes do vencimento", "today": "Lembrete vence hoje", "overdue": "Lembrete vencido"}
+
+
+async def _glog(kind: str, client: dict | None, conv: dict | None = None, msg: dict | None = None, error: str = "") -> None:
+    """Financeiro > Envios: one row per automatic message, the delivery state is read live from the message."""
+    try:
+        c = client or {}
+        await db.gestao_send_log.insert_one({"_id": new_id(), "kind": kind, "client_id": c.get("_id"), "client_name": c.get("name") or (conv or {}).get("customer_name"),
+                                             "phone": c.get("phone") or (conv or {}).get("customer_phone"), "conversation_id": (conv or {}).get("_id"),
+                                             "message_id": (msg or {}).get("id"), "delivery": (msg or {}).get("delivery") or "failed", "error": error, "at": now_iso()})
+    except Exception:
+        log.exception("send log")
+
+
 async def _send_reminder(conv: dict, user: dict, cfg: dict, client: dict, recs: list[dict], pix: str) -> dict:
     """Reminder text, or the photo/video chosen for this reminder kind with the text as its caption."""
     text = reminder_text(cfg["template"], client, recs, _company(), pix)
     media = cfg.get("media")
-    if media and await db.files.find_one({"_id": media["file_id"], "is_deleted": False}, {"_id": 1}):
-        return await _deliver_file(conv, user, text, dict(media), {}, {})
-    return await _deliver_text(conv, user, text, {}, {})
+    kind = cfg.get("name") or REMINDER_LABELS.get(cfg.get("kind"), "Lembrete de cobrança")
+    try:
+        if media and await db.files.find_one({"_id": media["file_id"], "is_deleted": False}, {"_id": 1}):
+            msg = await _deliver_file(conv, user, text, dict(media), {}, {})
+        else:
+            msg = await _deliver_text(conv, user, text, {}, {})
+    except HTTPException as e:
+        await _glog(kind, client, conv, None, str(e.detail))
+        raise
+    await _glog(kind, client, conv, msg, "" if msg["delivery"] != "failed" else "WhatsApp desconectado")
+    return msg
 
 
 async def _remind_client(client_id: str, recs: list[dict], user: dict, cfg: dict, pix: str = "") -> str:
@@ -2796,6 +2849,7 @@ async def _remind_client(client_id: str, recs: list[dict], user: dict, cfg: dict
         conv = await _gestao_conv(client or {}, user)
     except HTTPException:
         await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in claimed]}}, {"$unset": {"reminded_on": ""}})
+        await _glog(cfg.get("name") or REMINDER_LABELS.get(cfg.get("kind"), "Lembrete de cobrança"), client, None, None, "Cliente sem telefone")
         return "no_phone"
     if conv.get("wa_blocked"):
         return "skipped"
@@ -2810,7 +2864,7 @@ async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
     stats: dict = {}
     for kind in kinds:
         for cid, recs in (await due_by_client(kind, rem[kind].get("offset"))).items():
-            st = await _remind_client(cid, recs, user, rem[kind], gs["pix_key"])
+            st = await _remind_client(cid, recs, user, {"kind": kind, **rem[kind]}, gs["pix_key"])
             stats[st] = stats.get(st, 0) + 1
     return stats
 
@@ -2823,7 +2877,8 @@ async def gestao_remind_one(rid: str, user=Depends(approved_user)):
     client = await db.gestao_clients.find_one({"_id": r["client_id"]})
     conv = await _gestao_conv(client or {}, user)
     gs = await get_gsettings()
-    cfg = gs["reminders"][kind_of(r["due_date"]) if r["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"]
+    k = kind_of(r["due_date"]) if r["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"
+    cfg = {"kind": k, **gs["reminders"][k]}
     msg = await _send_reminder(conv, user, cfg, client, [r], gs["pix_key"])
     await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso(), "reminded_on": gestao.today()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
@@ -2892,7 +2947,8 @@ async def _daily_summary(admin: dict | None, now: str, t: str) -> None:
         return
     text = gestao_extra.daily_summary_text(await gestao_extra.due_overview_data(), COMPANY_NAME.get())
     chat = await _open_chat(intl_digits(cfg["phone"]), "Resumo diário", admin)
-    await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
+    conv = await get_conv_or_404(chat["id"])
+    await _glog("Resumo diário (para você)", {"name": "Resumo diário", "phone": cfg["phone"]}, conv, await _deliver_text(conv, admin, text, {}, {}))
 
 
 async def send_owner_text(phone: str, text: str) -> None:
