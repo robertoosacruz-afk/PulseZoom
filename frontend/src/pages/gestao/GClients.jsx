@@ -33,6 +33,7 @@ export default function GClients() {
   };
   const [flt, setFlt] = useState(() => ({ ...NO_FILTER, due: params.get("venc") || "" }));
   const [bulk, setBulk] = useState(false);
+  const [promo, setPromo] = useState(false);
   const [bulkTick, setBulkTick] = useState(0);
   const load = () => api.get("/gestao/clients", { params: { q, status, ...flt } }).then((r) => setItems(r.data)).catch(() => toast.error("Não foi possível carregar os clientes"));
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, status, flt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,7 +64,8 @@ export default function GClients() {
         ))}
       </div>
       <SearchBox testId="gclient-search" value={q} onChange={setQ} placeholder="Buscar por nome, telefone ou CPF/CNPJ…" />
-      <ClientFilters value={flt} onChange={setFlt} count={items.length} onCharge={() => setBulk(true)} />
+      <ClientFilters value={flt} onChange={setFlt} count={items.length} onCharge={() => setBulk(true)} onPromo={() => setPromo(true)} />
+      <BulkChargeDialog promo open={promo} onOpenChange={(v) => { setPromo(v); setBulkTick((n) => n + 1); }} filters={{ q, status, ...flt }} />
       <BulkChargeDialog open={bulk} onOpenChange={(v) => { setBulk(v); setBulkTick((n) => n + 1); }} filters={{ q, status, ...flt }} />
       <BulkProgressBanner refresh={bulkTick} />
       <div className="mt-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">

@@ -7,16 +7,21 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ReminderMedia } from "@/components/gestao/ReminderExtras";
+import { PromoFiles } from "@/components/gestao/PromoFiles";
 import { BulkWhen, BulkScheduledList, fmtWhen } from "@/components/gestao/BulkSchedule";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const KEY = "gestao-bulk-msg";
 const DEFAULT = "Olá, {nome}! Passando para lembrar que o seu plano {plano} de {valor} vence em {vencimento}.\nPara renovar é só pagar pelo Pix e mandar o comprovante aqui. Obrigado! {empresa}";
+const PROMO_KEY = "gestao-promo-msg";
+const PROMO_DEFAULT = "Olá, {nome}! 🎉 Promoção especial da {empresa} para você:\n\n";
 const VARS = ["{nome}", "{valor}", "{vencimento}", "{plano}", "{servidor}", "{pix}", "{empresa}"];
 
 // Sends a WhatsApp charge to every client of the current filter, spaced out, with live progress.
-export function BulkChargeDialog({ open, onOpenChange, filters }) {
-  const [msg, setMsg] = useState(() => localStorage.getItem(KEY) || DEFAULT);
+export function BulkChargeDialog({ open, onOpenChange, filters, promo = false }) {
+  const key = promo ? PROMO_KEY : KEY;
+  const [msg, setMsg] = useState(() => localStorage.getItem(key) || (promo ? PROMO_DEFAULT : DEFAULT));
+  const [files, setFiles] = useState([]);
   const [pv, setPv] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -31,7 +36,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open || job) return;
-    const t = setTimeout(() => api.post("/gestao/charge-bulk/preview", { ...filters, message: msg, repeat }).then((r) => setPv(r.data)).catch(() => setPv(null)), 400);
+    const t = setTimeout(() => api.post("/gestao/charge-bulk/preview", { ...filters, message: msg, repeat, kind: promo ? "promo" : "charge" }).then((r) => setPv(r.data)).catch(() => setPv(null)), 400);
     return () => clearTimeout(t);
   }, [open, msg, JSON.stringify(filters), job, repeat]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -41,11 +46,11 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   }, [job]);
   const start = async () => {
     setBusy(true);
-    localStorage.setItem(KEY, msg);
+    localStorage.setItem(key, msg);
     localStorage.setItem("gestao-bulk-gap", String(secs));
     try {
-      const r = await api.post("/gestao/charge-bulk", { ...filters, message: msg, media, repeat, interval_s: secs, start_at: when });
-      if (when) { toast.success(`Cobrança agendada para ${fmtWhen(when)}`); setWhen(null); setTick((x) => x + 1); return; }
+      const r = await api.post("/gestao/charge-bulk", { ...filters, message: msg, media: promo ? null : media, repeat, interval_s: secs, start_at: when, kind: promo ? "promo" : "charge", files: promo ? files.map((f) => f.file_id) : [] });
+      if (when) { toast.success(`${promo ? "Promoção" : "Cobrança"} agendada para ${fmtWhen(when)}`); setWhen(null); setTick((x) => x + 1); return; }
       setJob({ id: r.data.id, status: "running", total: r.data.total, done: 0, sent: 0, failed: 0 });
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível iniciar o envio"); }
     finally { setBusy(false); }
@@ -55,7 +60,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent data-testid="bulk-charge-dialog" className="bg-[#111622] border-white/[0.08] text-slate-100 max-w-lg max-h-[92vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
-        <DialogHeader><DialogTitle>Cobrar pelo WhatsApp</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{promo ? "Promoção em massa pelo WhatsApp" : "Cobrar pelo WhatsApp"}</DialogTitle></DialogHeader>
         {job ? (
           <div data-testid="bulk-charge-progress" className="space-y-3">
             <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden"><div className="h-full bg-emerald-500 transition-[width]" style={{ width: `${(job.done / Math.max(1, job.total)) * 100}%` }} /></div>
@@ -66,13 +71,13 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
           <div className="space-y-3">
             <BulkScheduledList refresh={`${open}-${tick}`} />
             <Textarea data-testid="bulk-charge-message" rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} maxLength={2000} className="bg-[#0B0E14] border-white/[0.08] text-sm" />
-            <ReminderMedia id="bulk" media={media} onChange={setMedia} />
+            {promo ? <PromoFiles files={files} onChange={setFiles} /> : <ReminderMedia id="bulk" media={media} onChange={setMedia} />}
             <div className="flex flex-wrap gap-1">{VARS.map((v) => <button key={v} type="button" data-testid={`bulk-var-${v.slice(1, -1)}`} onClick={() => setMsg(msg + v)} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[10px] text-slate-400 hover:text-emerald-300">{v}</button>)}</div>
             <div className="grid grid-cols-2 gap-3 rounded-lg border border-white/[0.07] p-3">
-              <label className="flex items-center gap-2 text-xs text-slate-300 col-span-2 sm:col-span-1">
+              {!promo && <label className="flex items-center gap-2 text-xs text-slate-300 col-span-2 sm:col-span-1">
                 <Switch data-testid="bulk-charge-repeat" checked={repeat} onCheckedChange={setRepeat} />
                 Enviar também para quem já foi cobrado hoje
-              </label>
+              </label>}
               <label className="flex items-center gap-2 text-xs text-slate-300 col-span-2 sm:col-span-1">
                 Esperar
                 <Input data-testid="bulk-charge-interval" type="number" min={5} max={600} value={gap} onChange={(e) => setGap(e.target.value)} className="h-8 w-20 bg-[#0B0E14] border-white/[0.08] text-xs" />
@@ -95,7 +100,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters }) {
         )}
         <DialogFooter>
           {job?.status === "running" ? <Button data-testid="bulk-charge-stop" variant="outline" onClick={stop} className="border-rose-500/40 text-rose-300 bg-transparent"><Square className="h-3.5 w-3.5 mr-1" /> Parar envio</Button>
-            : !job && <Button data-testid="bulk-charge-send" disabled={busy || (!when && !pv?.clients) || !msg.trim() || (when && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(when))} onClick={start} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Send className="h-4 w-4 mr-1" /> {when ? `Agendar para ${fmtWhen(when)}` : `Enviar para ${pv?.clients || 0}`}</Button>}
+            : !job && <Button data-testid="bulk-charge-send" disabled={busy || (!when && !pv?.clients) || (!msg.trim() && !(promo && files.length)) || (when && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(when))} onClick={start} className="bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold"><Send className="h-4 w-4 mr-1" /> {when ? `Agendar para ${fmtWhen(when)}` : `Enviar para ${pv?.clients || 0}`}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>
