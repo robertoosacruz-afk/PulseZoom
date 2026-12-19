@@ -770,3 +770,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12: Promoção em massa (Gestão > Clientes, botão 'Promoção em massa'): texto + até 5 arquivos (imagem/banner, vídeo, PDF, áudio), filtros da lista, intervalo, agendamento, progresso; POST /gestao/charge-bulk kind=promo files=[ids]; log 'Promoção em massa' em Envios.
 - 2026-12: Cobrança em massa sem trava diária: pode reenviar quantas vezes precisar (switch removido; done_today só informativo).
 - 2026-12: Contador nos filtros de vencimento (GET /api/gestao/due-counts) e Modelos de promoção (GET/POST/DELETE /api/gestao/promo-templates) no diálogo de Promoção em massa.
+- 2026-12: Catálogo de Apps no chat (botão Apps ao lado do status): logo, códigos Downloader/NTDown, APK (upload em partes), link e observações; Enviar manda logo+legenda e o APK (opcional). /api/app-catalog CRUD, /app-catalog/file, /conversations/{id}/send-app/{aid}.

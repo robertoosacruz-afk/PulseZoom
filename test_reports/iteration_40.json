@@ -1,0 +1,33 @@
+{
+  "summary": "Tested the chat app catalog ('Apps' button) end to end. Backend: 8/8 pytest checks passed: auth required, create/list/update/delete with persistence, chunked APK upload over 1 MB (1.3 MB, content_type set to apk), apk-as-logo rejected with 400, forged file_id dropped, 404s, send with APK (2 messages: logo image with caption + APK document), send without APK (1 message), app with no logo (text only), deleted app returns 404 on send. UI at 1920px: chat-apps-btn sits just left of status-select ('Em Atendimento'). Catalog lists 'ZZ App Teste'. New app form worked: logo upload with preview, 1.4 MB chunked APK upload showing its name, a link without http gives the error toast and keeps the form open, save adds the app to the list. Edit loads every field and saves. Send with the switch on adds 2 messages, the switch off adds 1, and the caption has the name, Código Downloader, Código NTDown, Baixar pelo navegador and the notes. Delete with confirm removes the app. At 412px there is no horizontal overflow, the Apps button shows as an icon only and the dialog fits.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST/PUT /api/app-catalog", "issue": "The backend does not check the link field. 'javascript:alert(1)' was saved with 200. Only the frontend requires http(s). Add a server-side ^https?:// check."},
+      {"endpoint": "/api/app-catalog (all)", "issue": "No role check: members (attendants) can create, edit and delete catalog apps. Confirm this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat header at 412px", "issues": ["The header actions wrap to two rows. The Apps icon button ends row 1 and the status select starts row 2, so on mobile Apps is not directly next to 'Em Atendimento'. Layout is not broken (scrollWidth equals viewport width)."]},
+      {"screen": "Chat header (groups)", "issues": ["AppCatalogButton also shows in group chats. Other per-customer controls are hidden with !conv.is_group. Decide whether group chats should have it."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration40_app_catalog.py", "/app/test_reports/pytest/pytest_iter40.xml"],
+  "action_items": [
+    "Optional: check the link starts with http(s) on the backend in AppCatalogIn",
+    "Optional: decide on admin-only editing of the catalog, and whether to hide the Apps button in group chats"
+  ],
+  "critical_code_review_comments": [
+    "AppCatalogButton.remove: api.delete(...).then(load).catch(...) also shows the error toast if load fails. Minor.",
+    "send_app: if sending the logo message fails, the APK is still sent. The APK delivery result is not returned or surfaced to the UI. Minor."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration40_app_catalog.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created a TEST_AppCatalog conversation (+55 11 90000-4040) through /conversations/simulate, plus TEST_ apps and files. Cleanup: the conversation and its 8 messages were deleted by id. TEST_ apps were deleted through the API. 'ZZ App Teste' was soft-deleted (is_deleted=true) as asked. The uploaded file records remain in storage. The simulate helper may also have created a contact for that phone number.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the backend test with -n0 (pytest.ini adds xdist args). It reads TOKENs from /tmp/creds.txt (seed_test_session output: grep TOKEN|TICKET). Messages sent in preview are saved with delivery 'local' because WhatsApp is not paired."
+}

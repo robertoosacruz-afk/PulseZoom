@@ -2584,7 +2584,7 @@ class AppCatalogIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     downloader: str = Field("", max_length=40)
     ntdown: str = Field("", max_length=40)
-    link: str = Field("", max_length=500)
+    link: str = Field("", max_length=500, pattern=r"^\s*(https?://\S+)?\s*$")
     notes: str = Field("", max_length=1000)
     logo: Optional[AppFileIn] = None
     apk: Optional[AppFileIn] = None
