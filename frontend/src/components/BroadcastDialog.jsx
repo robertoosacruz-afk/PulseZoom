@@ -15,10 +15,10 @@ const minutes = (s) => (s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`);
 // Sends a banner to the chosen groups (vencidos / vencem hoje / vão vencer), one by one 5-10 s apart.
 const TAGS = [["{nome}", "Nome"], ["{valor}", "Valor"], ["{vencimento}", "Vencimento"], ["{plano}", "Plano"], ["{servidor}", "Servidor"], ["{pix}", "Pix"], ["{empresa}", "Empresa"]];
 const GROUPS = [["late", "Vencidos", "text-rose-300 border-rose-500/40 bg-rose-500/10"], ["today", "Vencem hoje", "text-amber-300 border-amber-500/40 bg-amber-500/10"],
-  ["soon", "Vão vencer (7 dias)", "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"]];
+  ["soon", "Vão vencer (7 dias)", "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"], ["all", "Todos os clientes ativos (promoção)", "text-sky-300 border-sky-500/40 bg-sky-500/10"]];
 const key = (raw) => raw.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s_-]/g, "");
 const fill = (t, c) => t.replace(/\{([^{}\n]{1,40})\}/g, (m, k) => c.tags?.[key(k)] ?? m);
-const LABEL = { late: "Vencido", today: "Vence hoje", soon: "Vence" };
+const LABEL = { late: "Vencido", today: "Vence hoje", soon: "Vence", all: "Ativo" };
 
 export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   const [audience, setAudience] = useState(null);
@@ -27,7 +27,8 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
   const [editFile, setEditFile] = useState(null);
   const [custom, setCustom] = useState(null);
   const [groups, setGroups] = useState(["late", "today", "soon"]);
-  const toggle = (g) => setGroups((x) => (x.includes(g) ? (x.length > 1 ? x.filter((y) => y !== g) : x) : [...x, g]));
+  const toggle = (g) => setGroups((x) => (g === "all" ? (x.includes("all") ? ["late", "today", "soon"] : ["all"])
+    : x.includes(g) ? (x.length > 1 ? x.filter((y) => y !== g) : x) : [...x.filter((y) => y !== "all"), g]));
   const openEditor = async () => {
     try { setEditFile(custom?.file || await fetchMediaFile(banner.image.file_id, banner.image.filename, banner.image.content_type)); }
     catch { toast.error("Não foi possível abrir a imagem"); }
@@ -82,8 +83,8 @@ export const BroadcastDialog = ({ banner, onOpenChange, onStarted }) => {
               {audience.items.map((c) => (
                 <div key={c.id} data-testid={`broadcast-target-${c.id}`} className="flex items-center justify-between px-3 py-1.5 text-xs">
                   <span className="truncate">{c.name}</span>
-                  <span className={c.group === "late" ? "text-rose-400" : c.group === "today" ? "text-amber-300" : "text-emerald-300"}>
-                    {LABEL[c.group]}{c.group === "today" ? "" : ` ${fmt(c.date)}`}
+                  <span className={c.group === "late" ? "text-rose-400" : c.group === "today" ? "text-amber-300" : c.group === "all" ? "text-sky-300" : "text-emerald-300"}>
+                    {c.group === "all" ? (c.date ? `Vence ${fmt(c.date)}` : LABEL.all) : `${LABEL[c.group]}${c.group === "today" ? "" : ` ${fmt(c.date)}`}`}
                   </span>
                 </div>
               ))}

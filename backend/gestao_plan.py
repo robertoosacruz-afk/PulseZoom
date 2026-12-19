@@ -155,8 +155,9 @@ async def on_charge_paid(rec: dict) -> None:
     asyncio.create_task(on_paid(cid))  # panel login can take seconds: don't hold the baixa
 
 
-async def credit_referrer(cid: str) -> None:
-    """First monthly charge paid by a referred client: the client who referred them gets the automatic referral discount (once)."""
+async def credit_referrer(cid: str, on_signup: bool = False) -> None:
+    """The client who referred `cid` gets the automatic referral discount (once): as soon as the referred client is saved
+    (on_signup), or on their first monthly charge paid for older records."""
     cfg = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})
     if not (cfg.get("enabled") and cfg.get("cents")):
         return
@@ -164,7 +165,7 @@ async def credit_referrer(cid: str) -> None:
     ref = ((c or {}).get("info") or {}).get("referred_by", "").strip()
     if not ref or c.get("referral_credited"):
         return
-    if await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": "paid"}) != 1:
+    if not on_signup and await db.gestao_receivables.count_documents({"plan_client_id": cid, "status": "paid"}) != 1:
         return  # only on the first monthly charge
     import re
     from gestao import fmt_val, log_history
@@ -188,7 +189,7 @@ async def credit_referrer(cid: str) -> None:
         pend = (r.get("discount_next") or {}).get("cents") or 0
         await db.gestao_clients.update_one({"_id": r["_id"]}, {"$set": {"discount_next": {"cents": pend + cfg["cents"], "note": note, "by_name": "Automático", "at": now_iso()}}})
         where = "na próxima mensalidade"
-    await log_history(r["_id"], "Automático", f"Desconto de indicação {where} ({c['name']} pagou a 1ª mensalidade)",
+    await log_history(r["_id"], "Automático", f"Desconto de indicação {where} ({c['name']} {'foi cadastrado' if on_signup else 'pagou a 1ª mensalidade'})",
                       [{"field": "Desconto", "old": "—", "new": fmt_val("x_cents", cfg["cents"])}])
     await notify_client_chats(r["_id"])
     await _bonus_check(r, cfg)

@@ -1383,7 +1383,7 @@ BANNER_GROUPS = ("late", "today", "soon")
 class BroadcastBody(BaseModel):
     caption: str = Field(default="", max_length=1000)
     image_file_id: Optional[str] = None
-    groups: list[Literal["late", "today", "soon"]] = Field(default_factory=lambda: list(BANNER_GROUPS), min_length=1)
+    groups: list[Literal["late", "today", "soon", "all"]] = Field(default_factory=lambda: list(BANNER_GROUPS), min_length=1)
 
 
 def _due_group(view: dict) -> str | None:
@@ -1419,11 +1419,34 @@ async def _due_audience(groups=BANNER_GROUPS) -> list[dict]:
     return out
 
 
+async def _active_clients() -> list[dict]:
+    """Promoções: every active Gestão client with a phone who didn't ask for no messages, with the message tags."""
+    t = gestao.today()
+    out, seen, company = [], set(), _company()
+    for g in await db.gestao_clients.find({"status": {"$ne": "cancelled"}, "phone": {"$nin": [None, ""]}, "info.no_messages": {"$ne": True},
+                                           "$or": [{"info.no_messages_until": {"$in": [None, ""]}}, {"info.no_messages_until": {"$lt": t}}]}).sort("name", 1).to_list(20000):
+        key = g.get("phone_key") or g["phone"]
+        if key in seen:
+            continue
+        seen.add(key)
+        plan, name = g.get("plan") or {}, (g.get("name") or "").strip()
+        g["tags"] = {"nome": name.split()[0] if name else "", "primeironome": name.split()[0] if name else "", "nomecompleto": name,
+                     "valor": gestao_docs.brl(plan.get("value_cents") or 0), "vencimento": gestao_docs.br_date(plan["due_date"]) if plan.get("due_date") else "",
+                     "plano": plan.get("plan") or "", "servidor": plan.get("server") or "", "pix": plan.get("pix") or "", "empresa": company}
+        out.append(g)
+    return out
+
+
 @api.get("/banners/audience")
 async def banner_audience(groups: str = "late,today,soon", user=Depends(approved_user)):
+    if "all" in groups.split(","):
+        clients = await _active_clients()
+        return {"count": len(clients), "counts": {"all": len(clients)}, "items": [
+            {"id": g["_id"], "name": g.get("name"), "status": "all", "group": "all", "date": (g.get("plan") or {}).get("due_date"), "tags": g["tags"]} for g in clients]}
     chosen = tuple(g for g in groups.split(",") if g in BANNER_GROUPS)
     convs = await _due_audience(BANNER_GROUPS)
     counts = {g: sum(1 for c in convs if c["due_group"] == g) for g in BANNER_GROUPS}
+    counts["all"] = len(await _active_clients())
     items = [{"id": c["_id"], "name": c.get("customer_name"), "status": c["billing"]["status"], "group": c["due_group"],
               "date": c["billing"]["shown_date"], "tags": c["tags"]} for c in convs if c["due_group"] in chosen]
     return {"count": len(items), "counts": counts, "items": items}
@@ -1435,7 +1458,8 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
     b = await get_banner(banner_id)
     if not await wa_paired():
         raise HTTPException(400, "Conecte o WhatsApp antes de enviar em massa")
-    targets = await _due_audience(tuple(body.groups))
+    every = "all" in body.groups
+    targets = await _active_clients() if every else await _due_audience(tuple(body.groups))
     if not targets:
         raise HTTPException(400, "Nenhum cliente nos grupos escolhidos")
     image = b["image"]
@@ -1446,9 +1470,19 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
         image = attachment_out(rec)
     bc = await start_broadcast(b, len(targets), body.caption.strip(), user)
     at = datetime.now(timezone.utc)
-    for conv in targets:
-        await _deliver_file(conv, user, gestao_docs.fill_tags(bc["caption"], conv["tags"]), image, {"broadcast": True},
-                            {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
+    for t in targets:
+        conv = t
+        if every:
+            try:
+                conv = await _gestao_conv(t, user)
+            except HTTPException:
+                continue
+            if conv.get("wa_blocked"):
+                continue
+        msg = await _deliver_file(conv, user, gestao_docs.fill_tags(bc["caption"], t["tags"]), image, {"broadcast": True},
+                                  {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
+        if every:
+            await _glog("Promoção em massa", t, conv, msg)
         at += spacing()
     return {"queued": len(targets), "broadcast_id": bc["_id"], "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
 
@@ -2875,6 +2909,8 @@ async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
         for kind, cid, recs in jobs:
             if sent_one:  # never fire everything at once: WhatsApp flags bursts as spam
                 await asyncio.sleep(gs["interval_s"])
+            if await _run_hold(run_id) == "cancelled":
+                break
             try:
                 st = await _remind_client(cid, recs, user, {"kind": kind, **rem[kind]}, gs["pix_key"])
             except Exception:
@@ -2885,8 +2921,31 @@ async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
             bucket = "skipped" if not sent_one else "failed" if st == "failed" else "sent"
             await db.gestao_reminder_runs.update_one({"_id": run_id}, {"$inc": {"done": 1, bucket: 1}, "$set": {"updated_at": now_iso()}})
     finally:
-        await db.gestao_reminder_runs.update_one({"_id": run_id}, {"$set": {"status": "done", "finished_at": now_iso()}})
+        await db.gestao_reminder_runs.update_one({"_id": run_id, "status": {"$ne": "cancelled"}}, {"$set": {"status": "done", "finished_at": now_iso()}})
     return stats
+
+
+async def _run_hold(run_id: str) -> str:
+    """Waits while the run is paused (heartbeat keeps it from looking dead); returns the status to go on with."""
+    while True:
+        r = await db.gestao_reminder_runs.find_one({"_id": run_id}, {"status": 1})
+        if not r or r["status"] != "paused":
+            return (r or {}).get("status", "cancelled")
+        await db.gestao_reminder_runs.update_one({"_id": run_id}, {"$set": {"updated_at": now_iso()}})
+        await asyncio.sleep(3)
+
+
+@api.post("/gestao/reminders/progress/{action}")
+async def gestao_remind_control(action: Literal["pause", "resume", "cancel"], user=Depends(approved_user)):
+    """Pausar / continuar / cancelar the reminder run in progress (cancel: the rest is not sent today)."""
+    src = {"pause": ["running"], "resume": ["paused"], "cancel": ["running", "paused"]}[action]
+    to = {"pause": "paused", "resume": "running", "cancel": "cancelled"}[action]
+    r = await db.gestao_reminder_runs.find_one_and_update({"status": {"$in": src}}, {"$set": {
+        "status": to, "updated_at": now_iso(), f"{action}_by_name": user.get("name") or user.get("email"),
+        **({"finished_at": now_iso()} if action == "cancel" else {})}}, sort=[("started_at", -1)])
+    if not r:
+        raise HTTPException(404, "Nenhum envio em andamento")
+    return {"ok": True, "status": to}
 
 
 @api.get("/gestao/reminders/progress")
@@ -2894,12 +2953,12 @@ async def gestao_remind_progress(user=Depends(approved_user)):
     r = await db.gestao_reminder_runs.find_one({}, sort=[("started_at", -1)])
     if not r:
         return None
-    if r["status"] == "running" and r.get("updated_at", r["started_at"]) < (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat() \
+    if r["status"] in ("running", "paused") and r.get("updated_at", r["started_at"]) < (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat() \
             and r["started_at"] < (datetime.now(timezone.utc) - timedelta(seconds=r["interval_s"] * 2 + 900)).isoformat():
         r["status"] = "stopped"  # server restarted mid-run; the next scheduled run picks the rest up
     left = r["total"] - r["done"]
     return {**{k: r.get(k) for k in ("total", "done", "sent", "failed", "skipped", "interval_s", "status", "started_at", "finished_at")},
-            "left": left, "eta_s": left * r["interval_s"] if r["status"] == "running" else 0}
+            "left": left, "eta_s": left * r["interval_s"] if r["status"] in ("running", "paused") else 0}
 
 
 @api.post("/gestao/receivables/{rid}/remind")

@@ -35,9 +35,9 @@ function ItemRow({ it, i, onChange, onRemove }) {
   return (
     <div data-testid={`gsale-item-${i}`} className="grid grid-cols-12 gap-2 items-center">
       <p className="col-span-12 sm:col-span-5 text-sm truncate flex items-center gap-2"><Thumb photo={it.photo} />{it.name}</p>
-      <Input data-testid={`gsale-item-qty-${i}`} type="number" min={1} value={it.qty} onChange={(e) => onChange({ ...it, qty: Math.max(1, Number(e.target.value) || 1) })} className={`${fieldCls} col-span-3 sm:col-span-2 h-9`} />
+      <Input data-testid={`gsale-item-qty-${i}`} type="number" min={1} value={it.qty} onChange={(e) => onChange({ ...it, qty: e.target.value === "" ? "" : Math.max(1, Number(e.target.value) || 1) })} onBlur={() => it.qty === "" && onChange({ ...it, qty: 1 })} onFocus={(e) => e.target.select()} className={`${fieldCls} col-span-3 sm:col-span-2 h-9`} />
       <Input data-testid={`gsale-item-price-${i}`} inputMode="decimal" value={it.price} onChange={(e) => onChange({ ...it, price: e.target.value })} className={`${fieldCls} col-span-5 sm:col-span-3 h-9`} />
-      <p className="col-span-3 sm:col-span-1 text-xs text-right tabular-nums text-slate-300">{brl(it.qty * toCents(it.price))}</p>
+      <p className="col-span-3 sm:col-span-1 text-xs text-right tabular-nums text-slate-300">{brl((Number(it.qty) || 0) * toCents(it.price))}</p>
       <button type="button" data-testid={`gsale-item-remove-${i}`} onClick={onRemove} className="col-span-1 text-slate-500 hover:text-rose-400 justify-self-end"><Trash2 className="h-4 w-4" /></button>
     </div>
   );
@@ -68,13 +68,13 @@ export function SaleForm({ open, onOpenChange, onSaved, mode = "sale", source = 
     api.get("/gestao/products").then((r) => setProducts(r.data.filter((p) => p.active)));
   }, [open, source]);
   const addProduct = (pid) => { const p = products.find((x) => x.id === pid); setF({ ...f, items: [...f.items, { product_id: p.id, name: p.name, photo: p.photo, qty: 1, price: centsInput(p.price_cents) }] }); };
-  const subtotal = f.items.reduce((s, it) => s + it.qty * toCents(it.price), 0);
+  const subtotal = f.items.reduce((s, it) => s + (Number(it.qty) || 0) * toCents(it.price), 0);
   const total = Math.max(subtotal - toCents(f.discount), 0);
   const save = async () => {
     if (!f.client_id) return toast.error("Escolha o cliente");
     if (!f.items.length) return toast.error("Adicione pelo menos um produto");
     setBusy(true);
-    const items = f.items.map((it) => ({ product_id: it.product_id, qty: it.qty, unit_cents: toCents(it.price) }));
+    const items = f.items.map((it) => ({ product_id: it.product_id, qty: Number(it.qty) || 1, unit_cents: toCents(it.price) }));
     if (isQuote) {
       const body = { client_id: f.client_id, items, discount_cents: toCents(f.discount), valid_until: f.valid_until || null, notes: f.notes };
       try {

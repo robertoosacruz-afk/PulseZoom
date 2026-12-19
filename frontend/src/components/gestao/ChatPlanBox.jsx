@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { brl, fmtDate, todayISO, addMonths } from "@/components/gestao/shared";
 import { ChatDiscount } from "@/components/gestao/ChatDiscount";
 import { ChatReceiptBox } from "@/components/gestao/ChatReceiptBox";
-import { ProofPicker, uploadProof } from "@/components/gestao/ProofButton";
+import { ProofPicker, ProofButton, uploadProof } from "@/components/gestao/ProofButton";
 
 const PERIOD = (plan = "") => { const n = plan.toLowerCase(); return n.includes("anual") ? 12 : n.includes("semestr") ? 6 : n.includes("trimestr") ? 3 : n.includes("bimestr") ? 2 : 1; };
 
@@ -25,14 +25,14 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
     setBusy(true);
     try {
       await api.post(`/gestao/receivables/${charge.id}/pay`, { paid_date: todayISO(), method });
-      if (file) await uploadProof(charge.id, file).then(() => setFile(null)).catch(() => toast.error("Baixa feita, mas o comprovante não foi anexado"));
+      const proof = file ? await uploadProof(charge.id, file).then((r) => { setFile(null); return r.data; }).catch(() => { toast.error("Baixa feita, mas o comprovante não foi anexado. Anexe abaixo."); return null; }) : null;
       toast.success("Baixa registrada. O próximo vencimento já foi criado.");
       const [y, mo] = addMonths(charge.due_date, PERIOD(p.plan)).split("-").map(Number);
       const day = Math.min(p.due_day || Number(charge.due_date.slice(8)), new Date(y, mo, 0).getDate());
       const next = fmtDate(`${y}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
       const fallback = `Olá, ${client.name.split(" ")[0]}! Recebemos seu pagamento de ${brl(charge.amount_cents)}${p.plan ? ` referente ao plano ${p.plan}` : ""}. Obrigado!\nPróximo vencimento: ${next}.`;
       const tpl = await api.get(`/gestao/receivables/${charge.id}/receipt-text`).then((r) => r.data).catch(() => ({ text: fallback, media: null }));
-      setPaid({ id: charge.id, conversationId, message: tpl.text, media: tpl.media });
+      setPaid({ id: charge.id, conversationId, message: tpl.text, media: tpl.media, proof });
       onPaid();
     } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível dar baixa"); }
     finally { setBusy(false); }
@@ -56,6 +56,12 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
       {charge && <div className="mt-1.5"><ProofPicker file={file} setFile={setFile} testId="chat-gestao-proof" /></div>}
       {charge ? null : paid ? null : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
       {p.billing && !paid && <ChatDiscount client={client} charge={charge} onDone={onPaid} />}
+      {paid && (
+        <div data-testid="chat-gestao-paid-proof" className="mt-2 flex items-center gap-2 text-[11px] text-slate-400">
+          <span>{paid.proof ? "Comprovante salvo na baixa:" : "Anexar comprovante desta baixa:"}</span>
+          <ProofButton rec={{ id: paid.id, proof: paid.proof }} onDone={(proof) => setPaid((x) => ({ ...x, proof }))} />
+        </div>
+      )}
       {paid && <ChatReceiptBox paid={paid} onClose={() => setPaid(null)} />}
     </div>
   );

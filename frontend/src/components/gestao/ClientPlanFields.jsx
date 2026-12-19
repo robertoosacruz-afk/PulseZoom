@@ -8,6 +8,13 @@ import { api } from "@/lib/api";
 import { fieldCls, toCents, centsInput } from "@/components/gestao/shared";
 import { ClientSearchField } from "@/components/gestao/ClientSearchField";
 import { PlanPrices, priceFor } from "@/components/gestao/PlanPrices";
+import { Copy } from "lucide-react";
+
+const CopyBtn = ({ v, k, id }) => (
+  <button type="button" data-testid={`gclient-form-copy-${id}`} disabled={!v} title={`Copiar ${k}`}
+    onClick={() => navigator.clipboard.writeText(v).then(() => toast.success(`${k} copiado`)).catch(() => toast.error("Não foi possível copiar"))}
+    className="shrink-0 h-9 w-9 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40 disabled:opacity-30 transition-colors"><Copy className="h-4 w-4" /></button>
+);
 
 export const F = ({ label, className = "", children }) => <div className={className}><Label className="text-xs text-slate-400">{label}</Label><div className="mt-1">{children}</div></div>;
 
@@ -103,8 +110,8 @@ export function InfoTab({ info, setInfo, lists, setLists }) {
       <ListField label="Dispositivo" k="device" listKey="devices" {...common} />
       <ListField label="Aplicativo" k="app" listKey="apps" className="col-span-6 sm:col-span-3" {...common} />
       <F label="Vencimento do aplicativo" className="col-span-6 sm:col-span-3">{inp("app_due", { type: "date" })}</F>
-      <F label="Mac" className="col-span-6 sm:col-span-3">{inp("mac", { placeholder: "00:00:00:00:00:00 (opcional)" })}</F>
-      <F label="Device key ou OTP code" className="col-span-6 sm:col-span-3">{inp("device_key", { placeholder: "Opcional" })}</F>
+      <F label="Mac" className="col-span-6 sm:col-span-3"><div className="flex gap-1.5">{inp("mac", { placeholder: "00:00:00:00:00:00 (opcional)" })}<CopyBtn v={info.mac} k="Mac" id="mac" /></div></F>
+      <F label="Device key ou OTP code" className="col-span-6 sm:col-span-3"><div className="flex gap-1.5">{inp("device_key", { placeholder: "Opcional" })}<CopyBtn v={info.device_key} k="Device key" id="device-key" /></div></F>
       <F label="Tipo de cliente" className="col-span-6 sm:col-span-4"><Pills testId="gclient-type" value={info.client_type} onChange={(v) => set("client_type", v)}
         options={[["P2P", "P2P"], ["IPTV", "IPTV"], ["IPTV + P2P", "IPTV + P2P"]]} /></F>
       <F label="Possui ponto celular?" className="col-span-6 sm:col-span-2"><Pills testId="gclient-cell" value={info.has_cell_point} onChange={(v) => set("has_cell_point", v)}

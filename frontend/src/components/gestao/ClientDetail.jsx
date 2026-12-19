@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Copy } from "lucide-react";
 import { api } from "@/lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ClientHistory } from "@/components/gestao/ClientHistory";
@@ -8,6 +10,11 @@ import { ProofButton } from "@/components/gestao/ProofButton";
 import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
+const CopyRow = ({ k, v, id }) => (v ? (
+  <p className="text-sm flex items-center gap-1.5"><span className="text-slate-500">{k}: </span><span data-testid={`gclient-${id}-value`} className="font-mono break-all">{v}</span>
+    <button type="button" data-testid={`gclient-copy-${id}`} title={`Copiar ${k}`} onClick={() => navigator.clipboard.writeText(v).then(() => toast.success(`${k} copiado`)).catch(() => toast.error("Não foi possível copiar"))}
+      className="shrink-0 h-7 w-7 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40 transition-colors"><Copy className="h-3.5 w-3.5" /></button></p>
+) : null);
 
 export function ClientDetail({ clientId, onOpenChange }) {
   const [c, setC] = useState(null);
@@ -48,8 +55,8 @@ export function ClientDetail({ clientId, onOpenChange }) {
               <div data-testid="gclient-info" className="rounded-xl border border-white/[0.07] p-3 space-y-1">
                 <p className="text-sm font-semibold mb-1">Info</p>
                 <Row k="Captação" v={inf.source} /><Row k="Indicado por" v={inf.referred_by} /><Row k="Dispositivo" v={inf.device} />
-                <Row k="Aplicativo" v={inf.app} /><Row k="Venc. aplicativo" v={fmtDate(inf.app_due)} /><Row k="Mac" v={inf.mac} />
-                <Row k="Device key" v={inf.device_key} />
+                <Row k="Aplicativo" v={inf.app} /><Row k="Venc. aplicativo" v={fmtDate(inf.app_due)} /><CopyRow k="Mac" v={inf.mac} id="mac" />
+                <CopyRow k="Device key" v={inf.device_key} id="device-key" />
                 <Row k="Tipo de cliente" v={inf.client_type} /><Row k="Ponto celular" v={inf.has_cell_point == null ? "" : inf.has_cell_point ? "Sim" : "Não"} />
                 <Row k="Cliente desde" v={inf.signup_date ? inf.signup_date.split("-").reverse().join("/") : ""} />
                 <Row k="Mensagens" v={inf.no_messages ? "Não recebe" : inf.no_messages_until ? `Pausadas até ${inf.no_messages_until.split("-").reverse().join("/")}${inf.no_messages_until_time ? ` às ${inf.no_messages_until_time}` : ""}` : ""} />

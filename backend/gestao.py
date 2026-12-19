@@ -461,6 +461,9 @@ def router(approved_user) -> APIRouter:
         await sync_plan_charge(doc["_id"])
         from gestao_plan import notify_client_chats
         await notify_client_chats(doc["_id"])  # the chat with this number shows the due date right away
+        if body.info.referred_by.strip():
+            from gestao_plan import credit_referrer
+            await credit_referrer(doc["_id"], on_signup=True)
         return out(doc)
 
     @r.put("/clients/{cid}")
@@ -492,8 +495,10 @@ def router(approved_user) -> APIRouter:
         await db.gestao_sales.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await db.gestao_receivables.update_many({"client_id": cid}, {"$set": {"client_name": body.name}})
         await sync_plan_charge(cid)
-        from gestao_plan import notify_client_chats
+        from gestao_plan import notify_client_chats, credit_referrer
         await notify_client_chats(cid)
+        if body.info.referred_by.strip() and body.info.referred_by.strip() != ((c.get("info") or {}).get("referred_by") or "").strip():
+            await credit_referrer(cid, on_signup=True)  # "Indicado por" filled in now: the referrer gets the discount
         return out(await db.gestao_clients.find_one({"_id": cid}))
 
     @r.get("/clients/{cid}")
