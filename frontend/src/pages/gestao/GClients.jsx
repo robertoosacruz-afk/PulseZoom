@@ -64,7 +64,7 @@ export default function GClients() {
         ))}
       </div>
       <SearchBox testId="gclient-search" value={q} onChange={setQ} placeholder="Buscar por nome, telefone ou CPF/CNPJ…" />
-      <ClientFilters value={flt} onChange={setFlt} count={items.length} onCharge={() => setBulk(true)} onPromo={() => setPromo(true)} />
+      <ClientFilters value={flt} onChange={setFlt} count={items.length} q={q} status={status} refresh={items} onCharge={() => setBulk(true)} onPromo={() => setPromo(true)} />
       <BulkChargeDialog promo open={promo} onOpenChange={(v) => { setPromo(v); setBulkTick((n) => n + 1); }} filters={{ q, status, ...flt }} />
       <BulkChargeDialog open={bulk} onOpenChange={(v) => { setBulk(v); setBulkTick((n) => n + 1); }} filters={{ q, status, ...flt }} />
       <BulkProgressBanner refresh={bulkTick} />

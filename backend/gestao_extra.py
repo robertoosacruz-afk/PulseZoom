@@ -110,6 +110,18 @@ class PlanCostsIn(BaseModel):
     costs: dict[str, int]
 
 
+class PromoFileIn(BaseModel):
+    file_id: str = Field(max_length=80)
+    filename: str = Field("", max_length=200)
+    content_type: str = Field("", max_length=100)
+
+
+class PromoTemplateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    message: str = Field("", max_length=2000)
+    files: list[PromoFileIn] = Field(default_factory=list, max_length=5)
+
+
 class PlanPricesIn(BaseModel):
     prices: dict[str, dict[str, int]]
 
@@ -619,6 +631,32 @@ def router(approved_user) -> APIRouter:
         cur = {k: v for k, v in cur.items() if v}
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"plan_prices": cur}}, upsert=True)
         return cur
+
+    @r.get("/due-counts")
+    async def due_counts(q: str = "", status: str = "active", plan: str = "", server: str = "", ctype: str = "", cell: str = ""):
+        """How many clients each due-date chip would show, with the other filters applied."""
+        from gestao import filter_clients
+        keys = ["", "active", "overdue", "yesterday", "today", "tomorrow", "in2", "week"]
+        return {k: len(await filter_clients(q, status, plan, server, k, ctype, cell)) for k in keys}
+
+    @r.get("/promo-templates")
+    async def promo_templates():
+        return (await db.settings.find_one({"_id": "gestao"}) or {}).get("promo_templates", [])
+
+    @r.post("/promo-templates")
+    async def save_promo_template(body: PromoTemplateIn):
+        """Saved promo (text + files) to reuse with one tap; same name replaces it."""
+        cur = [t for t in await promo_templates() if t["name"].lower() != body.name.strip().lower()]
+        if len(cur) >= 30:
+            raise HTTPException(400, "Limite de 30 modelos: apague algum antes")
+        tpl = {"id": new_id(), "name": body.name.strip(), "message": body.message, "files": [f.model_dump() for f in body.files], "created_at": now_iso()}
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"promo_templates": [tpl, *cur]}}, upsert=True)
+        return tpl
+
+    @r.delete("/promo-templates/{tid}")
+    async def delete_promo_template(tid: str):
+        await db.settings.update_one({"_id": "gestao"}, {"$pull": {"promo_templates": {"id": tid}}})
+        return {"ok": True}
 
     @r.get("/send-log")
     async def send_log(status: Literal["all", "sent", "failed"] = "all"):

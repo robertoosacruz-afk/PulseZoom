@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ReminderMedia } from "@/components/gestao/ReminderExtras";
 import { PromoFiles } from "@/components/gestao/PromoFiles";
+import { PromoTemplates } from "@/components/gestao/PromoTemplates";
 import { BulkWhen, BulkScheduledList, fmtWhen } from "@/components/gestao/BulkSchedule";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -69,6 +70,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters, promo = false })
         ) : (
           <div className="space-y-3">
             <BulkScheduledList refresh={`${open}-${tick}`} />
+            {promo && <PromoTemplates message={msg} files={files} onUse={(t) => { setMsg(t.message || ""); setFiles(t.files || []); }} />}
             <Textarea data-testid="bulk-charge-message" rows={5} value={msg} onChange={(e) => setMsg(e.target.value)} maxLength={2000} className="bg-[#0B0E14] border-white/[0.08] text-sm" />
             {promo ? <PromoFiles files={files} onChange={setFiles} /> : <ReminderMedia id="bulk" media={media} onChange={setMedia} />}
             <div className="flex flex-wrap gap-1">{VARS.map((v) => <button key={v} type="button" data-testid={`bulk-var-${v.slice(1, -1)}`} onClick={() => setMsg(msg + v)} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[10px] text-slate-400 hover:text-emerald-300">{v}</button>)}</div>

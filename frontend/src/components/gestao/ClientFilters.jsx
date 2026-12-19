@@ -20,14 +20,20 @@ const Pick = ({ testId, label, value, items, onChange, names = {} }) => (
   </Select>
 );
 
-const DueChip = ({ id, label, value, onPick }) => (
+const DueChip = ({ id, label, value, onPick, n }) => (
   <button type="button" data-testid={`gclient-filter-due-${id || "all"}`} onClick={() => onPick(id)}
-    className={`h-9 rounded-full border px-3 text-xs truncate transition-colors ${value === id ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{label}</button>
+    className={`h-9 rounded-full border px-2 sm:px-3 text-[11px] sm:text-xs whitespace-nowrap overflow-hidden transition-colors ${value === id ? "border-emerald-500 bg-emerald-500/10 text-emerald-300" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{label}{n != null && <span data-testid={`gclient-filter-count-${id || "all"}`} className="ml-1 tabular-nums opacity-80">({n})</span>}</button>
 );
 
 // Plan / server / due-date filters for the Gestão client list.
-export function ClientFilters({ value, onChange, count, onCharge, onPromo }) {
+export function ClientFilters({ value, onChange, count, onCharge, onPromo, q = "", status = "active", refresh }) {
   const [lists, setLists] = useState({ plans: [], servers: [] });
+  const [counts, setCounts] = useState({});
+  useEffect(() => {
+    const t = setTimeout(() => api.get("/gestao/due-counts", { params: { q, status, plan: value.plan, server: value.server, ctype: value.ctype, cell: value.cell } })
+      .then((r) => setCounts(r.data)).catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [q, status, value.plan, value.server, value.ctype, value.cell, refresh]);
   useEffect(() => { api.get("/gestao/lists").then((r) => setLists(r.data)).catch(() => {}); }, []);
   const set = (k) => (v) => onChange({ ...value, [k]: v });
   const active = Object.values(value).some(Boolean);
@@ -37,9 +43,9 @@ export function ClientFilters({ value, onChange, count, onCharge, onPromo }) {
       <Pick testId="gclient-filter-server" label="Servidor" value={value.server} items={lists.servers || []} onChange={set("server")} />
       <Pick testId="gclient-filter-type" label="Tipo" value={value.ctype} items={TYPES} onChange={set("ctype")} />
       <Pick testId="gclient-filter-cell" label="Ponto celular" value={value.cell} items={Object.keys(CELL)} names={CELL} onChange={set("cell")} />
-      <DueChip id="" label="Todos" value={value.due} onPick={set("due")} />
+      <DueChip id="" label="Todos" value={value.due} onPick={set("due")} n={counts[""]} />
       <div data-testid="gclient-filter-dues" className="w-full sm:w-auto grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-        {DUES.map(([id, label]) => <DueChip key={id} id={id} label={label} value={value.due} onPick={set("due")} />)}
+        {DUES.map(([id, label]) => <DueChip key={id} id={id} label={label} value={value.due} onPick={set("due")} n={counts[id]} />)}
         {onPromo && <button type="button" data-testid="gclient-bulk-promo" onClick={onPromo} className="h-9 rounded-full border border-sky-500/50 bg-sky-500/10 px-3 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 transition-colors truncate">Promoção em massa</button>}
       </div>
       {active && onCharge && <button type="button" data-testid="gclient-bulk-charge" onClick={onCharge} className="h-9 rounded-full bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400">Cobrar pelo WhatsApp</button>}
