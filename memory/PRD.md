@@ -762,3 +762,8 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12: Gráfico da Gestão com Mensalidades recebidas e cancelamentos de clientes; Caixa mostra "Recebido no período (todas as formas)"; preço do plano por telas (GET/PUT /gestao/plan-prices) preenche Valor; Data de cadastro = hoje no novo cliente.
 - 2026-12: Lembretes automáticos com 'Tempo entre um envio e outro' (reminder_interval_s, 5–600s, padrão 20s); envio manual roda em segundo plano. due_by_client ignora parcelas sem client_id.
 - 2026-12: Barra de progresso dos lembretes (gestao_reminder_runs; GET /api/gestao/reminders/progress) com enviados/falhas/pulados e tempo restante, atualiza a cada 3s.
+- 2026-12: Comprovante abre em visualizador interno com Fechar (ProofViewer); no chat, após a baixa aparece o comprovante salvo ou "Anexar comprovante".
+- 2026-12: Lembretes: Pausar/Continuar/Cancelar (POST /api/gestao/reminders/progress/{pause|resume|cancel}).
+- 2026-12: Preço por telas até 5; quantidade de itens/parcelas editável; botões copiar Mac/Device key (ficha e formulário); popovers com scroll do mouse/toque (ui/popover.jsx).
+- 2026-12: Indicação: desconto entra para quem indicou assim que o indicado é salvo (credit_referrer on_signup), também ao preencher depois.
+- 2026-12: Banner em massa: grupo "Todos os clientes ativos (promoção)" (_active_clients, fila em segundo plano _promo_queue, chats novos criados como resolvidos e sem responsável, log em Envios).

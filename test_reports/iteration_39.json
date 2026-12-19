@@ -1,0 +1,35 @@
+{
+  "summary": "Tested all 8 requested items through the API (7 pytest tests, all pass) and in the browser (admin, 1920x1080). Every flow works: (1) Pagas > Comprovante opens the in-app proof-viewer, the image loads (200px wide), and both proof-viewer-close and Escape close it. In the chat Gestão card, a proof picked before 'Dar baixa' shows 'Comprovante salvo na baixa' with a working view button; the viewer closes without closing the card. Without a file, 'Anexar comprovante' appears after the baixa and uploads; the block then switches to 'Comprovante salvo na baixa'. (2) Reminder run controls: Pausar shows 'Envio pausado' and 'falta ~14 min (parado)' and stays paused after the 3 s poll. Continuar shows 'Enviando lembretes'. Cancelar asks to confirm (dismissing it keeps the run going); accepting shows 'Envio cancelado' and hides the buttons. (3) The plan price grid has 5 inputs (1–5 telas, no 6th); the backend saves and returns screen 5. (4) Sale form: item qty can be cleared (''), typing 3 sets the total to 3x (R$ 35 -> R$ 105), blurring empty brings back 1, and focusing selects the value so typing 12 replaces it. Installments behave the same (4 typed = 4 rows; empty + blur = 1). (5) Referral: when the referred client is saved, the referrer's open charge goes 3000 -> 2000. Saving again does not discount twice. Adding 'Indicado por' later by edit also gives the discount (3000 -> 2500). (6) Copy buttons work in the detail sheet and the form: toasts 'Mac copiado' and 'Device key copiado', clipboard holds the value, and the form buttons are disabled while empty. (7) The mouse wheel scrolls inside the Servidor, Plano and Dispositivo (34 items) popovers inside the dialog, and the 'Indicado por' results list. (8) In the broadcast dialog, the 'Todos os clientes ativos (promoção)' chip turns off the others and shows 1443 (1440 + my 3 test clients at that moment), the same number on the send button, and 1443 rows. The tag preview works. Clicking 'Vencidos' turns off 'all'. Send was NOT clicked. Regression from iteration 37 is fixed: undoing a payment now clears its proof.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/banners/{id}/broadcast with groups=['all']", "issue": "Not run (send was not clicked). From the code: the request loops over ~1440 clients one by one, and for each it calls _open_chat (creates a conversation assigned to the sender, status in_progress, notify), record_outbound, enqueue and _glog. This can take longer than the ingress timeout, and it can fill the inbox with up to ~1440 new 'Em atendimento' chats assigned to whoever sent it. Suggest a background task, and creating the chats as unassigned or resolved. Also, 'queued' and broadcast.total count clients that were skipped (blocked or no chat)."},
+      {"endpoint": "GET /api/banners/audience?groups=all", "issue": "Returns only counts.all, so when 'Todos' is selected the Vencidos / Vencem hoje / Vão vencer chips show '…' instead of their numbers."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat Gestão card after Dar baixa", "issues": ["The baixa creates the next charge, so the ProofPicker 'Anexar comprovante' (for the NEW charge) shows right above 'Comprovante salvo na baixa: [Comprovante]'. Two attach controls next to each other can confuse the user, who may think the proof was not saved. Consider hiding the picker while the paid block is shown."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration39_referral_reminders_audience.py", "/app/backend/tests/iter39_setup.py", "/app/backend/tests/iter39_chat_setup.py", "/app/test_reports/pytest/iter39.xml"],
+  "action_items": [
+    "Optional: move the 'all clients' broadcast loop into a background task, and don't assign up to ~1440 new chats to the sender",
+    "Optional: return the per-group counts in /banners/audience when groups=all, so the chips keep their numbers",
+    "Optional: hide the chat-gestao-proof picker for the next charge while chat-gestao-paid-proof is shown"
+  ],
+  "critical_code_review_comments": [
+    "server.py banner_broadcast (every=True): synchronous per-client _gestao_conv, _deliver_file and _glog inside one HTTP request",
+    "ReminderProgress: the pause heartbeat (_run_hold updates updated_at every 3 s) keeps a paused run from being shown as 'stopped' after 15 min. Good.",
+    "The old KeyError 'client_id' in due_by_client (POST /gestao/reminders/run 500 in the logs) is already fixed by the client_id $type string filter",
+    "Deleting a client marks its receivables 'cancelled' and keeps them (by design), so test runs leave cancelled ZZ receivables behind"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration39_referral_reminders_audience.py", "/app/backend/tests/iter39_setup.py", "/app/backend/tests/iter39_chat_setup.py"],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "100% of the requested flows (3 minor suggestions)"},
+  "seed_data_creation": "Created ZZ Pytest Referrer/Referred/RefB/RefdB/Proof, ZZ Iter39 Proof, ZZ Iter39 ChatA/ChatB (test phones 55119000003xx) and 2 simulated local chats. The chat baixas were undone and all clients deleted. Their receivables stay as 'cancelled' (the app's delete behaviour). The 2 conversations and their messages were deleted by id. The fake runs zzrun and zzrun_pytest were deleted. Referral settings are back to {enabled:false,cents:0,cents_multi:0,bonus_every:3,bonus_cents:5000}. plan_prices is {} (the test entry ZZPlanoPytest was removed; plan_prices was already empty before). Uploaded test proof files remain in storage.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Clerk tickets are single-use: run seed_test_session.py again before each browser login, and wait until the URL no longer contains sign-in before navigating. Simulated chats: POST /api/conversations/simulate with customer_phone equal to the Gestão client's phone links the chat Gestão card; open it with /?c=<conv_id> and click chat-gestao-btn. Run pytest with -n 0 and env TOKEN + REACT_APP_BACKEND_URL. The broadcast send itself was never run (WhatsApp is not paired)."
+}

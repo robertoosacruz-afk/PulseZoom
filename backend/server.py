@@ -1441,7 +1441,9 @@ async def _active_clients() -> list[dict]:
 async def banner_audience(groups: str = "late,today,soon", user=Depends(approved_user)):
     if "all" in groups.split(","):
         clients = await _active_clients()
-        return {"count": len(clients), "counts": {"all": len(clients)}, "items": [
+        due = await _due_audience(BANNER_GROUPS)
+        counts = {**{g: sum(1 for c in due if c["due_group"] == g) for g in BANNER_GROUPS}, "all": len(clients)}
+        return {"count": len(clients), "counts": counts, "items": [
             {"id": g["_id"], "name": g.get("name"), "status": "all", "group": "all", "date": (g.get("plan") or {}).get("due_date"), "tags": g["tags"]} for g in clients]}
     chosen = tuple(g for g in groups.split(",") if g in BANNER_GROUPS)
     convs = await _due_audience(BANNER_GROUPS)
@@ -1469,22 +1471,43 @@ async def banner_broadcast(banner_id: str, body: BroadcastBody, user=Depends(app
             raise HTTPException(404, "Imagem editada não encontrada")
         image = attachment_out(rec)
     bc = await start_broadcast(b, len(targets), body.caption.strip(), user)
+    if every:  # ~1 400 clients: queue them in the background so the request returns right away
+        asyncio.create_task(_promo_queue(bc, targets, image, user))
+        return {"queued": len(targets), "broadcast_id": bc["_id"], "eta_seconds": len(targets) * 7}
     at = datetime.now(timezone.utc)
-    for t in targets:
-        conv = t
-        if every:
-            try:
-                conv = await _gestao_conv(t, user)
-            except HTTPException:
-                continue
-            if conv.get("wa_blocked"):
-                continue
-        msg = await _deliver_file(conv, user, gestao_docs.fill_tags(bc["caption"], t["tags"]), image, {"broadcast": True},
-                                  {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
-        if every:
-            await _glog("Promoção em massa", t, conv, msg)
+    for conv in targets:
+        await _deliver_file(conv, user, gestao_docs.fill_tags(bc["caption"], conv["tags"]), image, {"broadcast": True},
+                            {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
         at += spacing()
     return {"queued": len(targets), "broadcast_id": bc["_id"], "eta_seconds": int((at - datetime.now(timezone.utc)).total_seconds())}
+
+
+async def _promo_queue(bc: dict, clients: list[dict], image: dict, user: dict) -> None:
+    """Promoção para todos os clientes ativos: one spaced message per client; chats that don't exist yet are created
+    already resolved and unassigned, so the inbox isn't flooded."""
+    at, n = datetime.now(timezone.utc), 0
+    try:
+        for t in clients:
+            st = (await db.broadcasts.find_one({"_id": bc["_id"]}, {"status": 1}) or {}).get("status")
+            if st == "cancelled":
+                break
+            if not (t.get("phone") or "").strip():
+                continue
+            started = await _open_chat(intl_digits(t["phone"]), t["name"], user)
+            if started["created"]:
+                await db.conversations.update_one({"_id": started["id"]}, {"$set": {"status": "resolved", "assigned_to": None, "assigned_to_name": None}})
+            conv = await db.conversations.find_one({"_id": started["id"]})
+            if conv.get("wa_blocked"):
+                continue
+            msg = await _deliver_file(conv, user, gestao_docs.fill_tags(bc["caption"], t["tags"]), image, {"broadcast": True},
+                                      {"created_at": at.isoformat(), "broadcast_id": bc["_id"]})
+            await _glog("Promoção em massa", t, conv, msg)
+            at += spacing()
+            n += 1
+    except Exception:
+        log.exception("promo broadcast")
+    finally:
+        await db.broadcasts.update_one({"_id": bc["_id"]}, {"$set": {"total": n}})
 
 
 INLINE_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}

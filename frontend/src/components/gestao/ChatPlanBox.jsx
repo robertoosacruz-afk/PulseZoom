@@ -53,7 +53,7 @@ export function ChatPlanBox({ client, charge, onPaid, conversationId }) {
           </button>
         </div>
       ) : null}
-      {charge && <div className="mt-1.5"><ProofPicker file={file} setFile={setFile} testId="chat-gestao-proof" /></div>}
+      {charge && !paid && <div className="mt-1.5"><ProofPicker file={file} setFile={setFile} testId="chat-gestao-proof" /></div>}
       {charge ? null : paid ? null : <p className="text-[10px] text-slate-500 mt-1">{p.billing ? "Sem mensalidade em aberto" : "Cobrança automática desligada"}</p>}
       {p.billing && !paid && <ChatDiscount client={client} charge={charge} onDone={onPaid} />}
       {paid && (
