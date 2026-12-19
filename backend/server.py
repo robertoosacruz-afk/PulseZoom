@@ -2862,15 +2862,44 @@ async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
     gs = await get_gsettings()
     rem = gs["reminders"]
     stats: dict = {}
-    sent_one = False
+    jobs = []
     for kind in kinds:
-        for cid, recs in (await due_by_client(kind, rem[kind].get("offset"))).items():
+        jobs += [(kind, cid, recs) for cid, recs in (await due_by_client(kind, rem[kind].get("offset"))).items()]
+    if not jobs:
+        return stats
+    run_id = new_id()  # progress shown in Lembretes automáticos (bar + time left)
+    await db.gestao_reminder_runs.insert_one({"_id": run_id, "total": len(jobs), "done": 0, "sent": 0, "failed": 0, "skipped": 0,
+                                              "interval_s": gs["interval_s"], "status": "running", "started_at": now_iso()})
+    sent_one = False
+    try:
+        for kind, cid, recs in jobs:
             if sent_one:  # never fire everything at once: WhatsApp flags bursts as spam
                 await asyncio.sleep(gs["interval_s"])
-            st = await _remind_client(cid, recs, user, {"kind": kind, **rem[kind]}, gs["pix_key"])
+            try:
+                st = await _remind_client(cid, recs, user, {"kind": kind, **rem[kind]}, gs["pix_key"])
+            except Exception:
+                log.exception("reminder %s", cid)
+                st = "failed"
             sent_one = st not in ("skipped", "no_phone")
             stats[st] = stats.get(st, 0) + 1
+            bucket = "skipped" if not sent_one else "failed" if st == "failed" else "sent"
+            await db.gestao_reminder_runs.update_one({"_id": run_id}, {"$inc": {"done": 1, bucket: 1}, "$set": {"updated_at": now_iso()}})
+    finally:
+        await db.gestao_reminder_runs.update_one({"_id": run_id}, {"$set": {"status": "done", "finished_at": now_iso()}})
     return stats
+
+
+@api.get("/gestao/reminders/progress")
+async def gestao_remind_progress(user=Depends(approved_user)):
+    r = await db.gestao_reminder_runs.find_one({}, sort=[("started_at", -1)])
+    if not r:
+        return None
+    if r["status"] == "running" and r.get("updated_at", r["started_at"]) < (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat() \
+            and r["started_at"] < (datetime.now(timezone.utc) - timedelta(seconds=r["interval_s"] * 2 + 900)).isoformat():
+        r["status"] = "stopped"  # server restarted mid-run; the next scheduled run picks the rest up
+    left = r["total"] - r["done"]
+    return {**{k: r.get(k) for k in ("total", "done", "sent", "failed", "skipped", "interval_s", "status", "started_at", "finished_at")},
+            "left": left, "eta_s": left * r["interval_s"] if r["status"] == "running" else 0}
 
 
 @api.post("/gestao/receivables/{rid}/remind")

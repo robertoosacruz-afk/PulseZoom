@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fieldCls } from "@/components/gestao/shared";
 import { ReceiptTemplateCard } from "@/components/gestao/ReceiptTemplateCard";
+import { ReminderProgress } from "@/components/gestao/ReminderProgress";
 
 const KINDS = [["before", "Vence em 3 dias", "Aviso antecipado"], ["today", "Vence hoje", "No dia do vencimento"], ["overdue", "Vencidos", "Todo dia até pagar"]];
 
@@ -70,6 +71,7 @@ export function ReminderSettings({ onRun }) {
   const [preview, setPreview] = useState({});
   const [pix, setPix] = useState("");
   const [gap, setGap] = useState(20);
+  const [kick, setKick] = useState(0);
   const [receipt, setReceipt] = useState(null);
   const loadPreview = () => api.get("/gestao/reminders/preview").then((r) => setPreview(r.data)).catch(() => {});
   useEffect(() => { api.get("/gestao/settings").then((r) => { setS(r.data.reminders); setPix(r.data.pix_key || ""); setGap(r.data.interval_s || 20); setReceipt(r.data.receipt); }); loadPreview(); }, []);
@@ -83,7 +85,7 @@ export function ReminderSettings({ onRun }) {
     try {
       const r = (await api.post("/gestao/reminders/run")).data;
       toast[r.started ? "success" : "message"](r.started ? `Enviando para ${r.clients} cliente(s), um a cada ${r.interval_s}s. Acompanhe em Financeiro > Envios.` : r.offline ? "WhatsApp desconectado: lembretes não saíram" : "Nenhum lembrete pendente agora");
-      onRun?.(); loadPreview();
+      onRun?.(); loadPreview(); setTimeout(() => setKick((k) => k + 1), 800);
     } catch { toast.error("Não foi possível enviar"); } finally { setBusy(false); }
   };
   if (!s) return null;
@@ -114,6 +116,7 @@ export function ReminderSettings({ onRun }) {
         <Button data-testid="greminder-save" size="sm" disabled={!dirty} onClick={save} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar avisos</Button>
         <Button data-testid="greminder-run" size="sm" variant="outline" disabled={busy} onClick={runNow} className="h-8 bg-transparent border-white/[0.1]">Enviar lembretes agora</Button>
       </div>
+      <ReminderProgress kick={kick} />
     </div>
     {receipt && <div className="mt-4"><ReceiptTemplateCard initial={receipt} /></div>}
     </>

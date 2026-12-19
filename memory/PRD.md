@@ -761,3 +761,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12: Financeiro > Envios (GET /gestao/send-log): log de todas as mensagens automáticas (lembretes, cobrança em massa, comprovantes, recibos, orçamentos, resumo diário) com status ao vivo.
 - 2026-12: Gráfico da Gestão com Mensalidades recebidas e cancelamentos de clientes; Caixa mostra "Recebido no período (todas as formas)"; preço do plano por telas (GET/PUT /gestao/plan-prices) preenche Valor; Data de cadastro = hoje no novo cliente.
 - 2026-12: Lembretes automáticos com 'Tempo entre um envio e outro' (reminder_interval_s, 5–600s, padrão 20s); envio manual roda em segundo plano. due_by_client ignora parcelas sem client_id.
+- 2026-12: Barra de progresso dos lembretes (gestao_reminder_runs; GET /api/gestao/reminders/progress) com enviados/falhas/pulados e tempo restante, atualiza a cada 3s.
