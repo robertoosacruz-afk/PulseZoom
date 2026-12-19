@@ -768,3 +768,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12: Indicação: desconto entra para quem indicou assim que o indicado é salvo (credit_referrer on_signup), também ao preencher depois.
 - 2026-12: Banner em massa: grupo "Todos os clientes ativos (promoção)" (_active_clients, fila em segundo plano _promo_queue, chats novos criados como resolvidos e sem responsável, log em Envios).
 - 2026-12: Promoção em massa (Gestão > Clientes, botão 'Promoção em massa'): texto + até 5 arquivos (imagem/banner, vídeo, PDF, áudio), filtros da lista, intervalo, agendamento, progresso; POST /gestao/charge-bulk kind=promo files=[ids]; log 'Promoção em massa' em Envios.
+- 2026-12: Cobrança em massa sem trava diária: pode reenviar quantas vezes precisar (switch removido; done_today só informativo).

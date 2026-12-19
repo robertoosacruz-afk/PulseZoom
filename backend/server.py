@@ -2660,7 +2660,7 @@ class GBulkIn(BaseModel):
     cell: Literal["", "yes", "no"] = ""
     message: str = Field("", max_length=2000)
     media: gestao_extra.ReminderMediaIn | None = None  # photo/video sent with the charge (the message is its caption)
-    repeat: bool = True  # also clients already charged today
+    repeat: bool = True  # kept for old scheduled jobs; charges can always be sent again
     interval_s: int = Field(20, ge=5, le=600)  # seconds between two clients
     start_at: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")  # Brasília time; None = now
     kind: Literal["charge", "promo"] = "charge"  # promo: any client of the filter, no daily lock, text + several files
@@ -2711,7 +2711,7 @@ async def gestao_bulk_preview(body: GBulkIn, user=Depends(approved_user)):
     done = 0 if body.kind == "promo" else sum(1 for c in targets if c.get("bulk_charged_on") == t)
     sample = targets[0] if targets else None
     paused = sum(1 for c in await gestao.filter_clients(body.q, body.status, body.plan, body.server, body.due, body.ctype, body.cell) if gestao.muted(c.get("info")))
-    return {"clients": len(targets) - (0 if body.repeat else done), "no_phone": no_phone - paused, "paused": paused, "done_today": done,
+    return {"clients": len(targets), "no_phone": no_phone - paused, "paused": paused, "done_today": done,
             "sample": sample and {"client": sample["name"], "text": gestao_docs.charge_text(body.message, sample, _amount(sample, charges), _company())}}
 
 
@@ -2725,9 +2725,9 @@ async def _run_bulk(job_id: str, ids: list[str], charges: dict[str, int], messag
         if promo is not None:  # promotions: no daily lock and no due-date check, only still active
             c = await db.gestao_clients.find_one({"_id": cid, "status": {"$ne": "cancelled"}})
         else:
-            # each client gets at most one bulk charge a day, even if the button is pressed twice
+            # no daily limit: the owner may charge again as often as needed
             # skipped if the client paid/changed since the send started (due date moved) or was cancelled
-            c = await db.gestao_clients.find_one_and_update({"_id": cid, **({} if repeat else {"bulk_charged_on": {"$ne": t}}), "status": {"$ne": "cancelled"},
+            c = await db.gestao_clients.find_one_and_update({"_id": cid, "status": {"$ne": "cancelled"},
                                                              "plan.due_date": dues.get(cid)}, {"$set": {"bulk_charged_on": t}})
         if c and gestao.muted(c.get("info")):  # paused (e.g. rescheduled in the chat) after the send started
             c = None
@@ -2786,10 +2786,10 @@ async def _start_bulk(body: GBulkIn, user: dict, job_id: str | None = None) -> d
     targets, charges, no_phone = await _bulk_targets(body)
     t = gestao.today()
     promo = body.kind == "promo"
-    ids = [c["_id"] for c in targets if promo or body.repeat or c.get("bulk_charged_on") != t]
+    ids = [c["_id"] for c in targets]
     dues = {c["_id"]: (c.get("plan") or {}).get("due_date") for c in targets}
     if not ids:
-        raise HTTPException(400, "Nenhum cliente neste filtro com WhatsApp" if promo else "Nenhum cliente para cobrar neste filtro (sem telefone ou já cobrados hoje)")
+        raise HTTPException(400, "Nenhum cliente neste filtro com WhatsApp")
     patch = {"status": "running", "total": len(ids), "done": 0, "sent": 0, "failed": 0, "skipped": 0, "no_phone": no_phone,
              "interval_s": body.interval_s, "started_at": now_iso(), "kind": body.kind}
     if job_id:

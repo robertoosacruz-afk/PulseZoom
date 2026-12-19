@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Send, Square, AlertTriangle } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,7 +25,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters, promo = false })
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
   const [media, setMedia] = useState(null);
-  const [repeat, setRepeat] = useState(true);
+  const repeat = true;
   const [when, setWhen] = useState(null);
   const [tick, setTick] = useState(0);
   const [gap, setGap] = useState(() => Number(localStorage.getItem("gestao-bulk-gap")) || 20);
@@ -74,10 +73,6 @@ export function BulkChargeDialog({ open, onOpenChange, filters, promo = false })
             {promo ? <PromoFiles files={files} onChange={setFiles} /> : <ReminderMedia id="bulk" media={media} onChange={setMedia} />}
             <div className="flex flex-wrap gap-1">{VARS.map((v) => <button key={v} type="button" data-testid={`bulk-var-${v.slice(1, -1)}`} onClick={() => setMsg(msg + v)} className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[10px] text-slate-400 hover:text-emerald-300">{v}</button>)}</div>
             <div className="grid grid-cols-2 gap-3 rounded-lg border border-white/[0.07] p-3">
-              {!promo && <label className="flex items-center gap-2 text-xs text-slate-300 col-span-2 sm:col-span-1">
-                <Switch data-testid="bulk-charge-repeat" checked={repeat} onCheckedChange={setRepeat} />
-                Enviar também para quem já foi cobrado hoje
-              </label>}
               <label className="flex items-center gap-2 text-xs text-slate-300 col-span-2 sm:col-span-1">
                 Esperar
                 <Input data-testid="bulk-charge-interval" type="number" min={5} max={600} value={gap} onChange={(e) => setGap(e.target.value)} className="h-8 w-20 bg-[#0B0E14] border-white/[0.08] text-xs" />
@@ -92,7 +87,7 @@ export function BulkChargeDialog({ open, onOpenChange, filters, promo = false })
             </div>
             {pv && (
               <div data-testid="bulk-charge-preview" className="rounded-lg border border-white/[0.07] p-3 text-xs space-y-2">
-                <p><span data-testid="bulk-charge-count" className="font-semibold text-emerald-300">{pv.clients} cliente(s)</span> vão receber{pv.no_phone ? ` · ${pv.no_phone} sem telefone` : ""}{pv.done_today ? ` · ${pv.done_today} já cobrados hoje${repeat ? " (recebem de novo)" : " (ficam de fora)"}` : ""}{pv.paused ? ` · ${pv.paused} com mensagens pausadas` : ""}</p>
+                <p><span data-testid="bulk-charge-count" className="font-semibold text-emerald-300">{pv.clients} cliente(s)</span> vão receber{pv.no_phone ? ` · ${pv.no_phone} sem telefone` : ""}{pv.done_today ? ` · ${pv.done_today} já cobrados hoje (recebem de novo)` : ""}{pv.paused ? ` · ${pv.paused} com mensagens pausadas` : ""}</p>
                 {pv.sample && <div className="rounded-lg bg-emerald-900/30 p-2 whitespace-pre-wrap text-slate-200"><span className="block text-[10px] text-slate-500 mb-1">Exemplo para {pv.sample.client}</span>{pv.sample.text}</div>}
               </div>
             )}
