@@ -30,6 +30,7 @@ import { Search, FileText, Contact, Images } from "lucide-react";
 import { ContactPickerDialog } from "@/components/ContactPickerDialog";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { prepareUpload } from "@/lib/chunkedUpload";
+import { AppCatalogButton } from "@/components/apps/AppCatalogButton";
 import { quoteLabel } from "@/components/MessageActions";
 import { Reply } from "lucide-react";
 import { BlockMenuItem, BlockedBanner, NewClientMenuItem } from "@/components/BlockContact";
@@ -361,6 +362,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           <MediaGallery conversationId={conversationId} open={galleryOpen} onOpenChange={setGalleryOpen} triggerClassName="hidden sm:inline-flex" />
           {!conv.is_group && <GestaoChatCard phone={conv.customer_phone || conv.phone_key} conversationId={conv.id} name={conv.customer_name} />}
           {!conv.is_group && <DueDateControl conversationId={conversationId} billing={conv.billing} onSaved={() => { load(); onChange?.(); }} />}
+          <AppCatalogButton conversationId={conversationId} onSent={load} />
           <Select value={conv.status} onValueChange={setStatus}>
             <SelectTrigger data-testid="status-select" className="h-9 w-[132px] sm:w-[160px] bg-[#111622] border-white/[0.08] text-xs">
               <SelectValue />

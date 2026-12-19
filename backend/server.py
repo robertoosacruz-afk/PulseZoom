@@ -23,7 +23,7 @@ from typing import Optional, List, Literal
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query
 from fastapi.responses import StreamingResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo import ASCENDING, DESCENDING, IndexModel, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from zoneinfo import ZoneInfo
@@ -2570,6 +2570,117 @@ async def gestao_send_quote(qid: str, user=Depends(approved_user)):
     await _glog("Orçamento", client, conv, msg)
     await db.gestao_quotes.update_one({"_id": qid}, {"$set": {"sent_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+# ---------- App catalog: apps the team sends in chat (logo, Downloader / NTDown codes, APK, browser link) ----------
+class AppFileIn(BaseModel):
+    file_id: str = Field(max_length=80)
+    filename: str = Field("", max_length=255)
+    content_type: str = Field("", max_length=150)
+    size: int = 0
+
+
+class AppCatalogIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    downloader: str = Field("", max_length=40)
+    ntdown: str = Field("", max_length=40)
+    link: str = Field("", max_length=500)
+    notes: str = Field("", max_length=1000)
+    logo: Optional[AppFileIn] = None
+    apk: Optional[AppFileIn] = None
+
+
+def _app_out(a: dict) -> dict:
+    return {**{k: a.get(k) for k in ("name", "downloader", "ntdown", "link", "notes", "logo", "apk", "created_at")}, "id": a["_id"]}
+
+
+async def _app_files(body: AppCatalogIn) -> dict:
+    """Only this company's stored files can be used as logo / APK."""
+    out = {}
+    for k in ("logo", "apk"):
+        f = getattr(body, k)
+        rec = f and await db.files.find_one({"_id": f.file_id, "is_deleted": False})
+        out[k] = attachment_out(rec) if rec else None
+    if out["logo"] and not (out["logo"].get("content_type") or "").startswith("image/"):
+        raise HTTPException(400, "A logo precisa ser uma imagem")
+    return out
+
+
+@api.get("/app-catalog")
+async def app_catalog(user=Depends(approved_user)):
+    return [_app_out(a) for a in await db.app_catalog.find({"is_deleted": {"$ne": True}}).sort("name", 1).to_list(200)]
+
+
+@api.post("/app-catalog")
+async def app_catalog_create(body: AppCatalogIn, user=Depends(approved_user)):
+    doc = {"_id": new_id(), **body.model_dump(exclude={"logo", "apk"}), **await _app_files(body), "created_at": now_iso(), "created_by": str(user["_id"])}
+    doc["link"] = doc["link"].strip()
+    await db.app_catalog.insert_one(doc)
+    return _app_out(doc)
+
+
+@api.put("/app-catalog/{aid}")
+async def app_catalog_update(aid: str, body: AppCatalogIn, user=Depends(approved_user)):
+    new = {**body.model_dump(exclude={"logo", "apk"}), **await _app_files(body), "updated_at": now_iso()}
+    new["link"] = new["link"].strip()
+    a = await db.app_catalog.find_one_and_update({"_id": aid, "is_deleted": {"$ne": True}}, {"$set": new}, return_document=ReturnDocument.AFTER)
+    if not a:
+        raise HTTPException(404, "Aplicativo não encontrado")
+    return _app_out(a)
+
+
+@api.delete("/app-catalog/{aid}")
+async def app_catalog_delete(aid: str, user=Depends(approved_user)):
+    if not (await db.app_catalog.update_one({"_id": aid}, {"$set": {"is_deleted": True, "deleted_at": now_iso()}})).modified_count:
+        raise HTTPException(404, "Aplicativo não encontrado")
+    return {"ok": True}
+
+
+@api.post("/app-catalog/file")
+async def app_catalog_file(file: Optional[UploadFile] = File(None), upload_id: Optional[str] = Form(None), user=Depends(approved_user)):
+    """Logo (image) or APK, small ones direct, big ones from a chunked upload."""
+    if upload_id:
+        data, filename, ctype = await take_upload(upload_id, str(user["_id"]))
+    elif file:
+        data, filename, ctype = file.file, file.filename or "arquivo", file.content_type
+    else:
+        raise HTTPException(400, "Nenhum arquivo enviado")
+    if (filename or "").lower().endswith(".apk"):
+        ctype = "application/vnd.android.package-archive"
+    att = await save_file(data, filename, ctype or "application/octet-stream", uploaded_by=str(user["_id"]))
+    if upload_id:
+        await finish_upload(upload_id)
+    return att
+
+
+def app_text(a: dict) -> str:
+    lines = [f"📲 *{a['name']}*"]
+    if a.get("downloader"):
+        lines.append(f"🔢 Código Downloader: *{a['downloader']}*")
+    if a.get("ntdown"):
+        lines.append(f"🔢 Código NTDown: *{a['ntdown']}*")
+    if a.get("link"):
+        lines.append(f"🌐 Baixar pelo navegador: {a['link']}")
+    if a.get("notes"):
+        lines.append(f"\n{a['notes']}")
+    return "\n".join(lines)
+
+
+class SendAppIn(BaseModel):
+    apk: bool = True
+
+
+@api.post("/conversations/{conv_id}/send-app/{aid}")
+async def send_app(conv_id: str, aid: str, body: SendAppIn, user=Depends(approved_user)):
+    conv = await get_conv_or_404(conv_id)
+    a = await db.app_catalog.find_one({"_id": aid, "is_deleted": {"$ne": True}})
+    if not a:
+        raise HTTPException(404, "Aplicativo não encontrado")
+    text = app_text(a)
+    msg = await (_deliver_file(conv, user, text, dict(a["logo"]), {}, {}) if a.get("logo") else _deliver_text(conv, user, text, {}, {}))
+    if body.apk and a.get("apk"):
+        await _deliver_file(conv, user, "", dict(a["apk"]), {}, {})
+    return msg
 
 
 PROOF_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"}
