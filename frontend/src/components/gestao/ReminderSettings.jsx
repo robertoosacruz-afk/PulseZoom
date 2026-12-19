@@ -69,20 +69,20 @@ export function ReminderSettings({ onRun }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState({});
   const [pix, setPix] = useState("");
+  const [gap, setGap] = useState(20);
   const [receipt, setReceipt] = useState(null);
   const loadPreview = () => api.get("/gestao/reminders/preview").then((r) => setPreview(r.data)).catch(() => {});
-  useEffect(() => { api.get("/gestao/settings").then((r) => { setS(r.data.reminders); setPix(r.data.pix_key || ""); setReceipt(r.data.receipt); }); loadPreview(); }, []);
+  useEffect(() => { api.get("/gestao/settings").then((r) => { setS(r.data.reminders); setPix(r.data.pix_key || ""); setGap(r.data.interval_s || 20); setReceipt(r.data.receipt); }); loadPreview(); }, []);
   const change = (id, cfg) => { setS({ ...s, [id]: cfg }); setDirty(true); };
   const save = async () => {
     if (Object.values(s).some((k) => !k.template.trim() || !k.time)) return toast.error("Preencha o horário e a mensagem de cada aviso");
-    try { setS((await api.put("/gestao/settings", { reminders: s, pix_key: pix })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch (e) { const d = e.response?.data?.detail; toast.error(typeof d === "string" ? d : "Não foi possível salvar: confira se a mensagem não passou de 2000 letras"); }
+    try { setS((await api.put("/gestao/settings", { reminders: s, pix_key: pix, interval_s: Math.min(600, Math.max(5, Number(gap) || 20)) })).data.reminders); setDirty(false); toast.success("Avisos salvos"); loadPreview(); } catch (e) { const d = e.response?.data?.detail; toast.error(typeof d === "string" ? d : "Não foi possível salvar: confira se a mensagem não passou de 2000 letras"); }
   };
   const runNow = async () => {
     setBusy(true);
     try {
       const r = (await api.post("/gestao/reminders/run")).data;
-      const sent = (r.queued || 0) + (r.local || 0);
-      toast[sent ? "success" : "message"](sent ? `Lembrete enviado para ${sent} cliente(s)` : r.failed ? "WhatsApp desconectado: lembretes não saíram" : "Nenhum lembrete pendente agora");
+      toast[r.started ? "success" : "message"](r.started ? `Enviando para ${r.clients} cliente(s), um a cada ${r.interval_s}s. Acompanhe em Financeiro > Envios.` : r.offline ? "WhatsApp desconectado: lembretes não saíram" : "Nenhum lembrete pendente agora");
       onRun?.(); loadPreview();
     } catch { toast.error("Não foi possível enviar"); } finally { setBusy(false); }
   };
@@ -97,6 +97,18 @@ export function ReminderSettings({ onRun }) {
       <div className="mt-3 max-w-md">
         <p className="text-xs text-slate-400">Chave Pix usada na etiqueta Pix</p>
         <Input data-testid="greminder-pix-key" value={pix} onChange={(e) => { setPix(e.target.value); setDirty(true); }} placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" className={`${fieldCls} mt-1 h-9`} />
+      </div>
+      <div className="mt-3 max-w-md">
+        <p className="text-xs text-slate-400">Tempo entre um envio e outro</p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <Input data-testid="greminder-interval" type="number" min={5} max={600} value={gap} onChange={(e) => { setGap(e.target.value); setDirty(true); }} className={`${fieldCls} h-9 w-24`} />
+          <span className="text-xs text-slate-400">segundos</span>
+          {[10, 30, 60].map((v) => (
+            <button key={v} type="button" data-testid={`greminder-interval-${v}`} onClick={() => { setGap(v); setDirty(true); }}
+              className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${Number(gap) === v ? "border-emerald-500 text-emerald-300 bg-emerald-500/10" : "border-white/[0.08] text-slate-400 hover:text-slate-200"}`}>{v < 60 ? `${v}s` : "1 min"}</button>
+          ))}
+        </div>
+        <p className="text-[11px] text-slate-500 mt-1">Os lembretes saem um cliente por vez, com essa pausa, para o WhatsApp não bloquear o número (de 5 a 600 segundos).</p>
       </div>
       <div className="flex gap-2 mt-3 flex-wrap">
         <Button data-testid="greminder-save" size="sm" disabled={!dirty} onClick={save} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950">Salvar avisos</Button>

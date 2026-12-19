@@ -186,7 +186,7 @@ async def due_by_client(kind: str, offset: int | None = None) -> dict[str, list[
     """Open installments for one reminder kind (due in 3 days / today / overdue, or a custom one `offset` days after the due date), by client."""
     t = today()
     due = add_days(t, -offset) if offset is not None else {"before": add_days(t, 3), "today": t, "overdue": {"$lt": t}}[kind]
-    q = {"status": "open", "due_date": due}
+    q = {"status": "open", "due_date": due, "client_id": {"$type": "string"}}
     groups: dict[str, list[dict]] = {}
     for r in await db.gestao_receivables.find(q).sort("due_date", 1).to_list(10000):
         groups.setdefault(r["client_id"], []).append(r)

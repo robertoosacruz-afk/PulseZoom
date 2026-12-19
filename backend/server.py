@@ -2862,9 +2862,13 @@ async def run_gestao_reminders(user: dict, kinds: list[str]) -> dict:
     gs = await get_gsettings()
     rem = gs["reminders"]
     stats: dict = {}
+    sent_one = False
     for kind in kinds:
         for cid, recs in (await due_by_client(kind, rem[kind].get("offset"))).items():
+            if sent_one:  # never fire everything at once: WhatsApp flags bursts as spam
+                await asyncio.sleep(gs["interval_s"])
             st = await _remind_client(cid, recs, user, {"kind": kind, **rem[kind]}, gs["pix_key"])
+            sent_one = st not in ("skipped", "no_phone")
             stats[st] = stats.get(st, 0) + 1
     return stats
 
@@ -2910,8 +2914,22 @@ async def gestao_remind_preview(user=Depends(approved_user)):
 
 @api.post("/gestao/reminders/run")
 async def gestao_remind_all(user=Depends(approved_user)):
-    rem = (await get_gsettings())["reminders"]
-    return await run_gestao_reminders(user, [k for k, v in rem.items() if v["enabled"]])
+    gs = await get_gsettings()
+    kinds = [k for k, v in gs["reminders"].items() if v["enabled"]]
+    n = 0
+    for k in kinds:
+        n += len(await due_by_client(k, gs["reminders"][k].get("offset")))
+    if n and not (await db.wa_connection.find_one({"_id": "singleton"}, {"paired": 1}) or {}).get("paired"):
+        return {"started": False, "clients": n, "offline": True}
+
+    async def go():
+        try:
+            log.info("gestao reminders (manual): %s", await run_gestao_reminders(user, kinds))
+        except Exception:
+            log.exception("gestao reminders (manual)")
+    if n:
+        asyncio.create_task(go())
+    return {"started": bool(n), "clients": n, "interval_s": gs["interval_s"]}
 
 
 async def _cron_gestao_reminders() -> None:

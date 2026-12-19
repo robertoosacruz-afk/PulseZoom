@@ -82,6 +82,7 @@ class CustomRemindersIn(BaseModel):
 class GSettingsIn(BaseModel):
     reminders: dict[str, ReminderKindIn]  # only before/today/overdue are kept; custom ones have their own endpoint
     pix_key: str = Field("", max_length=200)
+    interval_s: int = Field(20, ge=5, le=600)  # pause between one customer's reminder and the next
 
 
 class ReceiptTplIn(BaseModel):
@@ -134,7 +135,8 @@ async def get_gsettings() -> dict:
         rem[f"c_{c['id']}"] = c
     from gestao_docs import DEFAULT_RECEIPT
     receipt = {"template": DEFAULT_RECEIPT, "media": None, **(d.get("receipt") or {})}
-    return {"reminders": rem, "last_runs": d.get("reminder_runs", {}), "pix_key": d.get("pix_key", ""), "receipt": receipt}
+    return {"reminders": rem, "last_runs": d.get("reminder_runs", {}), "pix_key": d.get("pix_key", ""), "receipt": receipt,
+            "interval_s": d.get("reminder_interval_s", 20)}
 
 
 async def auto_cash() -> None:
@@ -464,7 +466,7 @@ def router(approved_user) -> APIRouter:
     @r.put("/settings")
     async def save_gsettings(body: GSettingsIn):
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"reminders": {k: v.model_dump() for k, v in body.reminders.items() if k in REMINDER_KINDS},
-                                                                  "pix_key": body.pix_key.strip(), "updated_at": now_iso()}}, upsert=True)
+                                                                  "pix_key": body.pix_key.strip(), "reminder_interval_s": body.interval_s, "updated_at": now_iso()}}, upsert=True)
         return await get_gsettings()
 
     @r.put("/settings/receipt")
