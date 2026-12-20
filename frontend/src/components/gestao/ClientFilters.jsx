@@ -47,6 +47,7 @@ export function ClientFilters({ value, onChange, count, onCharge, onPromo, q = "
       <div data-testid="gclient-filter-dues" className="w-full sm:w-auto grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         {DUES.map(([id, label]) => <DueChip key={id} id={id} label={label} value={value.due} onPick={set("due")} n={counts[id]} />)}
         {onPromo && <button type="button" data-testid="gclient-bulk-promo" onClick={onPromo} className="h-9 rounded-full border border-sky-500/50 bg-sky-500/10 px-3 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 transition-colors truncate">Promoção em massa</button>}
+        <div className="col-span-2 sm:col-span-1 grid"><DueChip id="combined" label="Mensalidades somadas" value={value.due} onPick={set("due")} n={counts.combined} /></div>
       </div>
       {active && onCharge && <button type="button" data-testid="gclient-bulk-charge" onClick={onCharge} className="h-9 rounded-full bg-emerald-500 px-3 text-xs font-semibold text-emerald-950 hover:bg-emerald-400">Cobrar pelo WhatsApp</button>}
       {active && <span data-testid="gclient-filter-count" className="text-xs text-slate-400">{count} cliente(s) · <button type="button" data-testid="gclient-filter-clear" onClick={() => onChange(NO_FILTER)} className="underline hover:text-slate-200">limpar</button></span>}

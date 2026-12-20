@@ -55,6 +55,8 @@ async def checkin_once() -> None:
                "version": doc.get("version"), "updated_at": doc.get("updated_at"),
                "users": await db.users.count_documents({"status": "approved"})}
     res = await asyncio.to_thread(_post_checkin, conf, payload)
+    import edition
+    await edition.set_full(bool(res.get("full")))
     await db.settings.update_one({"_id": "install"}, {"$set": {"notes": res.get("notes") or "", "latest": res.get("latest"),
                                                                "checked_at": now_iso()}})
 
@@ -68,7 +70,7 @@ async def checkin_loop() -> None:
             await checkin_once()
         except Exception as e:  # the seller's server being down must never affect the client's app
             log.warning("update check-in failed: %s", e)
-        await asyncio.sleep(6 * 3600)
+        await asyncio.sleep(30 * 60)  # also how fast a "Sistema completo" switch in the seller's panel takes effect
 
 
 def router(admin_dep) -> APIRouter:

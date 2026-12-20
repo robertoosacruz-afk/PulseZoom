@@ -224,7 +224,9 @@ async def filter_clients(q: str = "", status: str = "active", plan: str = "", se
     t = today()
     f = {**({"plan.plan": plan} if plan else {}), **({"plan.server": server} if server else {}),
          **({"info.client_type": ctype} if ctype else {}), **({"info.has_cell_point": cell == "yes"} if cell else {})}
-    if due:
+    if due == "combined":  # months added together by a chat reschedule, still open
+        f["plan.combined_stack.0"] = {"$exists": True}
+    elif due:
         f["plan.due_date"] = {"week": {"$gte": t, "$lte": (date.fromisoformat(t) + timedelta(days=6)).isoformat()},
                               "today": t, "overdue": {"$lt": t, "$gt": ""}, "yesterday": add_days(t, -1), "tomorrow": add_days(t, 1),
                               "in2": add_days(t, 2), "active": {"$gte": t, "$type": "string"}}[due]
@@ -363,7 +365,7 @@ def router(approved_user) -> APIRouter:
     # ---------------- Clients ----------------
     @r.get("/clients/export")
     async def export_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "all", plan: str = "", server: str = "",
-                             due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = "",
+                             due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active", "combined"] = "",
                              ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "", cell: Literal["", "yes", "no"] = ""):
         """Excel spreadsheet (.xlsx) of the clients in the current filter, one field per column; same columns the import understands."""
         import io
@@ -425,7 +427,7 @@ def router(approved_user) -> APIRouter:
 
     @r.get("/clients")
     async def list_clients(q: str = "", status: Literal["active", "cancelled", "all"] = "active", plan: str = "", server: str = "",
-                           due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = "", ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "",
+                           due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active", "combined"] = "", ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = "",
                            cell: Literal["", "yes", "no"] = ""):
         return [out(d) for d in await filter_clients(q, status, plan, server, due, ctype, cell)]
 
@@ -485,7 +487,10 @@ def router(approved_user) -> APIRouter:
         body.plan.due_day = (old.get("due_day") if body.plan.due_date == old.get("due_date") and old.get("due_day") else None) or (
             int(body.plan.due_date[8:]) if body.plan.due_date else None)
         changes = diff_client(c, body.model_dump())
-        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**body.model_dump(), **edited(user), **client_keys(body.document, body.phone),
+        new = body.model_dump()
+        if old.get("combined_stack") and body.plan.due_date == old.get("due_date"):  # months added by a reschedule stay together
+            new["plan"]["combined_stack"] = old["combined_stack"]
+        await db.gestao_clients.update_one({"_id": cid}, {"$set": {**new, **edited(user), **client_keys(body.document, body.phone),
                                                                "phone2_key": client_keys("", body.phone2)["phone_key"]}})
         if changes:
             await log_history(cid, who(user), "Ficha editada", changes)

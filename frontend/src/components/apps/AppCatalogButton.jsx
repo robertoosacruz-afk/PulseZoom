@@ -9,7 +9,7 @@ import { AppFormDialog } from "@/components/apps/AppFormDialog";
 const PARTS = [["downloader", "Downloader"], ["ntdown", "NTDown"], ["link", "Link"], ["apk", "APK"]];
 
 function AppCard({ a, i, onSend, onEdit, onDelete }) {
-  const [on, setOn] = useState({ downloader: true, ntdown: true, link: true, apk: true });
+  const [on, setOn] = useState({ downloader: true, ntdown: true, link: true, apk: true, ...(a.last_parts || {}) });
   return (
     <div data-testid={`app-card-${i}`} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 flex gap-3">
       <div className="h-14 w-14 rounded-xl bg-white/[0.04] border border-white/[0.08] grid place-items-center overflow-hidden shrink-0">

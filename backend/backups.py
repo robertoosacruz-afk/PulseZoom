@@ -9,7 +9,8 @@ import os
 import tempfile
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
+from pydantic import BaseModel, Field
 from fastapi.responses import StreamingResponse
 from pymongo import UpdateOne
 from pymongo.errors import BulkWriteError, DuplicateKeyError
@@ -22,9 +23,29 @@ router = APIRouter(prefix="/admin/backups")
 cron_router = APIRouter(prefix="/api/cron")
 
 COLLECTIONS = ["conversations", "messages", "files", "gestao_clients", "gestao_products", "gestao_sales", "gestao_receivables", "gestao_quotes", "gestao_expenses", "gestao_cash", "gestao_imports", "gestao_client_history", "gestao_media", "gestao_referral_bonus", "app_catalog"]
-MEDIA_TYPES = {"$regex": r"^(image/|application/pdf)"}
+APK = "application/vnd.android.package-archive"
+PART_BYTES = 8 * 1024 * 1024
+BACKUP_HOOK = None  # set by server: WhatsApp (phone, text) when the daily backup ends
+
+
+def _media_query(av: bool) -> dict:
+    """Photos, PDFs and APKs always; videos and audios when the owner switched them on."""
+    ct = r"^(image/|application/pdf|" + APK.replace(".", r"\.") + (r"|video/|audio/)" if av else ")")
+    return {"is_deleted": {"$ne": True}, "$or": [{"content_type": {"$regex": ct}}, {"filename": {"$regex": r"\.apk$", "$options": "i"}}]}
+
+
+def _kind(ct: str, name: str = "") -> str:
+    ct = ct or ""
+    if ct == APK or name.lower().endswith(".apk"):
+        return "apks"
+    return {"image/": "photos", "application/pdf": "pdfs", "video/": "videos", "audio/": "audios"}.get(
+        next((k for k in ("image/", "application/pdf", "video/", "audio/") if ct.startswith(k)), ""), "apks")
+
+
+async def get_settings() -> dict:
+    return {"include_av": False, "drive": False, "alert_phone": "", **{k: v for k, v in (await db.settings.find_one({"_id": "backup"}) or {}).items() if k != "_id"}}
 KEEP_AUTO = 30
-MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
+MAX_BACKUP_BYTES = 50 * 1024 ** 3
 RUNNING_TIMEOUT = timedelta(minutes=30)
 
 
@@ -45,7 +66,7 @@ async def run_backup(backup_id: str) -> None:
                     async for d in db[c].find({}):
                         gz.write((json.dumps({"c": c, "d": d}, default=str, ensure_ascii=False) + "\n").encode())
                         counts[c] += 1
-                counts["photos"], counts["pdfs"] = await _write_media(gz)
+                counts.update(await _write_media(gz))
             size = tmp.tell()
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
             path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
@@ -53,6 +74,7 @@ async def run_backup(backup_id: str) -> None:
         await db.backups.update_one({"_id": backup_id}, {"$set": {
             "status": "done", "path": path, "size": size, "counts": counts, "finished_at": now_iso()}})
         log.info("conversation backup %s done: %s", backup_id, counts)
+        await _to_drive(backup_id, path, size)
         old = await db.backups.find({"kind": "auto", "status": "done", "retired": {"$ne": True}}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
         if old:  # older automatic backups leave the list (soft-retired)
             await db.backups.update_many({"_id": {"$in": [o["_id"] for o in old]}}, {"$set": {"retired": True, "retired_at": now_iso()}})
@@ -61,23 +83,62 @@ async def run_backup(backup_id: str) -> None:
         await db.backups.update_one({"_id": backup_id}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
 
 
-async def _write_media(gz) -> tuple[int, int]:
-    """Photos and PDFs go inside the backup with their content, so a restore brings them back even if the storage was lost."""
-    photos = pdfs = 0
-    async for f in db.files.find({"is_deleted": {"$ne": True}, "content_type": MEDIA_TYPES}, {"storage_path": 1, "content_type": 1}):
+async def _write_media(gz) -> dict:
+    """Each file goes inside the backup in 8 MB parts, so a restore brings it back even if the storage was lost."""
+    av = (await get_settings())["include_av"]
+    counts = {"photos": 0, "pdfs": 0, "apks": 0, "videos": 0, "audios": 0}
+    async for f in db.files.find(_media_query(av), {"storage_path": 1, "content_type": 1, "filename": 1}):
+        def dump(f=f) -> int:
+            n, buf = 0, b""
+            def flush(data: bytes) -> None:
+                nonlocal n
+                gz.write((json.dumps({"blob": f["storage_path"], "ct": f["content_type"], "part": n, "b64": base64.b64encode(data).decode()}) + "\n").encode())
+                n += 1
+            for chunk in open_stream(f["storage_path"]).iter_content(1024 * 1024):
+                buf += chunk
+                if len(buf) >= PART_BYTES:
+                    flush(buf)
+                    buf = b""
+            if buf:
+                flush(buf)
+            return n
         try:
-            raw = await asyncio.to_thread(lambda p=f["storage_path"]: open_stream(p).content)
+            if await asyncio.to_thread(dump):
+                counts[_kind(f["content_type"], f.get("filename") or "")] += 1
         except Exception:
             log.warning("backup: file %s unreadable", f["_id"])
-            continue
-        if not raw:
-            continue
-        gz.write((json.dumps({"blob": f["storage_path"], "ct": f["content_type"], "b64": base64.b64encode(raw).decode()}) + "\n").encode())
-        if f["content_type"].startswith("image/"):
-            photos += 1
-        else:
-            pdfs += 1
-    return photos, pdfs
+    return counts
+
+
+async def _to_drive(backup_id: str, path: str, size: int) -> None:
+    """Platform owner only: a copy of the backup in the connected Google Drive."""
+    import gdrive
+    if not ((await get_settings())["drive"] and drive_available()):
+        return
+    try:
+        fid = await gdrive.upload(path.rsplit("/", 1)[-1], size, open_stream(path).iter_content(1024 * 1024))
+        drive = {"status": "done", "file_id": fid, "at": now_iso()}
+    except Exception as e:
+        log.warning("backup %s to drive failed: %s", backup_id, e)
+        drive = {"status": "failed", "error": str(e)[:200], "at": now_iso()}
+    await db.backups.update_one({"_id": backup_id}, {"$set": {"drive": drive}})
+
+
+def drive_available() -> bool:
+    import gdrive
+    from local_auth import local_mode
+    return bool(gdrive.connection_id()) and not local_mode() and (CURRENT_COMPANY.get() or DEFAULT_COMPANY) == DEFAULT_COMPANY
+
+
+def _summary(b: dict) -> str:
+    if b.get("status") != "done":
+        return f"❌ Falhou: {b.get('error') or 'erro desconhecido'}"
+    c = b.get("counts") or {}
+    mb = (b.get("size") or 0) / 1048576
+    line = (f"✅ {c.get('gestao_clients', 0)} clientes · {c.get('conversations', 0)} conversas · {c.get('photos', 0)} fotos · {c.get('pdfs', 0)} PDFs · "
+            f"{c.get('apks', 0)} APKs" + (f" · {c.get('videos', 0)} vídeos · {c.get('audios', 0)} áudios" if c.get("videos") or c.get("audios") else "") + f" · {mb:.1f} MB")
+    d = b.get("drive") or {}
+    return line + ({"done": "\n☁️ Cópia salva no Google Drive", "failed": f"\n⚠️ Google Drive: {d.get('error')}"}.get(d.get("status"), ""))
 
 
 async def backup_all_companies() -> None:
@@ -89,6 +150,9 @@ async def backup_all_companies() -> None:
             doc = await _new_backup("auto")
             if doc:
                 await run_backup(doc["_id"])
+                phone = (await get_settings())["alert_phone"]
+                if phone and BACKUP_HOOK:
+                    await BACKUP_HOOK(phone, "💾 *Backup diário*\n" + _summary(await db.backups.find_one({"_id": doc["_id"]})))
         except Exception:
             log.exception("daily backup %s", cid)
         finally:
@@ -141,12 +205,26 @@ async def restore_file(fh) -> dict:
     except Exception:
         raise HTTPException(422, "Arquivo de backup inválido")
     added, new_paths = await restore(docs)
-    added["photos"] = added["pdfs"] = 0
+    added.update({k: 0 for k in ("photos", "pdfs", "apks", "videos", "audios")})
+    cur, tmp = None, None
+
+    async def flush():
+        tmp.seek(0)
+        await asyncio.to_thread(_put, cur["blob"], tmp, cur.get("ct") or "application/octet-stream")
+        tmp.close()
+        added[_kind(cur.get("ct") or "", cur["blob"])] += 1
+
     while blob:
         if blob["blob"] in new_paths:
-            await asyncio.to_thread(_put, blob["blob"], base64.b64decode(blob["b64"]), blob.get("ct") or "application/octet-stream")
-            added["photos" if (blob.get("ct") or "").startswith("image/") else "pdfs"] += 1
-        blob = next(rows, None)
+            if cur and cur["blob"] != blob["blob"]:
+                await flush()
+                cur = None
+            if not cur:
+                cur, tmp = blob, tempfile.TemporaryFile()
+            tmp.write(base64.b64decode(blob["b64"]))
+        blob = await asyncio.to_thread(next, rows, None)
+    if cur:
+        await flush()
     return added
 
 
@@ -208,22 +286,75 @@ async def download_backup(backup_id: str):
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+async def _run_restore(rid: str, job) -> None:
+    try:
+        added = await job()
+        await db.backup_restores.update_one({"_id": rid}, {"$set": {"status": "done", "added": added, "finished_at": now_iso()}})
+    except HTTPException as e:
+        await db.backup_restores.update_one({"_id": rid}, {"$set": {"status": "failed", "error": e.detail, "finished_at": now_iso()}})
+    except Exception as e:
+        log.exception("restore failed")
+        await db.backup_restores.update_one({"_id": rid}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
+
+
+async def _start_restore(job) -> dict:
+    """Big backups take minutes: the restore runs in the background and the screen follows its status."""
+    rid = new_id()
+    await db.backup_restores.insert_one({"_id": rid, "status": "running", "created_at": now_iso()})
+    asyncio.create_task(_run_restore(rid, job))
+    return {"restore_id": rid}
+
+
 @router.post("/{backup_id}/restore")
 async def restore_saved(backup_id: str):
     doc = await db.backups.find_one({"_id": backup_id, "status": "done"})
     if not doc:
         raise HTTPException(404, "Backup não encontrado")
-    resp = await asyncio.to_thread(open_stream, doc["path"])
-    return {"added": await _restore_stream(resp)}
+    return await _start_restore(lambda: _restore_stream(open_stream(doc["path"])))
 
 
 @router.post("/restore-upload")
-async def restore_upload(file: UploadFile = File(...)):
-    file.file.seek(0, 2)
-    if file.file.tell() > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "Arquivo maior que 2 GB")
-    file.file.seek(0)
-    return {"added": await restore_file(file.file)}
+async def restore_upload(upload_id: str = Form(...)):
+    """The backup file was sent before in 1 MB pieces (up to 50 GB)."""
+    from uploads import finish_upload, take_upload
+    up = await db.uploads.find_one({"_id": upload_id, "purpose": "backup"}, {"user_id": 1})
+    if not up:
+        raise HTTPException(404, "Envio não encontrado ou expirado")
+    fh, _name, _ct = await take_upload(upload_id, up["user_id"])
+
+    async def job():
+        try:
+            return await restore_file(fh)
+        finally:
+            fh.close()
+            await finish_upload(upload_id)
+    return await _start_restore(job)
+
+
+@router.get("/restores/{rid}")
+async def restore_status(rid: str):
+    doc = await db.backup_restores.find_one({"_id": rid})
+    if not doc:
+        raise HTTPException(404, "Restauração não encontrada")
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+
+class BackupSettings(BaseModel):
+    include_av: bool = False
+    drive: bool = False
+    alert_phone: str = Field("", max_length=30)
+
+
+@router.get("/settings")
+async def backup_settings():
+    return {**await get_settings(), "drive_available": drive_available()}
+
+
+@router.put("/settings")
+async def save_backup_settings(body: BackupSettings):
+    data = {**body.model_dump(), "alert_phone": "".join(ch for ch in body.alert_phone if ch.isdigit())}
+    await db.settings.update_one({"_id": "backup"}, {"$set": data}, upsert=True)
+    return {**data, "drive_available": drive_available()}
 
 
 @cron_router.post("/daily-backup")

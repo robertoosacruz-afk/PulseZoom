@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { fmtDate } from "@/components/VersionCard";
 import { InstallProgress, DomainCheck } from "@/components/InstallTracking";
 import { DomainChange } from "@/components/DomainChange";
+import { VpsActions } from "@/components/VpsActions";
 
 const TONE = { ok: "text-emerald-300 border-emerald-500/30 bg-emerald-500/10", warn: "text-amber-300 border-amber-500/30 bg-amber-500/10", fail: "text-rose-300 border-rose-500/30 bg-rose-500/10" };
 const VERDICT = { ok: "Servidor aprovado", warn: "Aprovado com avisos", fail: "Servidor reprovado" };
@@ -108,6 +109,12 @@ function CodeCard({ c, onChange }) {
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <ExpiryField c={c} onSave={save} />
+        <label data-testid={`code-full-label-${c.id}`} title="Ligado: esta VPS mostra Versões e clientes e Empresas assinantes, sem bloqueio (vale em até 30 minutos)"
+          className={`flex items-center gap-2 text-xs rounded-full border px-2.5 h-8 ${c.full ? "border-sky-400/50 bg-sky-400/10 text-sky-200" : "border-white/[0.08] text-slate-400"}`}>
+          Sistema completo
+          <Switch data-testid={`code-full-${c.id}`} checked={c.full} disabled={busy}
+            onCheckedChange={(full) => save({ full }, full ? "Sistema completo ligado: a VPS libera tudo em até 30 minutos" : "Sistema completo desligado")} />
+        </label>
         {c.sent_at && <span className="text-[11px] text-slate-500">Comandos enviados {fmtDate(c.sent_at)}</span>}
       </div>
       {usable && (
@@ -120,6 +127,7 @@ function CodeCard({ c, onChange }) {
       <Precheck p={c.precheck} />
       {usable && <DomainCheck c={c} />}
       {usable && (c.install_id || c.domain || c.domain_change) && <DomainChange c={c} onChanged={onChange} />}
+      {usable && (c.install_id || c.install_status || c.command) && <VpsActions c={c} onChanged={onChange} />}
       <InstallProgress c={c} />
     </div>
   );

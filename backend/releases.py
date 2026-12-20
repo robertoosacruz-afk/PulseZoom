@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import os
 import secrets
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -13,11 +14,12 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from core import db, new_id, now_iso
-from local_auth import local_mode
+from edition import hosted_features
 from vps_check import VpsReport, evaluate
 from domain_check import as_text as domain_text, check_domain
 
-RELEASE_DIR = Path(__file__).parent / "release"
+RELEASE_DIR = Path(os.environ.get("RELEASE_DIR") or Path(__file__).parent / "release")
+ALERT_HOOK = None  # set by server: WhatsApp to the seller's alert number
 router = APIRouter(prefix="/api/releases")
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -143,6 +145,10 @@ async def report(body: StageIn, request: Request):
             await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_status": step, "install_log": [step]}})
         else:
             await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_status": step}, "$push": {"install_log": {"$each": [step], "$slice": -40}}})
+        if body.status == "failed" and ALERT_HOOK:
+            tail = "\n".join(body.detail.strip().splitlines()[-12:])[-1500:]
+            await ALERT_HOOK(f"🚨 *Instalação falhou*\n\n*{code['name']}*{' · ' + body.domain if body.domain else ''}\nEtapa: {body.stage}"
+                             + (f"\n\n```{tail}```" if tail else "") + "\n\nNo painel (Versões e clientes) dá para mandar a VPS tentar de novo.")
     return {"ok": True}
 
 
@@ -169,7 +175,9 @@ class NewDomainIn(BaseModel):
 
 
 class CommandResult(BaseModel):
-    domain: str = Field(max_length=200)
+    domain: str = Field("", max_length=200)
+    action: str = Field("", max_length=20)
+    id: str = Field("", max_length=40)
     ok: bool
     detail: str = Field("", max_length=4000)
 
@@ -184,12 +192,22 @@ async def vps_command(request: Request):
     """Polled every few minutes by the client's VPS: a domain change asked in the panel, if any."""
     code = await _auth(request)
     ch = (code or {}).get("domain_change") or {}
-    return {"domain": ch["domain"]} if ch.get("status") in ("pending", "applying") else {}
+    if ch.get("status") in ("pending", "applying"):
+        return {"domain": ch["domain"]}
+    cmd = (code or {}).get("command") or {}
+    if cmd.get("status") == "pending":  # delivered once: the VPS reports back when it is done
+        await db.install_codes.update_one({"_id": code["_id"], "command.id": cmd["id"]}, {"$set": {"command.status": "applying", "command.started_at": now_iso()}})
+        return {"action": cmd["action"], "id": cmd["id"]}
+    return {}
 
 
 @router.post("/command-result")
 async def vps_command_result(body: CommandResult, request: Request):
     code = await _auth(request)
+    if code and body.action:
+        await db.install_codes.update_one({"_id": code["_id"], "command.id": body.id}, {"$set": {
+            "command.status": "done" if body.ok else "failed", "command.finished_at": now_iso(), "command.detail": body.detail}})
+        return {"ok": True}
     if not code or ((code.get("domain_change") or {}).get("domain") != body.domain):
         return {"ok": True}
     st = "done" if body.ok else "failed"
@@ -219,7 +237,7 @@ async def heartbeat(body: Checkin, request: Request):
         await db.install_codes.update_one({"_id": code["_id"]}, {"$set": {"install_id": body.install_id, "domain": body.domain}})
     await db.installs.update_one({"_id": body.install_id}, {"$set": doc, "$setOnInsert": {"first_seen": now_iso()}}, upsert=True)
     note = await db.release_notes.find_one({"_id": body.version or ""}) or {}
-    return {"notes": note.get("text", ""), "latest": _latest().get("version")}
+    return {"notes": note.get("text", ""), "latest": _latest().get("version"), "full": bool((code or {}).get("full"))}
 
 
 class NoteIn(BaseModel):
@@ -237,6 +255,7 @@ class CodeIn(BaseModel):
 
 class CodeEdit(BaseModel):
     active: bool | None = None
+    full: bool | None = None
     expires_at: str | None = Field(None, pattern=f"({DATE[1:-1]})?")
     phone: str | None = Field(None, max_length=30)
 
@@ -252,6 +271,7 @@ def _code_out(c: dict, origin: str) -> dict:
             "created_at": c.get("created_at"), "last_used_at": c.get("last_used_at"), "install_id": c.get("install_id"),
             "domain": c.get("domain"), "precheck": c.get("precheck"), "install_status": c.get("install_status"),
             "install_log": c.get("install_log", []), "domain_check": c.get("domain_check"), "domain_change": c.get("domain_change"),
+            "full": bool(c.get("full")), "command": c.get("command"),
             "install_command": f"curl -fsSL {origin}/api/releases/instalar | sudo bash -s {c['code']}",
             "check_command": f"curl -fsSL {origin}/api/releases/verificar | sudo bash -s {c['code']}"}
 
@@ -269,6 +289,10 @@ def client_message(c: dict, origin: str) -> str:
 STALE_HOURS = 48
 
 
+class ActionIn(BaseModel):
+    action: str = Field(pattern="^(reinstall|restart)$")
+
+
 class ResellerSettings(BaseModel):
     alert_phone: str = Field("", max_length=30)
 
@@ -278,7 +302,7 @@ def admin_router(admin_dep) -> APIRouter:
     r = APIRouter(prefix="/api/releases/admin", dependencies=[Depends(admin_dep)])
 
     def _hosted_only():
-        if local_mode():
+        if not hosted_features():
             raise HTTPException(404)
 
     @r.get("")
@@ -316,6 +340,15 @@ def admin_router(admin_dep) -> APIRouter:
         if not (await db.install_codes.update_one({"_id": code_id}, {"$set": {"domain_change": ch}})).matched_count:
             raise HTTPException(404, "Código não encontrado")
         return ch
+
+    @r.post("/codes/{code_id}/action")
+    async def vps_action(code_id: str, body: ActionIn):
+        """Restart or re-run the installation on the client's VPS: picked up on its next 5-minute check."""
+        _hosted_only()
+        cmd = {"id": new_id(), "action": body.action, "status": "pending", "requested_at": now_iso()}
+        if not (await db.install_codes.update_one({"_id": code_id}, {"$set": {"command": cmd}})).matched_count:
+            raise HTTPException(404, "Código não encontrado")
+        return cmd
 
     @r.post("/codes")
     async def create_code(body: CodeIn, request: Request):

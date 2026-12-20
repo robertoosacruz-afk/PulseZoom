@@ -7,7 +7,7 @@ mkdir -p "$PKG" "$OUT"
 
 rsync -a --exclude '__pycache__' --exclude 'tests' --exclude 'data' --exclude '.env' --exclude 'pytest.ini' --exclude 'release' \
   "$ROOT/backend/" "$PKG/backend/"
-cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,comandos.sh,diagnostico.sh,verificar.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
+cp "$ROOT/installer/"{docker-compose.yml,backend.Dockerfile,Caddyfile,instalar.sh,atualizar.sh,auto-atualizar.sh,comandos.sh,diagnostico.sh,verificar.sh,bootstrap.sh,TUTORIAL-INSTALACAO.md} "$PKG/"
 VERSION="$(date -u +%Y.%m.%d-%H%M)"
 echo "$VERSION" > "$PKG/VERSION"
 TOKEN="$(cat "$ROOT/installer/update-token.txt")"

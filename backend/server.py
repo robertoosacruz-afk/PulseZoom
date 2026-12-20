@@ -33,6 +33,9 @@ from contacts import router as contacts_router
 from servers import router as servers_router
 from links import router as links_router
 from voice import to_voice_note, VoiceError, MAX_VOICE_BYTES
+import backups
+import edition
+import releases
 from backups import router as backups_router, cron_router
 from clerk_auth import clerk_router, require_user
 from local_auth import PasswordIn, check_strength, hash_password, local_mode, router as local_auth_router, seed_admin
@@ -95,6 +98,7 @@ class UserOut(BaseModel):
     company_name: Optional[str] = None
     company_status: Optional[str] = None
     platform_owner: bool = False
+    full_edition: bool = False
     is_reseller: bool = False
     trial_ends_at: Optional[str] = None
     has_card: bool = False
@@ -235,7 +239,7 @@ async def current_user(auth: dict = Depends(require_user)) -> dict:
         return await _link_account(auth["user_id"])
     if user.get("env") != ENV:
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"env": ENV}})
-    if not local_mode() and await _needs_own_company(user) and (c := await _owned_company(user.get("email", ""))) and c["_id"] != company_of(user):
+    if edition.hosted_features() and await _needs_own_company(user) and (c := await _owned_company(user.get("email", ""))) and c["_id"] != company_of(user):
         # signed in before the subscription was confirmed, or came back with a new subscription: moves to that company as its admin
         patch = {"company_id": c["_id"], "role": "admin", "status": "approved", "updated_at": now_iso()}
         await db.users.update_one({"_id": user["_id"], "company_id": user.get("company_id")}, {"$set": patch})
@@ -352,7 +356,8 @@ async def me_out(user: dict) -> UserOut:
     return out.model_copy(update={"company_id": cid, "company_name": c.get("company"), "trial_ends_at": c.get("trial_ends_at"), "company_logo_id": logo,
                                   "has_card": c.get("mp_status") == "authorized",
                                   "company_status": "expired" if saas.trial_over(c) else c.get("status") or "owner",
-                                  "platform_owner": cid == DEFAULT_COMPANY, "is_reseller": bool((c.get("reseller") or {}).get("enabled"))})
+                                  "platform_owner": cid == DEFAULT_COMPANY,
+                                  "full_edition": cid == DEFAULT_COMPANY and edition.hosted_features(), "is_reseller": bool((c.get("reseller") or {}).get("enabled"))})
 
 
 @api.get("/team", response_model=List[UserOut])
@@ -1170,7 +1175,7 @@ async def lesson_pdf(file: Optional[UploadFile] = File(None), upload_id: Optiona
 
 @api.post("/uploads")
 async def upload_start(body: UploadInit, user=Depends(approved_user)):
-    return await start_upload(body, str(user["_id"]))
+    return await start_upload(body, str(user["_id"]), user.get("role") == "admin")
 
 
 @api.put("/uploads/{upload_id}/chunks/{index}")
@@ -1641,7 +1646,7 @@ class SendCodeBody(BaseModel):
 @api.post("/releases/admin/codes/{code_id}/send")
 async def send_install_code(code_id: str, body: SendCodeBody, request: Request, admin=Depends(platform_admin)):
     """Sends the client's VPS test + install commands to their WhatsApp; the chat shows up in the inbox."""
-    if local_mode():
+    if not edition.hosted_features():
         raise HTTPException(404)
     code = await db.install_codes.find_one({"_id": code_id})
     if not code:
@@ -1723,6 +1728,8 @@ async def owner_whatsapp(text: str) -> None:
 
 
 saas.OWNER_HOOK = owner_whatsapp
+releases.ALERT_HOOK = owner_whatsapp
+backups.BACKUP_HOOK = lambda phone, text: _platform_whatsapp(phone, "Avisos do backup", text)
 
 
 async def alert_company_event(c: dict, kind: str) -> None:
@@ -1745,6 +1752,8 @@ saas.ALERT_HOOK = alert_company_event
 async def stale_installs_loop() -> None:
     while True:
         await asyncio.sleep(1800)
+        if not edition.hosted_features():
+            continue
         try:
             await alert_stale_installs()
         except Exception as e:
@@ -2467,8 +2476,9 @@ async def startup():
     await branding.load_brand()
     await system.record_version()
     asyncio.create_task(system.checkin_loop())
-    if not local_mode():
-        asyncio.create_task(stale_installs_loop())
+    await edition.load()
+    await saas.load_platform_mp()
+    asyncio.create_task(stale_installs_loop())  # does nothing until this server sells installs (hosted or full edition)
     if local_mode():
         await seed_admin()
     else:
@@ -2591,7 +2601,7 @@ class AppCatalogIn(BaseModel):
 
 
 def _app_out(a: dict) -> dict:
-    return {**{k: a.get(k) for k in ("name", "downloader", "ntdown", "link", "notes", "logo", "apk", "created_at")}, "id": a["_id"]}
+    return {**{k: a.get(k) for k in ("name", "downloader", "ntdown", "link", "notes", "logo", "apk", "created_at", "last_parts")}, "id": a["_id"]}
 
 
 async def _app_files(body: AppCatalogIn) -> dict:
@@ -2681,6 +2691,7 @@ async def send_app(conv_id: str, aid: str, body: SendAppIn, user=Depends(approve
     if not a:
         raise HTTPException(404, "Aplicativo não encontrado")
     text = app_text(a, body.model_dump())
+    await db.app_catalog.update_one({"_id": aid}, {"$set": {"last_parts": body.model_dump()}})  # next send starts with the same items on/off
     msg = await (_deliver_file(conv, user, text, dict(a["logo"]), {}, {}) if a.get("logo") else _deliver_text(conv, user, text, {}, {}))
     if body.apk and a.get("apk"):
         await _deliver_file(conv, user, "", dict(a["apk"]), {}, {})
@@ -2770,7 +2781,7 @@ class GBulkIn(BaseModel):
     status: Literal["active", "cancelled", "all"] = "active"
     plan: str = Field("", max_length=60)
     server: str = Field("", max_length=60)
-    due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active"] = ""
+    due: Literal["", "week", "today", "overdue", "yesterday", "tomorrow", "in2", "active", "combined"] = ""
     ctype: Literal["", "P2P", "IPTV", "IPTV + P2P"] = ""
     cell: Literal["", "yes", "no"] = ""
     message: str = Field("", max_length=2000)
@@ -2921,7 +2932,7 @@ async def _start_bulk(body: GBulkIn, user: dict, job_id: str | None = None) -> d
 
 def _bulk_label(b: dict) -> str:
     names = {"overdue": "Vencidos", "today": "Vencem hoje", "tomorrow": "Vencem amanhã", "yesterday": "Venceram ontem", "in2": "Vencem em 2 dias",
-             "week": "Vencem na semana", "active": "Em dia"}
+             "week": "Vencem na semana", "active": "Em dia", "combined": "Mensalidades somadas"}
     parts = [names.get(b.get("due"), ""), b.get("plan"), b.get("server"), b.get("ctype"), b.get("q") and f"busca \"{b['q']}\""]
     return " · ".join(p for p in parts if p) or "Todos os clientes do filtro"
 

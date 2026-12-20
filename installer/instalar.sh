@@ -285,6 +285,10 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now pulsezoom-comandos.timer >/dev/null 2>&1 || true
 
+# copy of the package, used only if this server is switched to "Sistema completo" and sells installs too
+mkdir -p "$DIR/publicar"
+[ -f "$DIR/publicar/version.json" ] || PZ_SO_PUBLICAR=1 bash "$DIR/auto-atualizar.sh" >/dev/null 2>&1 || true
+
 # ---------- 7. Subir o sistema ----------
 tentar() { local n=1; until "$@"; do [ $n -ge 3 ] && return 1; aviso "Falhou, tentando de novo em $((n*30))s ($n/3)..."; sleep $((n*30)); n=$((n+1)); done; }
 info "Baixando os componentes (banco de dados e servidor web)"

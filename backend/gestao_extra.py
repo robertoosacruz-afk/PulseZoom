@@ -636,7 +636,7 @@ def router(approved_user) -> APIRouter:
     async def due_counts(q: str = "", status: str = "active", plan: str = "", server: str = "", ctype: str = "", cell: str = ""):
         """How many clients each due-date chip would show, with the other filters applied."""
         from gestao import filter_clients
-        keys = ["", "active", "overdue", "yesterday", "today", "tomorrow", "in2", "week"]
+        keys = ["", "active", "overdue", "yesterday", "today", "tomorrow", "in2", "week", "combined"]
         return {k: len(await filter_clients(q, status, plan, server, k, ctype, cell)) for k in keys}
 
     @r.get("/promo-templates")

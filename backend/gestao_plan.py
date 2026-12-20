@@ -146,7 +146,8 @@ async def on_charge_paid(rec: dict) -> None:
         return
     p = ((await db.gestao_clients.find_one({"_id": cid}, {"plan": 1})) or {}).get("plan") or {}
     nxt, day = next_due(p, rec["due_date"])
-    await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt, "plan.due_day": day}})
+    await db.gestao_clients.update_one({"_id": cid, "plan.due_date": rec["due_date"]}, {"$set": {"plan.due_date": nxt, "plan.due_day": day},
+                                                                                   "$unset": {"plan.combined_stack": ""}})
     await sync_plan_charge(cid)
     await notify_client_chats(cid)
     await credit_referrer(cid)

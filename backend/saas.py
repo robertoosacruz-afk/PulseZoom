@@ -15,7 +15,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 
-from core import db, new_id, now_iso
+from core import db, new_id, now_iso, raw_db
 
 log = logging.getLogger("saas")
 MP = "https://api.mercadopago.com"
@@ -151,7 +151,7 @@ def _same_account(c: dict) -> bool:
 
 async def mp_request(method: str, path: str, idem: str | None = None, **kw) -> dict:
     acc = MP_ACCOUNT.get()
-    token = acc["token"] if acc else os.environ.get("MP_ACCESS_TOKEN")
+    token = acc["token"] if acc else os.environ.get("MP_ACCESS_TOKEN") or PLATFORM_MP.get("token")
     if not token:
         raise HTTPException(503, "Pagamento ainda não configurado. Tente novamente mais tarde.")
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", **({"X-Idempotency-Key": idem} if idem else {})}
@@ -171,7 +171,7 @@ async def mp_request(method: str, path: str, idem: str | None = None, **kw) -> d
 
 def valid_signature(signature: str, request_id: str, data_id: str) -> bool:
     acc = MP_ACCOUNT.get()
-    secret = acc.get("secret") if acc else os.environ.get("MP_WEBHOOK_SECRET")
+    secret = acc.get("secret") if acc else os.environ.get("MP_WEBHOOK_SECRET") or PLATFORM_MP.get("webhook_secret")
     parts = dict(p.strip().split("=", 1) for p in (signature or "").split(",") if "=" in p)
     ts, received = parts.get("ts"), parts.get("v1")
     if not (secret and ts and received and request_id and data_id):
@@ -435,6 +435,23 @@ def admin_router(admin_user) -> APIRouter:
     async def list_companies():
         docs = await db.companies.find({"status": {"$nin": ["checkout_error", "owner"]}}).sort("created_at", -1).to_list(2000)
         return [_company_out(d) for d in docs]
+
+    @r.get("/platform-mp")
+    async def platform_mp():
+        return {"from_env": bool(os.environ.get("MP_ACCESS_TOKEN")), "account": PLATFORM_MP.get("account", ""), "saved_at": PLATFORM_MP.get("saved_at")}
+
+    @r.put("/platform-mp")
+    async def save_platform_mp(body: ResellerMp):
+        """Mercado Pago that charges this server's subscribers; checked before saving and never sent back."""
+        async with httpx.AsyncClient(base_url=MP, timeout=15.0) as h:
+            res = await h.get("/users/me", headers={"Authorization": f"Bearer {body.token.strip()}"})
+        if res.status_code != 200:
+            raise HTTPException(400, "O Mercado Pago não aceitou este Access Token. Copie o de Produção em Suas integrações → Credenciais.")
+        doc = {"token": body.token.strip(), "webhook_secret": body.webhook_secret.strip() or PLATFORM_MP.get("webhook_secret", ""),
+               "account": res.json().get("nickname") or res.json().get("email") or "", "saved_at": now_iso()}
+        await raw_db.settings.update_one({"_id": "platform_mp"}, {"$set": doc}, upsert=True)
+        await load_platform_mp()
+        return {"ok": True, "account": doc["account"]}
 
     @r.post("/{cid}/action")
     async def company_action(cid: str, body: CompanyAction):
@@ -881,6 +898,14 @@ async def _lift_debt(inv: dict) -> None:
                                       {"$set": {"status": c["debt_suspended"].get("prev_status") or "active", "admin_suspended": False, "updated_at": now_iso()},
                                        "$unset": {"debt_suspended": ""}})
     await _to_reseller(inv["rid"], "✅ Pagamento recebido: sua revenda e as empresas dos seus clientes voltaram a funcionar.")
+
+
+PLATFORM_MP: dict = {}  # full-edition installs: the owner's Mercado Pago saved in the panel (hosted uses the environment)
+
+
+async def load_platform_mp() -> None:
+    PLATFORM_MP.clear()
+    PLATFORM_MP.update({k: v for k, v in (await raw_db.settings.find_one({"_id": "platform_mp"}) or {}).items() if k != "_id"})
 
 
 OWNER_HOOK = None  # set by server: WhatsApp to the platform owner's alert number

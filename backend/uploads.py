@@ -1,4 +1,5 @@
 """Chunked uploads: big files go up in small pieces, each its own short request with a fresh login token."""
+import os
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -18,15 +19,20 @@ class UploadInit(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(default="application/octet-stream", max_length=150)
     size: int = Field(gt=0)
+    purpose: str = Field("", max_length=20)
 
 
-async def start_upload(body: UploadInit, user_id: str) -> dict:
-    if body.size > MAX_FILE_BYTES:
-        raise HTTPException(413, "Arquivo maior que 2 GB (limite do WhatsApp)")
+BACKUP_MAX = 50 * 1024 ** 3
+
+
+async def start_upload(body: UploadInit, user_id: str, is_admin: bool = False) -> dict:
+    backup = body.purpose == "backup" and is_admin  # only admins send backup files, up to 50 GB
+    if body.size > (BACKUP_MAX if backup else MAX_FILE_BYTES):
+        raise HTTPException(413, "Arquivo maior que 50 GB" if backup else "Arquivo maior que 2 GB (limite do WhatsApp)")
     upload_id = uuid.uuid4().hex
     await db.uploads.insert_one({"_id": upload_id, "user_id": user_id, "filename": body.filename,
                                  "content_type": body.content_type or "application/octet-stream", "size": body.size,
-                                 "chunks": -(-body.size // CHUNK_BYTES), "created_at": datetime.now(timezone.utc)})
+                                 "chunks": -(-body.size // CHUNK_BYTES), "purpose": "backup" if backup else "", "created_at": datetime.now(timezone.utc)})
     return {"upload_id": upload_id, "chunk_size": CHUNK_BYTES}
 
 
@@ -62,7 +68,7 @@ async def take_upload(upload_id: str, user_id: str):
         raise HTTPException(400, "O envio do arquivo não terminou")
     if not await db.uploads.find_one_and_update({"_id": upload_id, "status": {"$ne": "claimed"}}, {"$set": {"status": "claimed"}}):
         raise HTTPException(404, "Envio não encontrado ou expirado")
-    tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
+    tmp = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024, dir=os.environ.get("STORAGE_DIR") or None)
     async for chunk in db.upload_chunks.find({"upload_id": upload_id}).sort("index", 1):
         tmp.write(chunk["data"])
     tmp.seek(0)

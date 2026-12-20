@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pedidos feitos no painel do vendedor (roda a cada 5 minutos): hoje, trocar o domínio do sistema.
+# Pedidos feitos no painel do vendedor (roda a cada 5 minutos): trocar o domínio, reiniciar ou reinstalar o sistema.
 set -euo pipefail
 cd "$(dirname "$0")"
 [ -f atualizacao.conf ] && [ -f .env ] || exit 0
@@ -13,6 +13,29 @@ resultado() {  # $1 domain, $2 true/false, $3 detail (plain text)
 }
 
 CMD=$(api "$UPDATE_URL/api/releases/command" 2>/dev/null) || exit 0
+ACAO=$(echo "$CMD" | sed -n 's/.*"action": *"\([a-z]*\)".*/\1/p')
+if [ -n "$ACAO" ]; then
+  ID=$(echo "$CMD" | sed -n 's/.*"id": *"\([A-Za-z0-9-]*\)".*/\1/p')
+  DOM=$(grep '^DOMAIN=' .env | cut -d= -f2- || true)
+  acao_resultado() {  # $1 true/false, $2 detail
+    local d; d=$(printf '%s' "$2" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | tr -cd '[:print:]\n' | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}' | tail -c 3500)
+    api -X POST -d "{\"action\":\"$ACAO\",\"id\":\"$ID\",\"ok\":$1,\"detail\":\"$d\"}" "$UPDATE_URL/api/releases/command-result" >/dev/null || true
+  }
+  no_ar() { for _ in $(seq 1 30); do curl -fsS --max-time 10 "https://$DOM/api/branding" >/dev/null 2>&1 && return 0; sleep 10; done; return 1; }
+  case "$ACAO" in
+    restart)
+      log "Reiniciando o sistema (pedido do painel)"
+      SAIDA=$(docker compose restart 2>&1) || { acao_resultado false "$SAIDA"; exit 0; }
+      if no_ar; then acao_resultado true "Sistema reiniciado e no ar em https://$DOM"
+      else acao_resultado false "Reiniciado, mas https://$DOM não respondeu em 5 minutos. Últimas linhas:
+$(docker compose logs --tail 20 backend 2>&1)"; fi ;;
+    reinstall)
+      log "Reinstalando (pedido do painel)"
+      if bash ./instalar.sh </dev/null >/tmp/pz-reinstalar.log 2>&1; then acao_resultado true "Instalação refeita: https://$DOM"
+      else acao_resultado false "$(tail -n 25 /tmp/pz-reinstalar.log)"; fi ;;
+  esac
+  exit 0
+fi
 NOVO=$(echo "$CMD" | sed -n 's/.*"domain": *"\([^"]*\)".*/\1/p' | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9.-')
 [ -n "$NOVO" ] || exit 0
 [[ "$NOVO" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || { resultado "$NOVO" false "Domínio inválido"; exit 0; }

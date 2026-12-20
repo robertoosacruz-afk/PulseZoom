@@ -89,6 +89,16 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
             onSave={() => run("resched", () => api.post(`${base}/reschedule`, { date: resched }),
               (d) => (d?.combined ? `Mensalidades somadas: ${(d.combined.amount_cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} com vencimento em ${fmt(d.combined.to)}` : "Pagamento reagendado"))} />
         )}
+        {billing?.combined && (
+          <div data-testid="due-combined" className="rounded-lg border border-yellow-400/30 bg-yellow-400/[0.06] p-2.5 space-y-1.5">
+            <p className="text-[11px] text-yellow-200">Mensalidades somadas: vencimento {fmt(billing.combined.from)} foi para {fmt(billing.combined.to)}.</p>
+            <Button data-testid="due-uncombine-btn" size="sm" variant="outline" disabled={!!busy}
+              onClick={() => window.confirm("Separar de novo as mensalidades e voltar ao vencimento anterior?") && run("uncombine", () => api.post(`${base}/uncombine`), "Mensalidades separadas, vencimento voltou")}
+              className="h-8 w-full bg-transparent border-yellow-400/40 text-yellow-200 text-xs">
+              {busy === "uncombine" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Desfazer reagendamento"}
+            </Button>
+          </div>
+        )}
         {billing?.gestao_client_id && <ChatMuteControl mute={billing.mute} busy={busy === "mute"}
           onSave={(b) => run("mute", () => api.post(`/gestao/clients/${billing.gestao_client_id}/mute`, b), b.forever ? "Não vai receber mensagens automáticas" : b.until ? "Mensagens pausadas" : "Volta a receber mensagens")} />}
         <DateAction testId="due-original" label={billing ? "Alterar data original" : "Data de vencimento"} value={due} onChange={setDue} busy={busy === "due"}

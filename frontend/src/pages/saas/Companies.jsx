@@ -6,6 +6,7 @@ import { DeleteCompanyButton } from "@/components/DeleteCompanyDialog";
 import { ResellerToggle } from "@/components/ResellerToggle";
 import { ResellerInvoices } from "@/components/ResellerInvoices";
 import { ResellerReportButton } from "@/components/ResellerReport";
+import { PlatformMpCard } from "@/components/PlatformMpCard";
 
 const ST = { trial: ["Em teste", "bg-sky-500/15 text-sky-300"], expired: ["Teste terminou", "bg-amber-400/15 text-amber-300"], active: ["Ativa", "bg-emerald-500/15 text-emerald-300"], pending_payment: ["Aguardando pagamento", "bg-amber-400/15 text-amber-300"],
   suspended: ["Suspensa", "bg-rose-500/15 text-rose-300"], cancelled: ["Cancelada", "bg-white/[0.06] text-slate-400"] };
@@ -26,6 +27,7 @@ export default function Companies() {
   return (
     <div data-testid="companies-page" className="h-full overflow-y-auto"><div className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
       <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight flex items-center gap-3"><Building2 className="h-8 w-8 text-emerald-400" /> Empresas assinantes</h1>
+      <PlatformMpCard />
       <div className="mt-4"><ResellerInvoices /></div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-400">Link de venda:
         <code data-testid="companies-link" className="rounded bg-white/[0.05] px-2 py-1 text-emerald-300">{link}</code>

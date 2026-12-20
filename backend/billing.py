@@ -80,7 +80,8 @@ async def gestao_dues(keys: list[str]) -> dict[str, dict]:
         by = {}
         async for g in db.gestao_clients.find({**GESTAO_Q, "$or": [{"phone_key": {"$in": want}}, {"phone2_key": {"$in": want}}]},
                                               {"phone_key": 1, "phone2_key": 1, "plan.due_date": 1, "info.no_messages": 1,
-                                               "info.no_messages_until": 1, "info.no_messages_until_time": 1}).sort("name", 1):
+                                               "info.no_messages_until": 1, "info.no_messages_until_time": 1, "info.mute_by_reschedule": 1,
+                                               "plan.combined_stack": 1}).sort("name", 1):
             for k in (g.get("phone2_key"), g.get("phone_key")):  # main phone wins
                 if k:
                     by[k] = g
@@ -93,7 +94,8 @@ def from_gestao(g: dict, b: dict | None) -> dict:
     due = g["plan"]["due_date"]
     resched = (b or {}).get("rescheduled_to")
     return {"due_date": due, "next_due": due, "rescheduled_to": resched if resched and resched > due else None,
-            "last_paid_at": (b or {}).get("last_paid_at"), "gestao_client_id": g["_id"], "mute": g.get("info") or {}}
+            "last_paid_at": (b or {}).get("last_paid_at"), "gestao_client_id": g["_id"], "mute": g.get("info") or {},
+            "combined": ((g.get("plan") or {}).get("combined_stack") or [None])[-1]}
 
 
 async def attach_billing(convs: list[dict]) -> list[dict]:
@@ -181,8 +183,11 @@ async def reschedule(conv_id: str, body: RescheduleBody):
         from datetime import timedelta
         until = (body.date - timedelta(days=1)).isoformat()
         info = g.get("info") or {}
-        if not info.get("no_messages") and (info.get("no_messages_until") or "") < until:
-            await db.gestao_clients.update_one({"_id": g["_id"]}, {"$set": {"info.no_messages_until": until, "info.no_messages_until_time": None}})
+        cur = info.get("no_messages_until") or ""
+        # a later date extends the pause; an earlier one moves it back only when the pause came from a reschedule
+        if not info.get("no_messages") and cur != until and (cur < until or cur == info.get("mute_by_reschedule")):
+            await db.gestao_clients.update_one({"_id": g["_id"]}, {"$set": {"info.no_messages_until": until, "info.no_messages_until_time": None,
+                                                                          "info.mute_by_reschedule": until}})
             from gestao import log_history
             await log_history(g["_id"], CURRENT_USER_NAME.get() or "", "Cobranças pausadas (reagendado no chat)",
                               [{"field": "Não receber mensagem até", "old": info.get("no_messages_until") or "", "new": until}])
@@ -203,6 +208,10 @@ async def _combine_months(g: dict, new: date) -> dict | None:
                                                {"$set": {"plan.due_date": nxt, "plan.due_day": day, "updated_at": now_iso()}})).modified_count:
         return None
     carried = cur["amount_cents"]
+    keep = ("carried_cents", "carried_note", "discount_cents", "discount_note", "discount_by_name")
+    snap = {"from": p["due_date"], "day": p.get("due_day"), "to": nxt, "rid": cur["_id"], "at": now_iso(),
+            "charge": {k: cur.get(k) for k in keep if cur.get(k) is not None}}
+    await db.gestao_clients.update_one({"_id": g["_id"]}, {"$push": {"plan.combined_stack": snap}})
     await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {
         "$set": {"carried_cents": carried, "carried_note": f"Inclui a mensalidade de {fmt_val('d', p['due_date'])}"},
         "$unset": {"discount_cents": "", "discount_note": "", "discount_by_name": ""}})
@@ -224,3 +233,33 @@ async def mark_paid(conv_id: str):
         raise HTTPException(400, "Defina primeiro a data de vencimento")
     nxt = _add_month(date.fromisoformat(b["next_due"]), date.fromisoformat(b["due_date"]).day)
     return await _save(conv_id, col, where, {**b, "next_due": nxt.isoformat(), "rescheduled_to": None, "last_paid_at": now_iso()})
+
+
+@router.post("/uncombine")
+async def uncombine(conv_id: str):
+    """Undoes the last reschedule that added two months together: back to the previous due date and value."""
+    from gestao import fmt_val, log_history
+    from gestao_plan import sync_plan_charge
+    g = await _linked(conv_id)
+    c = g and await db.gestao_clients.find_one({"_id": g["_id"]}, {"plan": 1, "info": 1})
+    stack = ((c or {}).get("plan") or {}).get("combined_stack") or []
+    if not stack:
+        raise HTTPException(400, "Não há mensalidades somadas para separar")
+    last = stack[-1]
+    if c["plan"].get("due_date") != last["to"] or not await db.gestao_receivables.find_one({"_id": last["rid"], "status": "open"}, {"_id": 1}):
+        raise HTTPException(409, "Essa mensalidade já foi paga ou alterada; não dá para separar")
+    keep = ("carried_cents", "carried_note", "discount_cents", "discount_note", "discount_by_name")
+    old = last.get("charge") or {}
+    await db.gestao_receivables.update_one({"_id": last["rid"], "status": "open"}, {
+        "$set": old, "$unset": {k: "" for k in keep if k not in old}})
+    patch = {"plan.due_date": last["from"], "plan.due_day": last.get("day") or int(last["from"][8:]), "updated_at": now_iso()}
+    info = c.get("info") or {}
+    unset = {}
+    if info.get("mute_by_reschedule") and info.get("no_messages_until") == info["mute_by_reschedule"]:
+        unset = {"info.no_messages_until": "", "info.no_messages_until_time": "", "info.mute_by_reschedule": ""}
+    await db.gestao_clients.update_one({"_id": g["_id"]}, {"$set": patch, "$pop": {"plan.combined_stack": 1}, **({"$unset": unset} if unset else {})})
+    await sync_plan_charge(g["_id"])
+    await log_history(g["_id"], CURRENT_USER_NAME.get() or "", "Mensalidades separadas de novo (reagendamento desfeito)",
+                      [{"field": "Vencimento", "old": fmt_val("d", last["to"]), "new": fmt_val("d", last["from"])}])
+    col, where, b = await _current(conv_id)
+    return await _save(conv_id, col, where, {**(b or {}), "rescheduled_to": None} if b else None)
