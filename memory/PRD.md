@@ -771,3 +771,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12: Cobrança em massa sem trava diária: pode reenviar quantas vezes precisar (switch removido; done_today só informativo).
 - 2026-12: Contador nos filtros de vencimento (GET /api/gestao/due-counts) e Modelos de promoção (GET/POST/DELETE /api/gestao/promo-templates) no diálogo de Promoção em massa.
 - 2026-12: Catálogo de Apps no chat (botão Apps ao lado do status): logo, códigos Downloader/NTDown, APK (upload em partes), link e observações; Enviar manda logo+legenda e o APK (opcional). /api/app-catalog CRUD, /app-catalog/file, /conversations/{id}/send-app/{aid}.
+- 2026-12: Apps no chat: botões Downloader / NTDown / Link / APK (todos ligados; atendente desliga o que não quer enviar).

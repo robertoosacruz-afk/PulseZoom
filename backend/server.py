@@ -2653,13 +2653,14 @@ async def app_catalog_file(file: Optional[UploadFile] = File(None), upload_id: O
     return att
 
 
-def app_text(a: dict) -> str:
+def app_text(a: dict, parts: dict | None = None) -> str:
+    on = lambda k: (parts or {}).get(k, True)  # noqa: E731 - each item the attendant left switched on
     lines = [f"📲 *{a['name']}*"]
-    if a.get("downloader"):
+    if a.get("downloader") and on("downloader"):
         lines.append(f"🔢 Código Downloader: *{a['downloader']}*")
-    if a.get("ntdown"):
+    if a.get("ntdown") and on("ntdown"):
         lines.append(f"🔢 Código NTDown: *{a['ntdown']}*")
-    if a.get("link"):
+    if a.get("link") and on("link"):
         lines.append(f"🌐 Baixar pelo navegador: {a['link']}")
     if a.get("notes"):
         lines.append(f"\n{a['notes']}")
@@ -2668,6 +2669,9 @@ def app_text(a: dict) -> str:
 
 class SendAppIn(BaseModel):
     apk: bool = True
+    downloader: bool = True
+    ntdown: bool = True
+    link: bool = True
 
 
 @api.post("/conversations/{conv_id}/send-app/{aid}")
@@ -2676,7 +2680,7 @@ async def send_app(conv_id: str, aid: str, body: SendAppIn, user=Depends(approve
     a = await db.app_catalog.find_one({"_id": aid, "is_deleted": {"$ne": True}})
     if not a:
         raise HTTPException(404, "Aplicativo não encontrado")
-    text = app_text(a)
+    text = app_text(a, body.model_dump())
     msg = await (_deliver_file(conv, user, text, dict(a["logo"]), {}, {}) if a.get("logo") else _deliver_text(conv, user, text, {}, {}))
     if body.apk and a.get("apk"):
         await _deliver_file(conv, user, "", dict(a["apk"]), {}, {})

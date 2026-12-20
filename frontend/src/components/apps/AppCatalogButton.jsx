@@ -4,11 +4,12 @@ import { Smartphone, Plus, Pencil, Trash2, Send, Package, Link2 } from "lucide-r
 import { api, API } from "@/lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { AppFormDialog } from "@/components/apps/AppFormDialog";
 
+const PARTS = [["downloader", "Downloader"], ["ntdown", "NTDown"], ["link", "Link"], ["apk", "APK"]];
+
 function AppCard({ a, i, onSend, onEdit, onDelete }) {
-  const [apk, setApk] = useState(true);
+  const [on, setOn] = useState({ downloader: true, ntdown: true, link: true, apk: true });
   return (
     <div data-testid={`app-card-${i}`} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 flex gap-3">
       <div className="h-14 w-14 rounded-xl bg-white/[0.04] border border-white/[0.08] grid place-items-center overflow-hidden shrink-0">
@@ -22,8 +23,12 @@ function AppCard({ a, i, onSend, onEdit, onDelete }) {
         </p>
         {a.link && <p className="text-[11px] text-sky-300 truncate flex items-center gap-1"><Link2 className="h-3 w-3 shrink-0" />{a.link}</p>}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button data-testid={`app-send-${i}`} size="sm" onClick={() => onSend(a, apk)} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-xs"><Send className="h-3.5 w-3.5 mr-1" /> Enviar</Button>
-          {a.apk && <label className="flex items-center gap-1.5 text-[11px] text-slate-300"><Switch data-testid={`app-send-apk-${i}`} checked={apk} onCheckedChange={setApk} /> com APK</label>}
+          <Button data-testid={`app-send-${i}`} size="sm" onClick={() => onSend(a, on)} className="h-8 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-xs"><Send className="h-3.5 w-3.5 mr-1" /> Enviar</Button>
+          {PARTS.filter(([k]) => a[k]).map(([k, l]) => (
+            <button key={k} type="button" data-testid={`app-send-${k}-${i}`} aria-pressed={on[k]} onClick={() => setOn((x) => ({ ...x, [k]: !x[k] }))}
+              title={on[k] ? `${l} vai junto (toque para tirar)` : `${l} não vai (toque para incluir)`}
+              className={`h-7 rounded-full border px-2.5 text-[11px] transition-colors ${on[k] ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300" : "border-white/[0.1] text-slate-500 line-through"}`}>{l}</button>
+          ))}
           <button type="button" data-testid={`app-edit-${i}`} onClick={() => onEdit(a)} title="Editar" className="ml-auto h-8 w-8 grid place-items-center rounded-md text-slate-400 hover:text-slate-100 hover:bg-white/[0.06]"><Pencil className="h-3.5 w-3.5" /></button>
           <button type="button" data-testid={`app-delete-${i}`} onClick={() => onDelete(a)} title="Apagar" className="h-8 w-8 grid place-items-center rounded-md text-slate-400 hover:text-rose-300 hover:bg-white/[0.06]"><Trash2 className="h-3.5 w-3.5" /></button>
         </div>
@@ -39,8 +44,8 @@ export function AppCatalogButton({ conversationId, onSent }) {
   const [edit, setEdit] = useState(undefined);
   const load = () => api.get("/app-catalog").then((r) => setList(r.data)).catch(() => setList([]));
   const show = (v) => { setOpen(v); if (v) load(); };
-  const send = async (a, apk) => {
-    try { await api.post(`/conversations/${conversationId}/send-app/${a.id}`, { apk }); toast.success(`${a.name} enviado`); onSent?.(); setOpen(false); }
+  const send = async (a, on) => {
+    try { await api.post(`/conversations/${conversationId}/send-app/${a.id}`, on); toast.success(`${a.name} enviado`); onSent?.(); setOpen(false); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível enviar"); }
   };
   const remove = async (a) => {
