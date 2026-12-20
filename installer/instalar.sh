@@ -85,14 +85,18 @@ sem_terminal() {
 }
 
 [ "$(id -u)" -eq 0 ] || erro "Rode como administrador: sudo bash instalar.sh"
+# keeps only what a domain can have: pasting with Ctrl+V in some terminals adds an invisible ^V (\x16)
+limpar_dominio() { echo "$1" | sed -E 's#^[[:space:]]*https?://##; s#/.*$##' | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9.-' | sed -E 's/^[.-]+//; s/[.-]+$//'; }
+dominio_ok() { [[ "$1" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; }
+DOMAIN_ARG=$(limpar_dominio "${DOMAIN:-}")
 # ---------- 0. Perguntas (antes das etapas demoradas) ----------
 if [ ! -f .env ]; then
   [ -n "$TTY" ] && stty sane < "$TTY" 2>/dev/null || true  # Enter must end the answer even if a previous step left the terminal in raw mode
   [ -n "${DOMAIN:-}" ] || { [ -n "$TTY" ] || sem_terminal; echo -e "${AMARELO}Antes de começar, responda as perguntas abaixo (digite e aperte Enter):${NC}" > "$TTY"; }
   DOMAIN=${DOMAIN:-$(pergunta "Domínio do sistema (ex.: atendimento.suaempresa.com.br): " || echo __SEM__)}
   [ "$DOMAIN" != __SEM__ ] || sem_terminal
-  DOMAIN=$(echo "$DOMAIN" | sed -E 's#^https?://##; s#/.*$##; s/[[:space:]]//g' | tr 'A-Z' 'a-z')
-  [[ "$DOMAIN" == *.* ]] || erro "Domínio inválido: '$DOMAIN'."
+  DOMAIN=$(limpar_dominio "$DOMAIN")
+  dominio_ok "$DOMAIN" || erro "Domínio inválido: '$DOMAIN'. Digite só o endereço, ex.: atendimento.suaempresa.com.br"
   conferir_dominio
   ADMIN_EMAIL=${ADMIN_EMAIL:-$(pergunta "E-mail do administrador: " || echo __SEM__)}
   [ "$ADMIN_EMAIL" != __SEM__ ] || sem_terminal
@@ -192,7 +196,11 @@ ok "Docker $(docker --version | awk '{print $3}' | tr -d ,) pronto"
 # ---------- 4. Configuração ----------
 info "Configurando"
 [ -f .env ] || erro "Configuração não encontrada. Rode o comando de instalação de novo."
-DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2-)
+DOMAIN=$(limpar_dominio "$(grep '^DOMAIN=' .env | cut -d= -f2-)")
+# a new domain given on the command line (sudo DOMAIN=novo.com.br ...) replaces the saved one
+if [ -n "$DOMAIN_ARG" ] && dominio_ok "$DOMAIN_ARG"; then DOMAIN=$DOMAIN_ARG; fi
+dominio_ok "$DOMAIN" || erro "Domínio salvo inválido: '$DOMAIN'. Rode de novo com: sudo DOMAIN=seudominio.com.br bash instalar.sh"
+sed -i "s#^DOMAIN=.*#DOMAIN=$DOMAIN#" .env
 ok "Domínio: $DOMAIN"
 
 IP_SERVIDOR=$(curl -fsS --max-time 10 https://api.ipify.org || true)
