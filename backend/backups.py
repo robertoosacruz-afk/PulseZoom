@@ -1,5 +1,6 @@
 """Conversation backups: gzip JSON-lines snapshots in object storage (manual + daily cron), restorable without overwriting."""
 import asyncio
+import base64
 import gzip
 import hmac
 import json
@@ -11,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pymongo import UpdateOne
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso, raw_db
 from storage import APP_NAME, _put, open_stream
@@ -20,9 +21,10 @@ log = logging.getLogger("zapflow.backup")
 router = APIRouter(prefix="/admin/backups")
 cron_router = APIRouter(prefix="/api/cron")
 
-COLLECTIONS = ["conversations", "messages", "files", "gestao_clients", "gestao_products", "gestao_sales", "gestao_receivables", "gestao_quotes", "gestao_expenses", "gestao_cash", "gestao_imports", "gestao_client_history"]
+COLLECTIONS = ["conversations", "messages", "files", "gestao_clients", "gestao_products", "gestao_sales", "gestao_receivables", "gestao_quotes", "gestao_expenses", "gestao_cash", "gestao_imports", "gestao_client_history", "gestao_media", "gestao_referral_bonus", "app_catalog"]
+MEDIA_TYPES = {"$regex": r"^(image/|application/pdf)"}
 KEEP_AUTO = 30
-MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 RUNNING_TIMEOUT = timedelta(minutes=30)
 
 
@@ -43,13 +45,13 @@ async def run_backup(backup_id: str) -> None:
                     async for d in db[c].find({}):
                         gz.write((json.dumps({"c": c, "d": d}, default=str, ensure_ascii=False) + "\n").encode())
                         counts[c] += 1
-            tmp.seek(0)
-            data = tmp.read()
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
-        path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
-        await asyncio.to_thread(_put, path, data, "application/gzip")
+                counts["photos"], counts["pdfs"] = await _write_media(gz)
+            size = tmp.tell()
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
+            path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
+            await asyncio.to_thread(_put, path, tmp, "application/gzip")
         await db.backups.update_one({"_id": backup_id}, {"$set": {
-            "status": "done", "path": path, "size": len(data), "counts": counts, "finished_at": now_iso()}})
+            "status": "done", "path": path, "size": size, "counts": counts, "finished_at": now_iso()}})
         log.info("conversation backup %s done: %s", backup_id, counts)
         old = await db.backups.find({"kind": "auto", "status": "done", "retired": {"$ne": True}}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
         if old:  # older automatic backups leave the list (soft-retired)
@@ -57,6 +59,25 @@ async def run_backup(backup_id: str) -> None:
     except Exception as e:
         log.exception("conversation backup failed")
         await db.backups.update_one({"_id": backup_id}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
+
+
+async def _write_media(gz) -> tuple[int, int]:
+    """Photos and PDFs go inside the backup with their content, so a restore brings them back even if the storage was lost."""
+    photos = pdfs = 0
+    async for f in db.files.find({"is_deleted": {"$ne": True}, "content_type": MEDIA_TYPES}, {"storage_path": 1, "content_type": 1}):
+        try:
+            raw = await asyncio.to_thread(lambda p=f["storage_path"]: open_stream(p).content)
+        except Exception:
+            log.warning("backup: file %s unreadable", f["_id"])
+            continue
+        if not raw:
+            continue
+        gz.write((json.dumps({"blob": f["storage_path"], "ct": f["content_type"], "b64": base64.b64encode(raw).decode()}) + "\n").encode())
+        if f["content_type"].startswith("image/"):
+            photos += 1
+        else:
+            pdfs += 1
+    return photos, pdfs
 
 
 async def backup_all_companies() -> None:
@@ -90,27 +111,48 @@ async def _new_backup(kind: str) -> dict | None:
     return doc
 
 
-def _parse(raw: bytes) -> dict:
+def _lines(fh):
+    head = fh.read(2)
+    fh.seek(0)
+    src = gzip.GzipFile(fileobj=fh) if head == b"\x1f\x8b" else fh
+    for line in src:
+        if line.strip():
+            yield json.loads(line)
+
+
+async def restore_file(fh) -> dict:
+    """Reads the backup from a file: records first, then the photos/PDFs of files that were missing."""
     try:
-        text = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
-        lines = text.decode("utf-8").splitlines()
-        header = json.loads(lines[0])
+        rows = _lines(fh)
+        header = next(rows)
     except Exception:
         raise HTTPException(422, "Arquivo de backup inválido")
     if header.get("type") != "header" or header.get("app") != "pulsezoom":
         raise HTTPException(422, "Este arquivo não é um backup do Pulse Zoom")
-    out: dict = {c: [] for c in COLLECTIONS}
-    for line in lines[1:]:
-        if line.strip():
-            row = json.loads(line)
-            if row.get("c") in out and isinstance(row.get("d"), dict) and "_id" in row["d"]:
-                out[row["c"]].append(row["d"])
-    return out
+    docs: dict = {c: [] for c in COLLECTIONS}
+    blob = None
+    try:
+        for row in rows:
+            if "blob" in row:
+                blob = row
+                break
+            if row.get("c") in docs and isinstance(row.get("d"), dict) and "_id" in row["d"]:
+                docs[row["c"]].append(row["d"])
+    except Exception:
+        raise HTTPException(422, "Arquivo de backup inválido")
+    added, new_paths = await restore(docs)
+    added["photos"] = added["pdfs"] = 0
+    while blob:
+        if blob["blob"] in new_paths:
+            await asyncio.to_thread(_put, blob["blob"], base64.b64decode(blob["b64"]), blob.get("ct") or "application/octet-stream")
+            added["photos" if (blob.get("ct") or "").startswith("image/") else "pdfs"] += 1
+        blob = next(rows, None)
+    return added
 
 
-async def restore(docs_by_col: dict) -> dict:
-    """Adds what is missing; never overwrites or deletes existing conversations or messages."""
-    added = {}
+async def restore(docs_by_col: dict) -> tuple[dict, set]:
+    """Adds what is missing; never overwrites or deletes existing records."""
+    added, new_paths = {}, set()
     mine = CURRENT_COMPANY.get() or DEFAULT_COMPANY
     for col, docs in docs_by_col.items():
         docs = [d for d in docs if d.get("company_id") in (None, mine)]  # another company's records are never brought in
@@ -121,10 +163,24 @@ async def restore(docs_by_col: dict) -> dict:
             docs = [d for d in docs if isinstance(d.get("storage_path"), str) and d["storage_path"] not in taken]
         n = 0
         for i in range(0, len(docs), 1000):
-            ops = [UpdateOne({"_id": d["_id"]}, {"$setOnInsert": {k: v for k, v in d.items() if k != "_id"}}, upsert=True) for d in docs[i:i + 1000]]
-            n += (await db[col].bulk_write(ops, ordered=False)).upserted_count
+            chunk = docs[i:i + 1000]
+            ops = [UpdateOne({"_id": d["_id"]}, {"$setOnInsert": {k: v for k, v in d.items() if k != "_id"}}, upsert=True) for d in chunk]
+            try:
+                ups = (await db[col].bulk_write(ops, ordered=False)).upserted_ids
+            except BulkWriteError as e:  # e.g. a unique field already taken: skip that record, keep the rest
+                ups = {u["index"]: u["_id"] for u in e.details.get("upserted", [])}
+            n += len(ups)
+            if col == "files":
+                new_paths |= {chunk[idx]["storage_path"] for idx in ups}
         added[col] = n
-    return added
+    return added, new_paths
+
+
+async def _restore_stream(resp) -> dict:
+    with tempfile.TemporaryFile() as tmp:
+        await asyncio.to_thread(lambda: [tmp.write(c) for c in resp.iter_content(1024 * 1024)])
+        tmp.seek(0)
+        return await restore_file(tmp)
 
 
 @router.get("")
@@ -158,16 +214,16 @@ async def restore_saved(backup_id: str):
     if not doc:
         raise HTTPException(404, "Backup não encontrado")
     resp = await asyncio.to_thread(open_stream, doc["path"])
-    raw = await asyncio.to_thread(lambda: resp.content)
-    return {"added": await restore(await asyncio.to_thread(_parse, raw))}
+    return {"added": await _restore_stream(resp)}
 
 
 @router.post("/restore-upload")
 async def restore_upload(file: UploadFile = File(...)):
-    raw = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "Arquivo maior que 500 MB")
-    return {"added": await restore(await asyncio.to_thread(_parse, raw))}
+    file.file.seek(0, 2)
+    if file.file.tell() > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Arquivo maior que 2 GB")
+    file.file.seek(0)
+    return {"added": await restore_file(file.file)}
 
 
 @cron_router.post("/daily-backup")

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import dayjs from "dayjs";
 
 const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const addedMsg = (a) => `${a.conversations} conversas e ${a.messages} mensagens recuperadas (o que já existia foi mantido)`;
+const addedMsg = (a) => `${a.gestao_clients ?? 0} clientes, ${a.conversations} conversas, ${a.messages} mensagens, ${a.photos ?? 0} fotos e ${a.pdfs ?? 0} PDFs recuperados (o que já existia foi mantido)`;
 
 async function downloadBackup(b) {
   const token = await getAuthToken();
@@ -27,7 +27,7 @@ function BackupRow({ b, busy, onRestore }) {
         <p className="truncate">{dayjs(b.created_at).format("DD/MM/YYYY HH:mm")} · {b.kind === "auto" ? "automático" : "manual"}</p>
         <p className="text-[11px] text-slate-500 truncate">
           {b.status === "running" && "Gerando…"}
-          {b.status === "done" && `${b.counts.conversations} conversas · ${b.counts.messages} mensagens · ${fmtSize(b.size)}`}
+          {b.status === "done" && `${b.counts.gestao_clients ?? 0} clientes · ${b.counts.conversations} conversas · ${b.counts.messages} mensagens · ${b.counts.photos ?? 0} fotos · ${b.counts.pdfs ?? 0} PDFs · ${fmtSize(b.size)}`}
           {b.status === "failed" && (b.error || "Falhou")}
         </p>
       </div>
@@ -61,7 +61,7 @@ export function BackupCard() {
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível restaurar"); }
     finally { setBusy(false); }
   };
-  const onRestore = (b) => window.confirm("Restaurar este backup? Só as conversas e mensagens que estiverem faltando serão adicionadas; nada atual é apagado.")
+  const onRestore = (b) => window.confirm("Restaurar este backup? Só os clientes, conversas, mensagens, fotos e PDFs que estiverem faltando serão adicionados; nada atual é apagado.")
     && restoreWith(() => api.post(`/admin/backups/${b.id}/restore`));
   const onFile = (e) => {
     const f = e.target.files?.[0]; e.target.value = "";
@@ -76,8 +76,8 @@ export function BackupCard() {
         <div className="flex gap-3">
           <div className="h-9 w-9 rounded-lg bg-emerald-500/10 grid place-items-center shrink-0"><DatabaseBackup className="h-4 w-4 text-emerald-400" /></div>
           <div>
-            <h2 className="text-base font-semibold">Backup das conversas</h2>
-            <p className="text-xs text-slate-400 mt-0.5">Cópia automática todo dia às 3h (últimos 30 dias). Restaurar só adiciona o que estiver faltando.</p>
+            <h2 className="text-base font-semibold">Backup diário</h2>
+            <p className="text-xs text-slate-400 mt-0.5">Cópia automática todo dia às 3h (últimos 30 dias) com todos os clientes, conversas, fotos e PDFs. Restaurar só adiciona o que estiver faltando.</p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2 w-full sm:w-auto">
