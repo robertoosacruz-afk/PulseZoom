@@ -54,7 +54,7 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
 
   const run = async (key, req, msg) => {
     setBusy(key);
-    try { await req(); toast.success(msg); onSaved?.(); }
+    try { const r = await req(); toast.success(typeof msg === "function" ? msg(r.data) : msg); onSaved?.(); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível salvar"); }
     finally { setBusy(null); }
   };
@@ -85,8 +85,9 @@ export const DueDateControl = ({ conversationId, billing, onSaved }) => {
           </Button>
         )}
         {billing && (
-          <DateAction testId="due-reschedule" label="Reagendar para (não muda a data original)" value={resched} onChange={setResched} busy={busy === "resched"}
-            onSave={() => run("resched", () => api.post(`${base}/reschedule`, { date: resched }), "Pagamento reagendado")} />
+          <DateAction testId="due-reschedule" label={billing.gestao_client_id ? "Reagendar (até o próximo vencimento soma as 2 mensalidades)" : "Reagendar para (não muda a data original)"} value={resched} onChange={setResched} busy={busy === "resched"}
+            onSave={() => run("resched", () => api.post(`${base}/reschedule`, { date: resched }),
+              (d) => (d?.combined ? `Mensalidades somadas: ${(d.combined.amount_cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} com vencimento em ${fmt(d.combined.to)}` : "Pagamento reagendado"))} />
         )}
         {billing?.gestao_client_id && <ChatMuteControl mute={billing.mute} busy={busy === "mute"}
           onSave={(b) => run("mute", () => api.post(`/gestao/clients/${billing.gestao_client_id}/mute`, b), b.forever ? "Não vai receber mensagens automáticas" : b.until ? "Mensagens pausadas" : "Volta a receber mensagens")} />}

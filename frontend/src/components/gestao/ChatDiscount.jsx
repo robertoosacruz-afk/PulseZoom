@@ -23,6 +23,7 @@ export function ChatDiscount({ client, charge, onDone }) {
   };
   return (
     <div className="mt-2">
+      {charge?.carried_cents > 0 && <p data-testid="chat-carried-note" className="text-[11px] text-yellow-300">{charge.carried_note}: {brl(charge.carried_cents)} + mensalidade do mês</p>}
       {charge?.discount_cents > 0 && <p data-testid="chat-discount-now" className="text-[11px] text-amber-300 flex items-center gap-1"><BadgePercent className="h-3 w-3" /> Desconto de {brl(charge.discount_cents)} nesta mensalidade ({charge.discount_note})
         <button type="button" data-testid="chat-discount-now-remove" disabled={busy} onClick={() => send(0, "now")} title="Remover" className="ml-auto text-slate-400 hover:text-rose-300"><X className="h-3 w-3" /></button></p>}
       {pending?.cents > 0 && <p data-testid="chat-discount-next" className="text-[11px] text-sky-300 flex items-center gap-1"><BadgePercent className="h-3 w-3" /> {brl(pending.cents)} de desconto salvo para a próxima ({pending.note})

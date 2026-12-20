@@ -77,7 +77,7 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
     fields = {"amount_cents": p["value_cents"], "due_date": p["due_date"], "method_label": p.get("payment_method") or "",
               "client_name": c["name"], "plan_label": p.get("plan") or "Plano"}
     if cur:
-        fields["amount_cents"] -= cur.get("discount_cents") or 0  # this month's one-off discount stays until the baixa
+        fields["amount_cents"] += (cur.get("carried_cents") or 0) - (cur.get("discount_cents") or 0)  # carried month + one-off discount stay until the baixa
         await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": fields})
         return
     if not allow_past and p["due_date"] < today():

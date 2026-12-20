@@ -173,6 +173,10 @@ async def reschedule(conv_id: str, body: RescheduleBody):
         b = from_gestao(g, b)
     if not b:
         raise HTTPException(400, "Defina primeiro a data de vencimento")
+    combined = await _combine_months(g, body.date) if g else None
+    if combined:
+        g = await _linked(conv_id)
+        b = from_gestao(g, b)
     if g:  # no charge or reminder for this client until the new date
         from datetime import timedelta
         until = (body.date - timedelta(days=1)).isoformat()
@@ -182,7 +186,32 @@ async def reschedule(conv_id: str, body: RescheduleBody):
             from gestao import log_history
             await log_history(g["_id"], CURRENT_USER_NAME.get() or "", "Cobranças pausadas (reagendado no chat)",
                               [{"field": "Não receber mensagem até", "old": info.get("no_messages_until") or "", "new": until}])
-    return await _save(conv_id, col, where, {**b, "rescheduled_to": body.date.isoformat()})
+    return {**await _save(conv_id, col, where, {**b, "rescheduled_to": body.date.isoformat()}), "combined": combined}
+
+
+async def _combine_months(g: dict, new: date) -> dict | None:
+    """Rescheduling up to (or past) the next due date: the open month's charge is added to the next month's, one charge."""
+    from gestao import fmt_val, log_history
+    from gestao_plan import next_due, sync_plan_charge
+    c = await db.gestao_clients.find_one({"_id": g["_id"]}, {"plan": 1})
+    p = c["plan"]
+    nxt, day = next_due(p, p["due_date"])
+    cur = await db.gestao_receivables.find_one({"plan_client_id": g["_id"], "status": "open", "due_date": p["due_date"], "sale_id": None})
+    if new.isoformat() < nxt or not cur or not p.get("value_cents"):
+        return None
+    if not (await db.gestao_clients.update_one({"_id": g["_id"], "plan.due_date": p["due_date"]},
+                                               {"$set": {"plan.due_date": nxt, "plan.due_day": day, "updated_at": now_iso()}})).modified_count:
+        return None
+    carried = cur["amount_cents"]
+    await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {
+        "$set": {"carried_cents": carried, "carried_note": f"Inclui a mensalidade de {fmt_val('d', p['due_date'])}"},
+        "$unset": {"discount_cents": "", "discount_note": "", "discount_by_name": ""}})
+    await sync_plan_charge(g["_id"])
+    total = carried + p["value_cents"]
+    await log_history(g["_id"], CURRENT_USER_NAME.get() or "", "Reagendado para o próximo vencimento: mensalidades somadas",
+                      [{"field": "Vencimento", "old": fmt_val("d", p["due_date"]), "new": fmt_val("d", nxt)},
+                       {"field": "Valor da mensalidade", "old": fmt_val("value_cents", carried), "new": fmt_val("value_cents", total)}])
+    return {"from": p["due_date"], "to": nxt, "amount_cents": total}
 
 
 @router.post("/paid")
