@@ -78,10 +78,10 @@ function BackupOptions() {
   return (
     <div data-testid="backup-options" className="mt-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 space-y-3">
       <label className={row}>Incluir vídeos e áudios (o arquivo fica bem maior)
-        <Switch data-testid="backup-include-av" checked={s.include_av} onCheckedChange={(v) => save({ include_av: v }, v ? "Vídeos e áudios entram no próximo backup" : "Vídeos e áudios fora do backup")} /></label>
+        <Switch className="data-[state=unchecked]:bg-slate-600" data-testid="backup-include-av" checked={s.include_av} onCheckedChange={(v) => save({ include_av: v }, v ? "Vídeos e áudios entram no próximo backup" : "Vídeos e áudios fora do backup")} /></label>
       {s.drive_available && (
         <label className={row}><span className="flex items-center gap-1.5"><Cloud className="h-3.5 w-3.5 text-sky-300" /> Enviar uma cópia para o Google Drive (pasta "Pulse Zoom - Backups")</span>
-          <Switch data-testid="backup-drive-toggle" checked={s.drive} onCheckedChange={(v) => save({ drive: v }, v ? "Cópia no Google Drive ligada" : "Cópia no Google Drive desligada")} /></label>
+          <Switch className="data-[state=unchecked]:bg-slate-600" data-testid="backup-drive-toggle" checked={s.drive} onCheckedChange={(v) => save({ drive: v }, v ? "Cópia no Google Drive ligada" : "Cópia no Google Drive desligada")} /></label>
       )}
       <div className="space-y-1">
         <p className="text-xs text-slate-300">Aviso no WhatsApp quando o backup diário terminar ou falhar</p>

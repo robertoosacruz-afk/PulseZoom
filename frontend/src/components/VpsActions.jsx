@@ -26,14 +26,13 @@ export function VpsActions({ c, onChanged }) {
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível enviar o pedido"); } finally { setBusy(null); }
   };
   const [label, cls] = STATUS[cmd?.status] || [];
-  const running = ["pending", "applying"].includes(cmd?.status);
   return (
     <div data-testid={`vps-actions-${c.id}`} className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        <Button data-testid={`vps-restart-${c.id}`} size="sm" variant="outline" disabled={!!busy || running} onClick={() => ask("restart")} className="h-8 bg-transparent border-white/[0.12] text-xs">
+        <Button data-testid={`vps-restart-${c.id}`} size="sm" variant="outline" disabled={!!busy} onClick={() => ask("restart")} className="h-8 bg-transparent border-white/[0.12] text-xs">
           {busy === "restart" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5 mr-1.5" />} Reiniciar sistema
         </Button>
-        <Button data-testid={`vps-reinstall-${c.id}`} size="sm" variant="outline" disabled={!!busy || running} onClick={() => ask("reinstall")} className="h-8 bg-transparent border-amber-400/40 text-amber-200 text-xs">
+        <Button data-testid={`vps-reinstall-${c.id}`} size="sm" variant="outline" disabled={!!busy} onClick={() => ask("reinstall")} className="h-8 bg-transparent border-amber-400/40 text-amber-200 text-xs">
           {busy === "reinstall" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wrench className="h-3.5 w-3.5 mr-1.5" />} Tentar instalar de novo
         </Button>
       </div>
@@ -42,7 +41,7 @@ export function VpsActions({ c, onChanged }) {
           <p className="font-semibold">{LABEL[cmd.action]}: {label}</p>
           <p className="text-[10px] opacity-70">Pedido {dayjs(cmd.requested_at).format("DD/MM HH:mm")}{cmd.finished_at ? ` · resposta ${dayjs(cmd.finished_at).format("DD/MM HH:mm")}` : ""}</p>
           {cmd.detail && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-[10px] opacity-90">{cmd.detail}</pre>}
-          {cmd.status === "pending" && <p className="mt-1 text-[10px] opacity-70">Só funciona se a instalação passou da etapa "Ativando a atualização automática". VPS antigas recebem essa função na atualização das 4h.</p>}
+          {cmd.status === "pending" && <p className="mt-1 text-[10px] opacity-70">Só funciona se a instalação passou da etapa "Ativando a atualização automática". VPS antigas recebem essa função na atualização das 4h. Um pedido novo substitui este.</p>}
         </div>
       )}
     </div>

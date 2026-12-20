@@ -43,7 +43,7 @@ export function AppCatalogButton({ conversationId, onSent }) {
   const [list, setList] = useState(null);
   const [edit, setEdit] = useState(undefined);
   const load = () => api.get("/app-catalog").then((r) => setList(r.data)).catch(() => setList([]));
-  const show = (v) => { setOpen(v); if (v) load(); };
+  const show = (v) => { setOpen(v); if (v) { setList(null); load(); } };  // fresh cards so each starts with the last send's items on/off
   const send = async (a, on) => {
     try { await api.post(`/conversations/${conversationId}/send-app/${a.id}`, on); toast.success(`${a.name} enviado`); onSent?.(); setOpen(false); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível enviar"); }

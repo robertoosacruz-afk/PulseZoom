@@ -1,0 +1,43 @@
+{
+  "summary": "Tested the iteration 41 batch end to end. Backend: 20 pytest tests on the public URL. They cover the 'full' flag on install codes (PATCH and GET), heartbeat returning full, the restart/reinstall command flow (delivered once, then {}, then command-result done/failed), the 422/404/403/401 error cases, backup settings saving and being put back, the 50GB backup-upload limit (and 413 for a member, for no purpose, and for >50GB), backup now, restoring a saved backup through a background job, restoring an uploaded small real backup through chunks and restore-upload, invalid backup files, platform-mp, app catalog last_parts, reschedule combine and undo (due date, value, charge and mute all restored), the Gestão due=combined filter and due-counts, and the message pause moving back (a pause set by hand is not moved). Frontend tests: the 'Sistema completo' switch on /versoes persists after reload; Reiniciar shows a confirm and then the 'Aguardando a VPS' status box, and the buttons are disabled while the request waits; the Backup diário card (av switch, Drive switch shown and left off, alert phone saved empty, rows with fotos/PDFs/APKs counts); the Gestão 'Mensalidades somadas (1)' chip filters correctly; the due-date popover combines (toast R$ 30,00), shows the due-combined box, and the undo button removes it; /empresas loads and platform-mp-card is hidden (from_env true). I found and fixed 2 bugs.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/backups/restore-upload", "issue": "FIXED by testing agent. Every uploaded .gz backup under 32MB failed with 'Arquivo de backup inválido'. Cause: backups._lines called gzip.GzipFile(fileobj=fh) without a mode. take_upload returns a SpooledTemporaryFile whose .mode is 'w+b', so GzipFile opened it for WRITING ('read() on write-only GzipFile object'). Saved-backup restores worked because TemporaryFile mode is 'rb+'. Fixed by passing mode='rb'. Verified: a small real backup upload now restores with status done.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/backups/restore-upload", "issue": "take_upload rebuilds the whole file from Mongo upload_chunks inside the request, before restore_id is returned. With multi-GB files (up to the advertised 50GB) this request will hit the ingress/proxy timeout, and 50GB of chunks are stored as BSON in Mongo. The rebuild step should move into the background job."},
+      {"endpoint": "GET/PUT /api/admin/backups/settings", "issue": "The response includes an internal 'company_id' field (from the settings doc)."},
+      {"endpoint": "GET /api/releases/command", "issue": "A pending domain_change is always returned before command, so a restart/reinstall request waits until the domain change finishes. Probably fine, but it is not shown in the UI."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AppCatalogButton (Lembrar escolha)", "issue": "FIXED by testing agent. After sending with NTDown off, reopening the catalog showed NTDown on again, even though the API already returned last_parts.ntdown=false. Cause: show() kept the stale `list`, so each AppCard mounted with useState initialised from the old last_parts, and the refetch did not re-initialise it (same key). Fix: setList(null) before load() in show(). Verified: reopening keeps NTDown off, and a second send with link off is also remembered.", "selector": "[data-testid=app-send-ntdown-0]", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Versões e clientes / Chat due-date popover", "issues": ["The validity, reschedule and mute date inputs use the browser's native date picker (mm/dd/yyyy, US format) instead of the shadcn Calendar, in a PT-BR app"]},
+      {"screen": "Configurações > Backup diário", "issues": ["Switches in the off state (include-av, drive) are very dark on a dark background and hard to see"]},
+      {"screen": "VpsActions", "issues": ["While a command is pending or applying, both buttons stay disabled with no way to cancel. An old VPS that never polls /command locks the buttons forever, and only a newer request could replace it"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration41_vps_backup_reschedule.py", "/app/backend/tests/iter41_ui_setup.py", "/app/test_reports/pytest/iter41.xml"],
+  "action_items": [
+    "Review the 2 fixes I applied: backups.py _lines gzip mode='rb', and AppCatalogButton show() resetting the list",
+    "Move the reassembly of uploaded backups (take_upload) out of the restore-upload request into the background job, because a 50GB upload will time out",
+    "Remove company_id from the backup settings response",
+    "Optional: show the Brazilian date format or use the shadcn calendar in the date inputs; let the seller cancel a pending VPS command"
+  ],
+  "critical_code_review_comments": [
+    "uploads/backups: 50GB upload chunks are stored in Mongo as Binary docs. A TTL index on uploads exists (24h), but upload_chunks may have no TTL, so abandoned uploads can leave GBs in Mongo. Please check.",
+    "restore_upload uses up['user_id'] (the uploader) rather than the current admin; the risk is low because the db is company-scoped.",
+    "billing.reschedule: the mute-back rule only moves the pause back when no_messages_until == mute_by_reschedule (correct). A manually set pause stays (verified)."
+  ],
+  "updated_files": ["/app/backend/backups.py", "/app/frontend/src/components/apps/AppCatalogButton.jsx", "/app/backend/tests/test_iteration41_vps_backup_reschedule.py", "/app/backend/tests/iter41_ui_setup.py"],
+  "success_rate": {"backend": "95% (1 bug found, now fixed; 20/20 pass after the fix)", "frontend": "90% (1 bug found, now fixed; all flows pass after the fix)"},
+  "seed_data_creation": "Temporary data, all cleaned up: TEST_iter41 install codes and installs (deleted), TEST_iter41 Gestão clients 5511987650411/412 with simulated chats (deleted), TEST_iter41 apps (deleted via API). Created for real and NOT deletable: 1 new 'manual' backup (~183MB, 20/12 17:00), the side effect of the 'Fazer backup agora' test. Backup settings are back to include_av=false, drive=false, alert_phone empty.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: pytest tests/test_iteration41_vps_backup_reschedule.py -n0 -k 'not backup_now' (backup_now creates a real ~190MB backup and takes about 90s). Tokens come from /tmp/creds.txt (seed_test_session output). Use BR mobile test phones like 5511987650xxx: numbers like 55119000xxxxx do not link chat to Gestão, because client_keys treats the 10-digit no-9 form differently. Clerk tickets are single-use, so re-run seed for each browser session. Not tested: the real VPS executing commands, the Google Drive upload (toggle left off), the WhatsApp alerts (no real phone used), and full_edition on AUTH_MODE=local.",
+  "rca of the issue": "1) restore-upload: gzip.GzipFile infers its mode from fileobj.mode, and SpooledTemporaryFile reports 'w+b', so the file was opened for writing. To reproduce: upload any backup .gz under 32MB with purpose=backup, then restore-upload; it fails with 'Arquivo de backup inválido'. Fix: mode='rb'. 2) App catalog: the stale list state on reopen plus useState initialisation from props meant the remembered choice only showed after a remount. Fix: clear the list when the dialog opens."
+}

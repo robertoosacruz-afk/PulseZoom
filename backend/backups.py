@@ -43,7 +43,7 @@ def _kind(ct: str, name: str = "") -> str:
 
 
 async def get_settings() -> dict:
-    return {"include_av": False, "drive": False, "alert_phone": "", **{k: v for k, v in (await db.settings.find_one({"_id": "backup"}) or {}).items() if k != "_id"}}
+    return {"include_av": False, "drive": False, "alert_phone": "", **{k: v for k, v in (await db.settings.find_one({"_id": "backup"}) or {}).items() if k in ("include_av", "drive", "alert_phone")}}
 KEEP_AUTO = 30
 MAX_BACKUP_BYTES = 50 * 1024 ** 3
 RUNNING_TIMEOUT = timedelta(minutes=30)
@@ -178,7 +178,7 @@ async def _new_backup(kind: str) -> dict | None:
 def _lines(fh):
     head = fh.read(2)
     fh.seek(0)
-    src = gzip.GzipFile(fileobj=fh) if head == b"\x1f\x8b" else fh
+    src = gzip.GzipFile(fileobj=fh, mode="rb") if head == b"\x1f\x8b" else fh
     for line in src:
         if line.strip():
             yield json.loads(line)
@@ -320,9 +320,8 @@ async def restore_upload(upload_id: str = Form(...)):
     up = await db.uploads.find_one({"_id": upload_id, "purpose": "backup"}, {"user_id": 1})
     if not up:
         raise HTTPException(404, "Envio não encontrado ou expirado")
-    fh, _name, _ct = await take_upload(upload_id, up["user_id"])
-
-    async def job():
+    async def job():  # rebuilding a multi-GB file takes a while: done in the background too
+        fh, _name, _ct = await take_upload(upload_id, up["user_id"])
         try:
             return await restore_file(fh)
         finally:
