@@ -6,8 +6,11 @@ RUN apt-get update \
 
 WORKDIR /app/backend
 COPY backend/requirements.txt .
-RUN pip install --no-cache-dir --prefer-binary --retries 5 --timeout 60 -r requirements.txt \
- && python -c "from neonize.download import download; download()"
+RUN pip install --no-cache-dir --prefer-binary --retries 5 --timeout 60 -r requirements.txt
+# neonize saves its WhatsApp library and then crashes when Python exits (exit 139, harmless):
+# ignore that exit code and check the library file really is there instead
+RUN (python -c "from neonize.download import download; download()" || true) \
+ && ls "$(python -c 'import site; print(site.getsitepackages()[0])')"/neonize/neonize-linux-*.so
 
 COPY backend/ .
 ENV PYTHONUNBUFFERED=1
