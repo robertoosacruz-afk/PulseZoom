@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { fmtDate } from "@/components/VersionCard";
 import { InstallProgress, DomainCheck } from "@/components/InstallTracking";
+import { DomainChange } from "@/components/DomainChange";
 
 const TONE = { ok: "text-emerald-300 border-emerald-500/30 bg-emerald-500/10", warn: "text-amber-300 border-amber-500/30 bg-amber-500/10", fail: "text-rose-300 border-rose-500/30 bg-rose-500/10" };
 const VERDICT = { ok: "Servidor aprovado", warn: "Aprovado com avisos", fail: "Servidor reprovado" };
@@ -118,6 +119,7 @@ function CodeCard({ c, onChange }) {
       )}
       <Precheck p={c.precheck} />
       {usable && <DomainCheck c={c} />}
+      {usable && (c.install_id || c.domain || c.domain_change) && <DomainChange c={c} onChanged={onChange} />}
       <InstallProgress c={c} />
     </div>
   );

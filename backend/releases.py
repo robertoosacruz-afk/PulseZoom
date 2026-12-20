@@ -161,6 +161,45 @@ async def domain_check(body: DomainIn, request: Request, text: bool = False):
     return PlainTextResponse(result["status"] + "\n" + domain_text(result)) if text else result
 
 
+DOMAIN_RE = r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$"
+
+
+class NewDomainIn(BaseModel):
+    domain: str = Field(max_length=200)
+
+
+class CommandResult(BaseModel):
+    domain: str = Field(max_length=200)
+    ok: bool
+    detail: str = Field("", max_length=4000)
+
+
+def clean_domain(d: str) -> str:
+    d = d.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+    return "".join(ch for ch in d if ch.isascii() and (ch.isalnum() or ch in ".-")).strip(".-")
+
+
+@router.get("/command")
+async def vps_command(request: Request):
+    """Polled every few minutes by the client's VPS: a domain change asked in the panel, if any."""
+    code = await _auth(request)
+    ch = (code or {}).get("domain_change") or {}
+    return {"domain": ch["domain"]} if ch.get("status") in ("pending", "applying") else {}
+
+
+@router.post("/command-result")
+async def vps_command_result(body: CommandResult, request: Request):
+    code = await _auth(request)
+    if not code or ((code.get("domain_change") or {}).get("domain") != body.domain):
+        return {"ok": True}
+    st = "done" if body.ok else "failed"
+    patch = {"domain_change.status": st, "domain_change.finished_at": now_iso(), "domain_change.detail": body.detail}
+    if body.ok:
+        patch["domain"] = body.domain
+    await db.install_codes.update_one({"_id": code["_id"]}, {"$set": patch})
+    return {"ok": True}
+
+
 class Checkin(BaseModel):
     install_id: str = Field(max_length=64)
     domain: str = Field("", max_length=200)
@@ -212,7 +251,7 @@ def _code_out(c: dict, origin: str) -> dict:
             "expires_at": c.get("expires_at"), "expired": expired(c), "phone": c.get("phone", ""), "sent_at": c.get("sent_at"),
             "created_at": c.get("created_at"), "last_used_at": c.get("last_used_at"), "install_id": c.get("install_id"),
             "domain": c.get("domain"), "precheck": c.get("precheck"), "install_status": c.get("install_status"),
-            "install_log": c.get("install_log", []), "domain_check": c.get("domain_check"),
+            "install_log": c.get("install_log", []), "domain_check": c.get("domain_check"), "domain_change": c.get("domain_change"),
             "install_command": f"curl -fsSL {origin}/api/releases/instalar | sudo bash -s {c['code']}",
             "check_command": f"curl -fsSL {origin}/api/releases/verificar | sudo bash -s {c['code']}"}
 
@@ -264,6 +303,19 @@ def admin_router(admin_dep) -> APIRouter:
         result = {**await check_domain(body.domain, body.ip), "at": now_iso(), "source": "painel"}
         await db.install_codes.update_one({"_id": code_id}, {"$set": {"domain_check": result}})
         return result
+
+    @r.post("/codes/{code_id}/change-domain")
+    async def change_domain(code_id: str, body: NewDomainIn):
+        """Queued for the VPS: it applies the new domain on its next check (about 5 minutes) and reports back."""
+        _hosted_only()
+        import re
+        d = clean_domain(body.domain)
+        if not re.match(DOMAIN_RE, d):
+            raise HTTPException(400, "Domínio inválido. Digite só o endereço, ex.: atendimento.suaempresa.com.br")
+        ch = {"domain": d, "status": "pending", "requested_at": now_iso()}
+        if not (await db.install_codes.update_one({"_id": code_id}, {"$set": {"domain_change": ch}})).matched_count:
+            raise HTTPException(404, "Código não encontrado")
+        return ch
 
     @r.post("/codes")
     async def create_code(body: CodeIn, request: Request):

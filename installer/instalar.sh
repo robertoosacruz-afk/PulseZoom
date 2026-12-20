@@ -258,6 +258,32 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now pulsezoom-atualizacao.timer >/dev/null 2>&1 || aviso "Não consegui ativar a atualização automática (o sistema funciona normalmente)."
 ok "Atualização automática ativada"
+# Pedidos do painel (trocar domínio): confere a cada 5 minutos
+cat > /etc/systemd/system/pulsezoom-comandos.service <<UNIT
+[Unit]
+Description=Pedidos do painel do sistema de multiatendimento
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=$DIR
+ExecStart=/bin/bash $DIR/comandos.sh
+StandardOutput=append:/var/log/pulsezoom-comandos.log
+StandardError=append:/var/log/pulsezoom-comandos.log
+UNIT
+cat > /etc/systemd/system/pulsezoom-comandos.timer <<UNIT
+[Unit]
+Description=Confere pedidos do painel a cada 5 minutos
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now pulsezoom-comandos.timer >/dev/null 2>&1 || true
 
 # ---------- 7. Subir o sistema ----------
 tentar() { local n=1; until "$@"; do [ $n -ge 3 ] && return 1; aviso "Falhou, tentando de novo em $((n*30))s ($n/3)..."; sleep $((n*30)); n=$((n+1)); done; }

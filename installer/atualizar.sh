@@ -13,4 +13,32 @@ docker compose pull --quiet mongo web agendador || true
 docker compose build backend
 docker compose up -d --remove-orphans
 docker image prune -f >/dev/null
+DIR="$(pwd)"
+chmod +x "$DIR"/*.sh
+# Pedidos do painel (trocar domínio): confere a cada 5 minutos
+cat > /etc/systemd/system/pulsezoom-comandos.service <<UNIT
+[Unit]
+Description=Pedidos do painel do sistema de multiatendimento
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=$DIR
+ExecStart=/bin/bash $DIR/comandos.sh
+StandardOutput=append:/var/log/pulsezoom-comandos.log
+StandardError=append:/var/log/pulsezoom-comandos.log
+UNIT
+cat > /etc/systemd/system/pulsezoom-comandos.timer <<UNIT
+[Unit]
+Description=Confere pedidos do painel a cada 5 minutos
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now pulsezoom-comandos.timer >/dev/null 2>&1 || true
 echo "Pronto! Sistema atualizado."
