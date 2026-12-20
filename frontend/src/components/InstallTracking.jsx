@@ -41,6 +41,12 @@ export function InstallProgress({ c }) {
           <p className="mt-1 text-amber-200/80">Peça ao cliente uma foto da tela da VPS. Se a janela fechou, ele pode acompanhar com <code className="font-mono">tail -f /var/log/pulsezoom-instalacao.log</code> ou rodar o comando de instalação de novo (continua de onde parou).</p>
         </div>
       )}
+      {last.status === "failed" && last.detail && (
+        <details data-testid={`install-error-detail-${c.id}`} className="mt-2" open>
+          <summary className="cursor-pointer text-[11px] text-rose-300">Últimas linhas do erro na VPS</summary>
+          <pre className="mt-1 max-h-60 overflow-auto rounded-md bg-black/40 p-2 text-[10px] leading-snug text-slate-300 whitespace-pre-wrap break-all">{last.detail}</pre>
+        </details>
+      )}
       {last.status === "failed" && <p data-testid={`install-failed-${c.id}`} className="mt-2 text-[11px] text-rose-300/90">Peça ao cliente uma foto do erro na tela. Depois de corrigir, basta rodar o comando de instalação de novo.</p>}
     </div>
   );

@@ -130,6 +130,7 @@ class StageIn(BaseModel):
     stage: str = Field(max_length=120)
     status: str = Field(pattern="^(running|failed|done)$")
     domain: str = Field("", max_length=200)
+    detail: str = Field("", max_length=4000)  # last log lines when a step fails
 
 
 @router.post("/report")

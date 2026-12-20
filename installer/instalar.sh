@@ -12,15 +12,17 @@ VERDE='\033[1;32m'; AMARELO='\033[1;33m'; VERMELHO='\033[1;31m'; NC='\033[0m'
 CODIGO=$(grep '^UPDATE_TOKEN=' atualizacao.conf 2>/dev/null | cut -d= -f2- || true)
 ORIGEM=$(grep '^UPDATE_URL=' atualizacao.conf 2>/dev/null | cut -d= -f2- || true)
 # Tells the seller's panel how the installation is going (never stops the installer).
+# last lines of the log, JSON-safe, so the seller sees the real error in the panel
+cauda() { [ -f "${LOG:-}" ] && tail -n 30 "$LOG" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | tr '\t' ' ' | tr -cd '[:print:]\n' | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}' | tail -c 3500; }
 relatar() {
   [ -n "$CODIGO" ] && [ -n "$ORIGEM" ] && command -v curl >/dev/null || return 0
-  local d; d=$(printf '{"stage":"%s","status":"%s","domain":"%s"}' "$(echo "$1" | tr -d '"\\')" "$2" "${DOMAIN:-}")
+  local d; d=$(printf '{"stage":"%s","status":"%s","domain":"%s","detail":"%s"}' "$(echo "$1" | tr -d '"\\')" "$2" "${DOMAIN:-}" "${3:-}")
   curl -fsS --max-time 8 -X POST -H "Authorization: Bearer $CODIGO" -H 'Content-Type: application/json' -d "$d" "$ORIGEM/api/releases/report" >/dev/null 2>&1 || true
 }
 ok()    { echo -e "${VERDE}✔ $*${NC}"; }
 info()  { ETAPA="$*"; echo -e "\n${AMARELO}➜ $*${NC}"; relatar "$*" running; }
 aviso() { echo -e "${AMARELO}! $*${NC}"; }
-erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; relatar "$ETAPA: $*" failed; exit 1; }
+erro()  { echo -e "\n${VERMELHO}✖ $*${NC}"; relatar "$ETAPA: $*" failed "$(cauda)"; exit 1; }
 # Finds the terminal the person is typing in. Some web consoles (e.g. Hostinger's) have a /dev/tty that cannot be used:
 # questions written there never show up and the install sits forever at "Configurando". Use the real screen device instead.
 achar_tty() {
@@ -123,7 +125,7 @@ fi
 [ "${1:-}" = "--perguntas" ] && exit 0  # bootstrap: only the questions, the rest runs in the background
 
 touch "$LOG"; exec > >(tee -a "$LOG") 2>&1
-trap 'relatar "$ETAPA" failed; echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
+trap 'relatar "$ETAPA" failed "$(cauda)"; echo -e "\n${VERMELHO}✖ A instalação parou na etapa: ${ETAPA}${NC}\nRode de novo: sudo bash $DIR/instalar.sh (é seguro repetir).\nSe repetir o erro, rode: sudo bash $DIR/diagnostico.sh e envie o arquivo gerado ao suporte."' ERR
 
 echo -e "${VERDE}=============================================="
 echo "   Instalação do Sistema de Multiatendimento  "
@@ -250,11 +252,21 @@ systemctl enable --now pulsezoom-atualizacao.timer >/dev/null 2>&1 || aviso "Nã
 ok "Atualização automática ativada"
 
 # ---------- 7. Subir o sistema ----------
-tentar() { local n=1; until "$@"; do [ $n -ge 3 ] && return 1; aviso "Falhou, tentando de novo ($n/3)..."; n=$((n+1)); sleep 10; done; }
+tentar() { local n=1; until "$@"; do [ $n -ge 3 ] && return 1; aviso "Falhou, tentando de novo em $((n*30))s ($n/3)..."; sleep $((n*30)); n=$((n+1)); done; }
 info "Baixando os componentes (banco de dados e servidor web)"
 tentar docker compose pull --quiet mongo web agendador
 info "Preparando o servidor do sistema (de 3 a 8 minutos)"
-tentar docker compose build --pull backend
+LIVRE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+[ "${LIVRE_GB:-0}" -ge 3 ] || { docker builder prune -af >/dev/null 2>&1 || true; LIVRE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9'); }
+[ "${LIVRE_GB:-0}" -ge 3 ] || erro "Disco cheio: só ${LIVRE_GB} GB livres. Libere espaço ou aumente o disco da VPS."
+tentar docker pull -q python:3.11-slim-bookworm >/dev/null \
+  || aviso "Não consegui baixar a imagem base do Docker Hub (limite de downloads ou rede). Tentando com o que já existe..."
+# --progress=plain shows the real error (pip, rede, disco) in the log and in the panel
+build_backend() { docker compose build --progress=plain backend; }
+if ! tentar build_backend; then
+  docker builder prune -af >/dev/null 2>&1 || true
+  DOCKER_BUILDKIT=0 docker compose build backend || erro "Não foi possível preparar o servidor (veja as últimas linhas acima: rede, disco ou Docker Hub)."
+fi
 info "Ligando o sistema"
 docker compose up -d --remove-orphans
 

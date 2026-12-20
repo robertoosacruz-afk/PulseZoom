@@ -772,3 +772,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12: Contador nos filtros de vencimento (GET /api/gestao/due-counts) e Modelos de promoção (GET/POST/DELETE /api/gestao/promo-templates) no diálogo de Promoção em massa.
 - 2026-12: Catálogo de Apps no chat (botão Apps ao lado do status): logo, códigos Downloader/NTDown, APK (upload em partes), link e observações; Enviar manda logo+legenda e o APK (opcional). /api/app-catalog CRUD, /app-catalog/file, /conversations/{id}/send-app/{aid}.
 - 2026-12: Apps no chat: botões Downloader / NTDown / Link / APK (todos ligados; atendente desliga o que não quer enviar).
+- 2026-12-20: Instalador VPS: etapa 'Preparando o servidor' mais robusta (confere disco, baixa imagem base com novas tentativas 30/60s, build com --progress=plain, fallback sem BuildKit) e envia as últimas 30 linhas do erro ao painel (StageIn.detail, mostrado em Instalações). av 18.1.1. Pacote 2026.12.20-0100 gerado.
