@@ -78,7 +78,7 @@ motor==3.7.1
 multidict==7.2.1
 mypy==2.4.1
 mypy_extensions==1.2.0
-neonize==0.10.0
+neonize==0.13.0
 nh3==0.3.7
 numpy==2.4.6
 oauthlib==4.0.1
