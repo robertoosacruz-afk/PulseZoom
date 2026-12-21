@@ -57,8 +57,8 @@ def default_password(code: str) -> str:
 
 
 def _ip(request) -> str:
-    xff = request.headers.get("x-forwarded-for") or ""
-    return xff.split(",")[0].strip() or (request.client.host if request.client else "")
+    xff = [x.strip() for x in (request.headers.get("x-forwarded-for") or "").split(",") if x.strip()]
+    return xff[-1] if xff else (request.client.host if request.client else "")  # right-most: added by our ingress, not by the client
 
 
 def _mask(v: str) -> str:
@@ -631,8 +631,9 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
                     await spend(a["id"], plan, getattr(body, plan))
                     spent.append(plan)
         except HTTPException:
-            for plan in spent:  # give back what was taken before the failure
-                await give(a["id"], plan, getattr(body, plan)) if a["id"] != ROOT else await db.lb_wallet.update_one({"_id": "wallet"}, {"$inc": {plan: getattr(body, plan)}})
+            for plan in spent:  # give back what was taken before the failure (no change to the credits' validity)
+                col, key = (db.lb_wallet, "wallet") if a["id"] == ROOT else (db.lb_resellers, a["id"])
+                await col.update_one({"_id": key}, {"$inc": {plan: getattr(body, plan)}})
             raise
         d = {"_id": new_id(), "name": body.name, "username": body.username.lower(), "phone": body.phone, "parent": a["id"],
              "pw_hash": bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode(), "annual": 0, "two_years": 0, "blocked": False, "created_at": now_iso()}
@@ -677,7 +678,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         else:
             if not (await db.lb_resellers.update_one({"_id": rid, body.plan: {"$gte": n}}, {"$inc": {body.plan: -n}})).modified_count:
                 raise HTTPException(400, "A revenda não tem esse saldo")
-            await give(a["id"], body.plan, n)
+            if not (a["kind"] == ROOT and a["is_admin"]):  # the admin adds without spending, so a deduction is not credited back either
+                await give(a["id"], body.plan, n)
         txt = f"{n} crédito(s) {PLAN_LABEL[body.plan]} {'para' if body.qty > 0 else 'de'} {rv['name']}"
         await _log(a, "Créditos enviados" if body.qty > 0 else "Créditos deduzidos", txt, kind="credit_out", plan=body.plan, credits=-body.qty)
         await _log(a, "Créditos recebidos" if body.qty > 0 else "Créditos deduzidos", f"{n} crédito(s) {PLAN_LABEL[body.plan]} {'de' if body.qty > 0 else 'por'} {a['name']}",
@@ -875,18 +877,28 @@ def router(approved_user) -> APIRouter:
     _build(main, root_actor)
     _build(res, reseller_actor)
     attempts: dict = {}
-    used_captchas: set = set()
+    used_captchas: dict = {}
+
+    def _prune() -> None:
+        now = time.time()
+        for k in [k for k, v in attempts.items() if not v or v[-1] < now - 600]:
+            attempts.pop(k, None)
+        for k in [k for k, exp in used_captchas.items() if exp < now]:
+            used_captchas.pop(k, None)
 
     @res.post("/login")
     async def reseller_login(body: LoginIn, request: Request):
+        _prune()
         ip = _ip(request)
+        user_key = f"u:{body.company}:{body.username.strip().lower()}"
         hits = [t for t in attempts.get(ip, []) if t > time.time() - 600]
-        if len(hits) >= 10:
+        if len(hits) >= 10 or len([t for t in attempts.get(user_key, []) if t > time.time() - 600]) >= 10:
             raise HTTPException(429, "Muitas tentativas. Aguarde 10 minutos.")
         CURRENT_COMPANY.set(body.company)
         rv = await db.lb_resellers.find_one({"username": body.username.strip().lower()})
         if not rv or not bcrypt.checkpw(body.password.encode(), rv["pw_hash"].encode()):
             attempts[ip] = hits + [time.time()]
+            attempts[user_key] = attempts.get(user_key, []) + [time.time()]
             raise HTTPException(401, "Login ou senha incorretos")
         if rv.get("blocked"):
             raise HTTPException(403, "Revenda bloqueada. Fale com quem criou sua conta.")
@@ -1068,6 +1080,7 @@ def router(approved_user) -> APIRouter:
     @main.post("/{company}/default-password")
     async def lookup_password(company: str, body: PwLookupIn, request: Request):
         await _public(company)
+        _prune()
         ip = _ip(request)
         hits = [t for t in attempts.get("pw" + ip, []) if t > time.time() - 600]
         if len(hits) >= 5:
@@ -1079,7 +1092,7 @@ def router(approved_user) -> APIRouter:
             raise HTTPException(400, "Conta expirada. Toque em Nova Soma.")
         if c.get("n") in used_captchas:
             raise HTTPException(400, "Conta já usada. Toque em Nova Soma.")
-        used_captchas.add(c.get("n"))
+        used_captchas[c.get("n")] = c["exp"]
         if body.a + body.b != c["s"] or body.answer != c["s"]:
             raise HTTPException(400, "Resultado da soma incorreto")
         if not _norm(body.prefix) or len(_norm(body.prefix)) != 3:

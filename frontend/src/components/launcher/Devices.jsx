@@ -24,7 +24,7 @@ const STEPS = [{ title: "ID", keys: ["code"] }, { title: "Cliente", keys: ["name
 function DeviceLogs({ d, onClose }) {
   const { client } = useLb();
   const [rows, setRows] = useState([]);
-  useEffect(() => { client.get(`/devices/${d.id}/logs`).then((r) => setRows(r.data)).catch(() => {}); }, [client, d.id]);
+  useEffect(() => { client.get(`/devices/${d.id}/logs`).then((r) => setRows(r.data)).catch((e) => toast.error(errMsg(e, "Não foi possível carregar os logs"))); }, [client, d.id]);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="lb-device-logs" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-lg max-h-[80vh] overflow-y-auto">

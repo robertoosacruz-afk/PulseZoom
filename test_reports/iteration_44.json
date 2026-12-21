@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iteration_43 Launcher Box fixes plus a quick regression. Backend: 18/18 pytest pass (16 fixes + 2 rate-limit/captcha). Verified: (1) creating a reseller with annual=1,two_years=1 when the wallet has 0 two_years returns 400 and the annual credit is kept, and no reseller is created; a successful creation writes a credit_in 'iniciais' log that the reseller sees in its own logs?kind=credit_in. (2) devices?q= '(' '[' '([' '*' '\\' and logs?by= '(' '[' '+' all return 200 (also on /launcher-r). (3) An expiry of 'bad', '' or '2026-13-40' returns 400 'Data inválida'. (4) After a swap, the device logs still show the earlier logs (Cadastrou + expiry) plus the swap. (5) When root deducts credits from a reseller, they go back to the wallet. (6) GET /launcher-r/admin returns 403 for resellers. (7) A reseller gets 404 on POST/PUT devices with a root layout_id or plan_id, and no credit is spent. (8) Through the public URL the 6th default-password call returns 429 and the 11th bad login returns 429; a captcha token reused gives 400 'Conta já usada'. Frontend: TV ArrowRight/Left on the only main tile stays on the tile, and ArrowUp goes to the warning banner (correct). In the Download tab the prefix (96px) and answer (80px) inputs sit inline in one row. 'Alterar vencimento' opens lb-expiry-dialog, prefilled with the current date; saving updates the row to 15/03/2027 with the toast 'Vencimento alterado'. Searching '(' shows no error and the list still works. A mocked 500 on the devices search shows a toast with the backend detail. All 8 panel tabs open as admin and as reseller revteste1 with no page errors. Reseller login, refresh and logout work. NEW finding: the rate limit can be bypassed by sending your own X-Forwarded-For header.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/launcher-r/login and POST /api/launcher/{company}/default-password", "issue": "The rate limit keys on the FIRST X-Forwarded-For IP, and the client controls that value. Reproduced: with this IP already at 429, a request with the header 'X-Forwarded-For: 9.9.9.1' (or 9.9.9.2) through the public URL got 401 again instead of 429. An attacker can brute force reseller passwords or the default-password lookup without limit by sending a new fake IP each time. Fix: use the IP the ingress appends, i.e. the right-most entry (or right-most minus the number of trusted proxies), or a header the ingress sets and the client cannot override (check X-Real-IP / X-Envoy-External-Address). Also consider a per-username limit for login.", "priority": "MEDIUM"}
+    ],
+    "minor": [
+      {"endpoint": "lookup_password / reseller_login", "issue": "The in-memory dicts used_captchas and attempts grow forever: entries are never pruned, and old IP keys stay. Prune expired entries, or store them in Mongo with a TTL index, which also works with more than one worker."},
+      {"endpoint": "POST /resellers rollback", "issue": "When the creator is a reseller, the refund goes through give(), which also pushes the creator's credits_until forward. A failed creation extends the expiry of the creator's credits."},
+      {"endpoint": "POST /resellers/{rid}/credits (root admin)", "issue": "The admin adds credits to a reseller without spending from the wallet, but a deduction adds them to the wallet. Add then deduct mints wallet credits. This is low risk because the admin can already launch credits, but it skips the 'Lançamento manual' audit log."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Device logs dialog", "issue": "Devices.jsx line 27: the device logs fetch still uses .catch(() => {}), so an error shows nothing.", "affected_selectors": ["[data-testid=lb-act-logs]"]}
+    ],
+    "design_issues": [
+      {"screen": "Alterar vencimento dialog", "issues": ["lb-expiry-input is a native <input type=date> (it shows MM/DD/YYYY in an en-US browser) instead of the shadcn Calendar/Popover date picker"]},
+      {"screen": "Panel actions", "issues": ["Swap, notify and delete still use window.prompt/confirm"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration44_launcher_fixes.py", "/app/backend/tests/test_iteration44_launcher_ratelimit.py", "/app/test_reports/pytest/iteration44_fixes.xml", "/app/test_reports/pytest/iteration44_ratelimit.xml"],
+  "action_items": [
+    "Rate limiter: stop trusting the client-supplied first X-Forwarded-For entry. Use the right-most proxy-appended IP or an ingress-set header, and add a per-username login limit",
+    "Prune the attempts and used_captchas in-memory stores (or use Mongo with a TTL)",
+    "Show a toast when the device logs fail to load; consider the shadcn Calendar for the expiry dialog"
+  ],
+  "critical_code_review_comments": [
+    "backend/launcher.py is 1112 lines: split it into routers (catalog, devices, resellers/credits, public TV)",
+    "_ip(): xff.split(',')[0] can be spoofed by the client (see backend_issues)",
+    "add_reseller: the balance pre-check plus rollback is OK; a Mongo transaction or a conditional bulk update would remove the race fully"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration44_launcher_fixes.py", "/app/backend/tests/test_iteration44_launcher_ratelimit.py"],
+  "success_rate": {"backend": "100% of the requested fixes (18/18 tests); 1 new security issue (XFF spoof)", "frontend": "100% (TV nav, download row, expiry dialog, search toast, tab and reseller regression)"},
+  "seed_data_creation": "Temporary data only, all deleted by id: TEST_ resellers zzc<tag>, TEST_ layout and plan, devices ZZX<tag>1/ZZR<tag>8, and TV device ZZTVA44 (TEST_tv44). The root wallet was restored to annual=1, two_years=0. The existing TST123X and revteste1 were not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "source /tmp/tokens.sh is not persistent: regenerate ADMIN_TOKEN with `python /app/scripts/seed_test_session.py`. Run `pytest tests/test_iteration44_launcher_fixes.py -n 0`, then (LAST) test_iteration44_launcher_ratelimit.py, which locks this IP out of reseller login and default-password for 10 minutes (single uvicorn worker, in-memory). The ratelimit test expects first-XFF keying; if the main agent changes it to the right-most IP, the test still works via the public URL. For the TV warning banner, create a device that expires in 2 days with layout 3230ea6b-4380-4cfe-9cca-268e2627cfae (TST123X expires in 2028, so it has no banner).",
+  "rca of the issue": "XFF spoof: the ingress appends the real client IP to any X-Forwarded-For the client sends, so element [0] is whatever the attacker sent. Repro: after 11 bad logins (429), POST /api/launcher-r/login with the header 'X-Forwarded-For: 9.9.9.1' returns 401 (not limited). Mitigation: take the right-most untrusted hop or an ingress-only header."
+}
