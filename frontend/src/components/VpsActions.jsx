@@ -1,11 +1,11 @@
 import { useState } from "react";
 import dayjs from "dayjs";
 import { toast } from "sonner";
-import { Loader2, RotateCw, Wrench } from "lucide-react";
+import { Download, Loader2, RotateCw, Wrench } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
-const LABEL = { restart: "Reiniciar", reinstall: "Reinstalar" };
+const LABEL = { restart: "Reiniciar", reinstall: "Reinstalar", update: "Atualizar" };
 const STATUS = {
   pending: ["Aguardando a VPS (até 5 minutos)", "text-amber-300 border-amber-500/30 bg-amber-500/[0.06]"],
   applying: ["A VPS está fazendo", "text-amber-300 border-amber-500/30 bg-amber-500/[0.06]"],
@@ -18,8 +18,9 @@ export function VpsActions({ c, onChanged }) {
   const [busy, setBusy] = useState(null);
   const cmd = c.command;
   const ask = async (action) => {
-    const msg = action === "restart" ? `Reiniciar o sistema de ${c.name}? Fica fora do ar por 1 ou 2 minutos.`
-      : `Mandar a VPS de ${c.name} refazer a instalação? Os dados continuam salvos.`;
+    const msg = { restart: `Reiniciar o sistema de ${c.name}? Fica fora do ar por 1 ou 2 minutos.`,
+      update: `Atualizar agora o sistema de ${c.name} para a versão mais nova? Fica fora do ar por alguns minutos.`,
+      reinstall: `Mandar a VPS de ${c.name} refazer a instalação? Os dados continuam salvos.` }[action];
     if (!window.confirm(msg)) return;
     setBusy(action);
     try { await api.post(`/releases/admin/codes/${c.id}/action`, { action }); toast.success("Pedido enviado. A VPS faz em até 5 minutos."); onChanged?.(); }
@@ -29,6 +30,9 @@ export function VpsActions({ c, onChanged }) {
   return (
     <div data-testid={`vps-actions-${c.id}`} className="space-y-2">
       <div className="flex flex-wrap gap-2">
+        <Button data-testid={`vps-update-${c.id}`} size="sm" variant="outline" disabled={!!busy} onClick={() => ask("update")} className="h-8 bg-transparent border-emerald-400/40 text-emerald-200 text-xs">
+          {busy === "update" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1.5" />} Atualizar agora
+        </Button>
         <Button data-testid={`vps-restart-${c.id}`} size="sm" variant="outline" disabled={!!busy} onClick={() => ask("restart")} className="h-8 bg-transparent border-white/[0.12] text-xs">
           {busy === "restart" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5 mr-1.5" />} Reiniciar sistema
         </Button>

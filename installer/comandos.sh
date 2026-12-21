@@ -29,6 +29,10 @@ if [ -n "$ACAO" ]; then
       if no_ar; then acao_resultado true "Sistema reiniciado e no ar em https://$DOM"
       else acao_resultado false "Reiniciado, mas https://$DOM não respondeu em 5 minutos. Últimas linhas:
 $(docker compose logs --tail 20 backend 2>&1)"; fi ;;
+    update)
+      log "Atualizando agora (pedido do painel)"
+      if bash ./auto-atualizar.sh </dev/null >/tmp/pz-atualizar.log 2>&1; then acao_resultado true "$(tail -n 3 /tmp/pz-atualizar.log)"
+      else acao_resultado false "$(tail -n 25 /tmp/pz-atualizar.log)"; fi ;;
     reinstall)
       log "Reinstalando (pedido do painel)"
       if bash ./instalar.sh </dev/null >/tmp/pz-reinstalar.log 2>&1; then acao_resultado true "Instalação refeita: https://$DOM"

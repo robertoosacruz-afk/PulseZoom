@@ -290,7 +290,7 @@ STALE_HOURS = 48
 
 
 class ActionIn(BaseModel):
-    action: str = Field(pattern="^(reinstall|restart)$")
+    action: str = Field(pattern="^(reinstall|restart|update)$")
 
 
 class ResellerSettings(BaseModel):

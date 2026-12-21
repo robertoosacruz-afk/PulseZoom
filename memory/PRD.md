@@ -782,3 +782,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12-20: Indicação cobrindo a mensalidade inteira dá baixa automática (pay_with_credit, método Indicação, R$0 no caixa); crédito salvo também é usado na cobrança aberta.
 - 2026-12-20: Aviso da indicação no WhatsApp (send_referral_thanks, texto editável em Indicação automática, registrado em Envios).
 - 2026-12-20: Empresas: 'Dar baixa mensalidade' agora é da assinatura da empresa (encerra teste, +30 dias, desfazer); taxa da revenda virou 'Baixa taxa revenda'.
+- 2026-12-21: Botão 'Atualizar agora' por VPS (action update -> auto-atualizar.sh). Pacote 2026.12.21-0213.
