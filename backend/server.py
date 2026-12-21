@@ -3244,6 +3244,28 @@ async def send_owner_text(phone: str, text: str) -> None:
         await _deliver_text(await get_conv_or_404(chat["id"]), admin, text, {}, {})
 
 
+async def send_referral_thanks(client_id: str, note: str) -> None:
+    """WhatsApp to the client who referred: their monthly charge was paid by the referral."""
+    try:
+        cfg = ((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})
+        c = await db.gestao_clients.find_one({"_id": client_id})
+        if not (cfg.get("notify", True) and c and c.get("phone") and not (c.get("info") or {}).get("no_messages")):
+            return
+        admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+        if not admin:
+            return
+        referred = " e ".join(x.removeprefix("Indicação de ").strip() for x in note.split(" + ") if x.startswith("Indicação de")) or "um amigo"
+        due = (c.get("plan") or {}).get("due_date") or ""
+        text = (cfg.get("notify_text") or gestao_extra.REFERRAL_THANKS).replace("{nome}", c["name"].split()[0]).replace("{indicado}", referred) \
+            .replace("{vencimento}", f"{due[8:10]}/{due[5:7]}/{due[:4]}" if due else "-").replace("{empresa}", COMPANY_NAME.get() or "")
+        chat = await _open_chat(intl_digits(c["phone"]), c["name"], admin)
+        conv = await get_conv_or_404(chat["id"])
+        await _glog("Aviso de indicação", c, conv, await _deliver_text(conv, admin, text, {}, {}))
+    except Exception as e:
+        log.exception("referral thanks")
+        await _glog("Aviso de indicação", await db.gestao_clients.find_one({"_id": client_id}, {"name": 1, "phone": 1}), None, None, str(e)[:200])
+
+
 async def _company_gestao_cron() -> None:
     from gestao_plan import provision_plan_charges
     await gestao.provision_subscriptions()

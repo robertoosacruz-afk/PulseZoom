@@ -94,12 +94,18 @@ class ReceiptMediaIn(BaseModel):
     media: ReminderMediaIn | None = None
 
 
+REFERRAL_THANKS = ("Olá {nome}! 🎉 Obrigado por indicar *{indicado}*.\n\nSua mensalidade foi paga pela indicação, você não precisa pagar nada agora. "
+                   "Seu próximo vencimento é {vencimento}.\n\nIndique mais amigos e ganhe outras mensalidades! 💚")
+
+
 class ReferralIn(BaseModel):
     enabled: bool = False
     cents: int = Field(0, ge=0, le=10_000_000)  # discount for a referrer with 1 screen (or no screens set)
     cents_multi: int = Field(0, ge=0, le=10_000_000)  # referrer with 2 or more screens (0 = same as above)
     bonus_every: int = Field(3, ge=0, le=100)  # every N referrals: reminder to pay the bonus Pix (0 = off)
     bonus_cents: int = Field(5000, ge=0, le=10_000_000)
+    notify: bool = True  # WhatsApp to the referrer when the referral pays their monthly charge
+    notify_text: str = Field(REFERRAL_THANKS, max_length=1500)
 
 
 class MediaLabelIn(BaseModel):
@@ -504,7 +510,7 @@ def router(approved_user) -> APIRouter:
 
     @r.get("/referral-settings")
     async def read_referral():
-        return {"enabled": False, "cents": 0, "cents_multi": 0, "bonus_every": 3, "bonus_cents": 5000, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
+        return {"enabled": False, "cents": 0, "cents_multi": 0, "bonus_every": 3, "bonus_cents": 5000, "notify": True, "notify_text": REFERRAL_THANKS, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
 
     @r.put("/referral-settings")
     async def save_referral(body: ReferralIn):

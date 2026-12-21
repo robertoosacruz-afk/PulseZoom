@@ -136,6 +136,9 @@ async def pay_with_credit(rid: str, base_cents: int, note: str) -> None:
     await log_history(rec["client_id"], "Automático", "Baixa automática pela indicação", [{"field": f"Mensalidade {rec.get('number', '')}".strip(),
         "old": f"vence {fmt_val('d', rec['due_date'])}", "new": f"paga {fmt_val('d', today())} · Indicação · desconto {fmt_val('amount_cents', base_cents)} ({note})"}])
     await on_charge_paid(rec)
+    import asyncio
+    from server import send_referral_thanks
+    asyncio.create_task(send_referral_thanks(rec["client_id"], note))
 
 
 async def _release(rec: dict) -> None:
