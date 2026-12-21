@@ -88,6 +88,7 @@ class UserOut(BaseModel):
     email: str
     name: Optional[str] = None
     picture: Optional[str] = None
+    has_photo: bool = False
     presence: str = "online"
     available: bool = True
     role: str = "member"
@@ -270,7 +271,8 @@ def user_public(u: dict) -> UserOut:
         id=str(u["_id"]),
         email=u.get("email", ""),
         name=u.get("name"),
-        picture=u.get("picture"),
+        picture=f"/api/users/photo/{u['photo_file_id']}" if u.get("photo_file_id") else u.get("picture"),
+        has_photo=bool(u.get("photo_file_id")),
         presence=u.get("presence", "online"),
         available=u.get("available", True) is not False,
         role=effective_role(u.get("role")),
@@ -539,6 +541,52 @@ async def set_availability(body: AvailabilityBody, user=Depends(approved_user)):
 async def set_signature(body: SignatureBody, user=Depends(approved_user)):
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"signature_name": " ".join(body.signature_name.split())}})
     return await me_out(await db.users.find_one({"_id": user["_id"]}))
+
+
+def _square_photo(raw: bytes) -> bytes:
+    img = Image.open(BytesIO(raw))
+    img = img.convert("RGB")
+    side = min(img.size)
+    img = img.crop(((img.width - side) // 2, (img.height - side) // 2, (img.width + side) // 2, (img.height + side) // 2)).resize((320, 320), Image.LANCZOS)
+    out = BytesIO()
+    img.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+@api.post("/me/photo", response_model=UserOut)
+async def set_my_photo(file: UploadFile = File(...), user=Depends(approved_user)):
+    """Each attendant's own profile photo: cut to a square and stored; replaces the Google/Clerk picture in the app."""
+    if file.content_type not in branding.PREVIEWABLE_IMAGES:
+        raise HTTPException(400, "Envie uma imagem PNG, JPG, WEBP ou GIF")
+    raw = await file.read(10 * 1024 * 1024 + 1)
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(413, "Foto maior que 10 MB")
+    try:
+        jpg = await asyncio.to_thread(_square_photo, raw)
+    except Exception:
+        raise HTTPException(400, "Não consegui abrir essa imagem")
+    att = await save_file(jpg, "foto-perfil.jpg", "image/jpeg", uploaded_by=str(user["_id"]))
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"photo_file_id": att["file_id"]}})
+    return await me_out(await db.users.find_one({"_id": user["_id"]}))
+
+
+@api.delete("/me/photo", response_model=UserOut)
+async def remove_my_photo(user=Depends(approved_user)):
+    await db.users.update_one({"_id": user["_id"]}, {"$unset": {"photo_file_id": ""}})
+    return await me_out(await db.users.find_one({"_id": user["_id"]}))
+
+
+@api.get("/users/photo/{file_id}")
+async def user_photo(file_id: str):
+    """Public like the logo (an <img> sends no login), but only for a file that is someone's current profile photo."""
+    if not await raw_db.users.find_one({"photo_file_id": file_id}, {"_id": 1}):
+        raise HTTPException(404, "Foto não encontrada")
+    record = await raw_db.files.find_one({"_id": file_id})
+    if not record:
+        raise HTTPException(404, "Foto não encontrada")
+    resp = await asyncio.to_thread(open_stream, record["storage_path"])
+    return StreamingResponse(resp.iter_content(chunk_size=256 * 1024), media_type="image/jpeg",
+                             headers={"Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 # --------------------------- Painel do assinante (Métricas) -----------------

@@ -783,3 +783,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - 2026-12-20: Aviso da indicação no WhatsApp (send_referral_thanks, texto editável em Indicação automática, registrado em Envios).
 - 2026-12-20: Empresas: 'Dar baixa mensalidade' agora é da assinatura da empresa (encerra teste, +30 dias, desfazer); taxa da revenda virou 'Baixa taxa revenda'.
 - 2026-12-21: Botão 'Atualizar agora' por VPS (action update -> auto-atualizar.sh). Pacote 2026.12.21-0213.
+- 2026-12-21: Foto de perfil por atendente (POST/DELETE /api/me/photo, recorte 320x320, GET público /api/users/photo/{id}); diálogo 'Meu perfil' ao tocar no avatar.

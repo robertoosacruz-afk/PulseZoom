@@ -25,7 +25,7 @@ export default function Team() {
             <div key={m.id} data-testid={`team-${m.email}`} className={`bg-[#111622]/90 border rounded-xl p-5 ${m.role === "admin" ? "border-cyan-500/30" : "border-white/[0.08]"}`}>
               <div className="flex items-center gap-3">
                 <Avatar className="h-12 w-12">
-                  <AvatarImage src={m.picture} />
+                  <AvatarImage src={photoUrl(m.picture)} />
                   <AvatarFallback className="bg-emerald-500/20 text-emerald-300">
                     {(m.name || m.email).slice(0, 2).toUpperCase()}
                   </AvatarFallback>
