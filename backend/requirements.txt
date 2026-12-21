@@ -4,6 +4,7 @@ aiosignal==1.4.0
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.16.0
+asn1crypto==1.5.1
 ast_serialize==0.13.1
 astroid==4.3.4
 attrs==26.1.0
@@ -67,6 +68,7 @@ jsonschema-specifications==2025.9.1
 librt==0.16.0
 linkpreview==0.13.2
 litellm @ https://customer-assets.emergentagent.com/internal-asset/library/litellm-1.80.0-py3-none-any.whl#sha256=adf398c513273de9341f61822296c6b2145f7f2dc4a69daf3ac04829f5bde3f8
+lxml==6.2.1
 mando==0.7.1
 markdown-it-py==4.2.0
 MarkupSafe==3.0.4
@@ -96,6 +98,7 @@ protobuf==7.36.2
 py-vapid==1.9.6
 pyasn1==0.6.5
 pyasn1_modules==0.4.2
+pyaxmlparser==0.3.31
 pycodestyle==2.15.0
 pycparser==3.12
 pycryptodome==4.3.0

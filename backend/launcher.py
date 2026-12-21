@@ -1,58 +1,35 @@
-"""Launcher Box: painel da tela inicial da TV Box (apps, banners, fundos, layouts), aparelhos, créditos, revendas e logs.
-A TV Box consulta GET /api/launcher/{empresa}/device/{codigo} (público) e recebe a tela ou o aviso de vencido."""
+"""Launcher Box: painel da tela inicial das TV Boxes (apps, gavetas, links, banners, fundos, temas, layouts), planos,
+clientes/dispositivos, créditos, revendas e sub-revendas (login próprio), notificações, cobranças (Mercado Pago/Asaas) e logs.
+Os mesmos endpoints servem o dono (/api/launcher, login do Pulse Zoom) e as revendas (/api/launcher-r, token X-LB-Token);
+cada revenda só vê os próprios dados e os das suas sub-revendas. A TV usa os endpoints públicos /api/launcher/{empresa}/..."""
 import asyncio
-from datetime import date, timedelta
+import hashlib
+import logging
+import secrets
+import time
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+import bcrypt
+import httpx
+import jwt
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from core import CURRENT_COMPANY, db, new_id, now_iso
+from core import CURRENT_COMPANY, db, new_id, now_iso, raw_db
 from storage import open_stream, save_file
 
-KINDS = ("app", "banner", "background")
+log = logging.getLogger("launcher")
 PLAN_DAYS = {"annual": 365, "two_years": 730}
-
-
-class ItemIn(BaseModel):
-    kind: Literal["app", "banner", "background"]
-    name: str = Field(min_length=1, max_length=80)
-    file_id: Optional[str] = None  # icon / banner / background image
-    link: str = Field("", max_length=500)  # app: package name or download link; banner: optional link
-    order: int = 0
-
-
-class LayoutIn(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    logo_file_id: Optional[str] = None
-    background_id: Optional[str] = None
-    banner_ids: list[str] = Field(default_factory=list, max_length=20)
-    app_ids: list[str] = Field(default_factory=list, max_length=40)
-    message: str = Field("", max_length=300)
-
-
-class DeviceIn(BaseModel):
-    code: str = Field(min_length=3, max_length=40)  # MAC ou código mostrado na TV Box
-    name: str = Field("", max_length=80)
-    layout_id: Optional[str] = None
-    gestao_client_id: Optional[str] = None
-    reseller_id: Optional[str] = None
-    notes: str = Field("", max_length=300)
-
-
-class ActivateIn(BaseModel):
-    plan: Literal["annual", "two_years"]
-
-
-class ResellerIn(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    phone: str = Field("", max_length=30)
-
-
-class CreditsIn(BaseModel):
-    plan: Literal["annual", "two_years"]
-    qty: int = Field(ge=-1000, le=1000)
+PLAN_LABEL = {"annual": "anual", "two_years": "2 anos"}
+ROOT = "root"
+ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "buy_enabled": False,
+                  "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": []}
+SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "pix": "", "hours": ""},
+                     "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "asaas_key": ""},
+                     "notices": {"charge24": True, "paid": True, "new_reseller": True, "credits": True, "admin_phone": ""},
+                     "branding": {"name": "", "logo_file_id": None, "color": "#10B981"}}
 
 
 def _norm(code: str) -> str:
@@ -60,284 +37,1038 @@ def _norm(code: str) -> str:
 
 
 def _out(d: dict) -> dict:
-    return {**{k: v for k, v in d.items() if k != "_id"}, "id": d["_id"]}
+    return {**{k: v for k, v in d.items() if k not in ("_id", "pw_hash", "company_id")}, "id": d["_id"]}
 
 
-async def _log(user: dict | None, action: str, detail: str, **extra) -> None:
-    await db.lb_logs.insert_one({"_id": new_id(), "at": now_iso(), "by": (user or {}).get("name") or (user or {}).get("email") or "Sistema",
-                                 "action": action, "detail": detail, **extra})
-
-
-async def _wallet() -> dict:
-    return await db.lb_wallet.find_one({"_id": "wallet"}) or {"annual": 0, "two_years": 0}
-
-
-async def _client_late(cid: str | None) -> bool:
+def _today() -> str:
     from gestao import today
-    return bool(cid) and bool(await db.gestao_receivables.find_one({"plan_client_id": cid, "status": "open", "due_date": {"$lt": today()}}, {"_id": 1}))
+    return today()
+
+
+def _plus(start: str, days: int) -> str:
+    return (date.fromisoformat(start[:10]) + timedelta(days=days)).isoformat()
+
+
+def default_password(code: str) -> str:
+    """7 digits from the first 3 characters of the device ID (what the owner looks up)."""
+    h = hashlib.sha256(f"pulsebox:{_norm(code)[:3]}".encode()).hexdigest()
+    return str(int(h, 16))[-7:]
+
+
+def _mask(v: str) -> str:
+    return f"{v[:6]}••••{v[-4:]}" if v and len(v) > 12 else ("••••" if v else "")
+
+
+async def _secret() -> str:
+    doc = await raw_db.settings.find_one({"_id": "lb_token_secret"})
+    if not doc:
+        doc = {"_id": "lb_token_secret", "v": secrets.token_urlsafe(48)}
+        await raw_db.settings.update_one({"_id": doc["_id"]}, {"$setOnInsert": {"v": doc["v"]}}, upsert=True)
+        doc = await raw_db.settings.find_one({"_id": "lb_token_secret"})
+    return doc["v"]
+
+
+# ---------------- models ----------------
+class ItemIn(BaseModel):
+    kind: Literal["app", "banner", "background", "link", "drawer"]
+    name: str = Field(min_length=1, max_length=80)
+    file_id: Optional[str] = None
+    link: str = Field("", max_length=500)
+    package: str = Field("", max_length=200)
+    version: str = Field("", max_length=40)
+    apk_file_id: Optional[str] = None
+    source: Literal["apk", "manual", "package", ""] = ""
+    active: bool = True
+    uninstall_old: bool = False
+    item_ids: list[str] = Field(default_factory=list, max_length=40)
+    order: int = 0
+
+
+class LayoutIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    logo_file_id: Optional[str] = None
+    background_id: Optional[str] = None
+    theme_id: Optional[str] = None
+    logo_pos: Literal["left", "center", "right"] = "left"
+    icon_size: Literal["sm", "md", "lg"] = "md"
+    clock_size: Literal["sm", "md", "lg"] = "md"
+    banner_pos: Literal["top", "middle", "bottom", "hidden"] = "top"
+    main_ids: list[str] = Field(default_factory=list, max_length=3)
+    app_ids: list[str] = Field(default_factory=list, max_length=10)
+    banner_ids: list[str] = Field(default_factory=list, max_length=20)
+    release_ids: list[str] = Field(default_factory=list, max_length=13)
+    message: str = Field("", max_length=300)
+
+
+class ThemeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    text: str = Field("#FFFFFF", max_length=9)
+    card: str = Field("#1F2937", max_length=9)
+    select: str = Field("#10B981", max_length=9)
+    icon: str = Field("#FFFFFF", max_length=9)
+    opacity: int = Field(80, ge=0, le=100)
+    card_size: Literal["sm", "md", "lg"] = "md"
+    extra_card: bool = False
+    default: bool = False
+
+
+class PlanIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    price_cents: int = Field(ge=0, le=10_000_000)
+    days: int = Field(ge=1, le=3650)
+    period: Literal["monthly", "bimonthly", "quarterly", "semiannual", "annual"] = "monthly"
+    charge_mode: Literal["add_current", "add_payment"] = "add_current"
+    devices: int = Field(1, ge=1, le=20)
+
+
+class DeviceIn(BaseModel):
+    code: str = Field(min_length=3, max_length=40)
+    name: str = Field("", max_length=80)
+    whatsapp: str = Field("", max_length=30)
+    cpf: str = Field("", max_length=20)
+    layout_id: Optional[str] = None
+    plan_id: Optional[str] = None
+    expires_at: Optional[str] = Field(None, max_length=10)
+    block_apps: bool = True
+    wifi_lock: bool = False
+    allow_datetime: bool = False
+    notes: str = Field("", max_length=1000)
+    gestao_client_id: Optional[str] = None
+
+
+class NewDeviceIn(DeviceIn):
+    credit: Literal["annual", "two_years"] = "annual"
+
+
+class ResellerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    username: str = Field(min_length=5, max_length=40, pattern=r"^[A-Za-z0-9._-]+$")
+    password: str = Field(min_length=5, max_length=80)
+    phone: str = Field("", max_length=30)
+    annual: int = Field(0, ge=0, le=100000)
+    two_years: int = Field(0, ge=0, le=100000)
+
+
+class ResellerEdit(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=80)
+    phone: Optional[str] = Field(None, max_length=30)
+    password: Optional[str] = Field(None, min_length=5, max_length=80)
+    blocked: Optional[bool] = None
+
+
+class CreditsIn(BaseModel):
+    plan: Literal["annual", "two_years"]
+    qty: int = Field(ge=-100000, le=100000)
+
+
+class NotifyIn(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    text: str = Field("", max_length=2000)
+    file_id: Optional[str] = None
+    media: Literal["", "image", "video"] = ""
+    target: Literal["device", "layout", "all"] = "all"
+    target_id: Optional[str] = None
+
+
+class LoginIn(BaseModel):
+    company: str = Field(min_length=1, max_length=80)
+    username: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=80)
+
+
+class PwLookupIn(BaseModel):
+    prefix: str = Field(min_length=3, max_length=3)
+    a: int
+    b: int
+    answer: int
+    token: str = Field(max_length=200)
+
+
+# ---------------- helpers ----------------
+async def _log(a: dict | None, action: str, detail: str, kind: str = "general", owner: str | None = None, **extra) -> None:
+    await db.lb_logs.insert_one({"_id": new_id(), "at": now_iso(), "by": (a or {}).get("name") or "Sistema", "owner": owner or (a or {}).get("id") or ROOT,
+                                 "action": action, "detail": detail, "kind": kind, **extra})
+
+
+async def admin_cfg() -> dict:
+    d = await db.lb_admin.find_one({"_id": "cfg"}) or {}
+    return {**ADMIN_DEFAULTS, **{k: v for k, v in d.items() if k in ADMIN_DEFAULTS}}
+
+
+async def owner_settings(owner: str) -> dict:
+    d = await db.lb_settings.find_one({"_id": f"s_{owner}"}) or {}
+    return {k: {**v, **(d.get(k) or {})} for k, v in SETTINGS_DEFAULTS.items()}
+
+
+async def scope(a: dict) -> list[str] | None:
+    """None = everything (the panel owner); a reseller sees itself and every sub-reseller below it."""
+    if a["kind"] == ROOT:
+        return None
+    out, frontier = [a["id"]], [a["id"]]
+    while frontier:
+        frontier = [r["_id"] async for r in db.lb_resellers.find({"parent": {"$in": frontier}}, {"_id": 1})]
+        out += frontier
+    return out
+
+
+async def _q(a: dict, extra: dict | None = None) -> dict:
+    s = await scope(a)
+    q = dict(extra or {})
+    if s is not None:
+        q["owner"] = {"$in": s}
+    return q
+
+
+async def _own(col, a: dict, oid: str) -> dict:
+    d = await col.find_one(await _q(a, {"_id": oid}))
+    if not d:
+        raise HTTPException(404, "Não encontrado")
+    return d
+
+
+async def balance(owner: str) -> dict:
+    if owner == ROOT:
+        w = await db.lb_wallet.find_one({"_id": "wallet"}) or {}
+    else:
+        w = await db.lb_resellers.find_one({"_id": owner}) or {}
+    return {"annual": w.get("annual", 0), "two_years": w.get("two_years", 0), "credits_until": w.get("credits_until")}
+
+
+async def spend(owner: str, plan: str, n: int = 1) -> None:
+    if owner == ROOT:
+        ok = (await db.lb_wallet.update_one({"_id": "wallet", plan: {"$gte": n}}, {"$inc": {plan: -n}})).modified_count
+    else:
+        rv = await db.lb_resellers.find_one({"_id": owner}, {"credits_until": 1})
+        if rv and rv.get("credits_until") and rv["credits_until"] < _today():
+            raise HTTPException(400, "Seus créditos venceram. Peça uma nova recarga.")
+        ok = (await db.lb_resellers.update_one({"_id": owner, plan: {"$gte": n}}, {"$inc": {plan: -n}})).modified_count
+    if not ok:
+        raise HTTPException(400, f"Sem créditos {PLAN_LABEL[plan]} suficientes")
+
+
+async def give(owner: str, plan: str, n: int) -> None:
+    if owner == ROOT:
+        await db.lb_wallet.update_one({"_id": "wallet"}, {"$inc": {plan: n}}, upsert=True)
+    else:
+        days = (await admin_cfg())["credit_days"]
+        await db.lb_resellers.update_one({"_id": owner}, {"$inc": {plan: n}, "$set": {"credits_until": _plus(_today(), days)}})
 
 
 async def device_state(d: dict) -> str:
-    """active | expired | blocked | inactive (never activated)."""
-    from gestao import today
+    """active | expired | blocked | inactive."""
     if d.get("blocked"):
         return "blocked"
     if not d.get("expires_at"):
         return "inactive"
     if d.get("keep_unlocked"):
-        return "active"  # liberado mesmo vencido, até a próxima ativação/desbloqueio
-    if d["expires_at"] < today() or await _client_late(d.get("gestao_client_id")):
+        return "active"
+    lic = d.get("license_until")
+    if d["expires_at"] < _today() or (lic and lic < _today()):
         return "expired"
+    if d.get("gestao_client_id"):
+        from gestao import today
+        if await db.gestao_receivables.find_one({"plan_client_id": d["gestao_client_id"], "status": "open", "due_date": {"$lt": today()}}, {"_id": 1}):
+            return "expired"
     return "active"
 
 
-def router(approved_user) -> APIRouter:
-    r = APIRouter(prefix="/launcher")
+async def whatsapp(phone: str, name: str, text: str) -> None:
+    """Sent from this company's own WhatsApp (the connection already used by the Pulse Zoom)."""
+    if not phone:
+        return
+    try:
+        import server
+        admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
+        if not admin:
+            return
+        chat = await server._open_chat(server.intl_digits(phone), name or phone, admin)
+        conv = await server.get_conv_or_404(chat["id"])
+        await server._deliver_text(conv, admin, text, {}, {})
+    except Exception:
+        log.exception("launcher whatsapp")
+
+
+async def extend_paid(d: dict, plan: dict) -> str:
+    """Client payment: the plan's days are added to the current due date or to the payment date."""
+    base = d.get("expires_at") or _today()
+    if plan.get("charge_mode") == "add_payment" or base < _today():
+        base = _today()
+    exp = _plus(base, plan["days"])
+    await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"expires_at": exp, "blocked": False, "reload_at": now_iso()}})
+    return exp
+
+
+def _parse_apk(path: str) -> dict:
+    from pyaxmlparser import APK
+    apk = APK(path)
+    icon = None
+    try:
+        icon_path = apk.get_app_icon()
+        if icon_path and icon_path.endswith(".png"):
+            icon = apk.get_file(icon_path)
+    except Exception:
+        icon = None
+    return {"name": apk.application or apk.package, "package": apk.package, "version": apk.version_name or "", "icon": icon}
+
+
+# ---------------- panel endpoints (owner and resellers) ----------------
+def _build(r: APIRouter, A) -> None:  # noqa: C901
+    @r.get("/me")
+    async def me(a=Depends(A)):
+        cfg = await admin_cfg()
+        return {"kind": a["kind"], "id": a["id"], "name": a["name"], "is_admin": a["is_admin"], "company_id": CURRENT_COMPANY.get(),
+                "balance": await balance(a["id"]), "limits": cfg["limits"], "prices": cfg["prices"], "buy_enabled": cfg["buy_enabled"]}
 
     @r.post("/files")
-    async def upload(file: UploadFile = File(...), user=Depends(approved_user)):
-        if not (file.content_type or "").startswith("image/"):
-            raise HTTPException(400, "Envie uma imagem (PNG, JPG ou WEBP)")
-        raw = await file.read()
-        if len(raw) > 5 * 1024 * 1024:
-            raise HTTPException(400, "Imagem maior que 5 MB")
-        att = await save_file(raw, file.filename or "imagem.png", file.content_type, uploaded_by=str(user["_id"]))
+    async def upload(file: UploadFile = File(...), a=Depends(A)):
+        ct = file.content_type or ""
+        if not (ct.startswith("image/") or ct == "video/mp4"):
+            raise HTTPException(400, "Envie uma imagem (PNG, JPG, WEBP) ou vídeo MP4")
+        raw = await file.read(60 * 1024 * 1024 + 1)
+        if len(raw) > (60 if ct == "video/mp4" else 5) * 1024 * 1024:
+            raise HTTPException(400, "Arquivo grande demais (imagem até 5 MB, vídeo até 60 MB)")
+        att = await save_file(raw, file.filename or "arquivo", ct, uploaded_by=a["id"])
         await db.files.update_one({"_id": att["file_id"]}, {"$set": {"purpose": "launcher"}})
         return {"file_id": att["file_id"]}
 
-    # ---- itens (apps, banners, fundos) e layouts ----
+    @r.post("/apk-upload")
+    async def apk_upload_start(body: dict, a=Depends(A)):
+        from uploads import UploadInit, start_upload
+        return await start_upload(UploadInit(filename=str(body.get("filename") or "app.apk")[:200], content_type="application/vnd.android.package-archive",
+                                             size=int(body.get("size") or 0)), f"lb:{a['id']}")
+
+    @r.post("/apk")
+    async def apk_finish(upload_id: str = Form(...), a=Depends(A)):
+        """APK sent in pieces: stored, and name, icon and version read from the file itself."""
+        from uploads import finish_upload, take_upload
+        fh, name, _ct = await take_upload(upload_id, f"lb:{a['id']}")
+        try:
+            raw = fh.read()
+        finally:
+            fh.close()
+            await finish_upload(upload_id)
+        att = await save_file(raw, name or "app.apk", "application/vnd.android.package-archive", uploaded_by=a["id"])
+        await db.files.update_one({"_id": att["file_id"]}, {"$set": {"purpose": "launcher"}})
+        import tempfile
+        info = {"name": "", "package": "", "version": ""}
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".apk") as t:
+                t.write(raw)
+                t.flush()
+                info = await asyncio.wait_for(asyncio.to_thread(_parse_apk, t.name), timeout=600)
+        except Exception:
+            log.warning("apk parse failed", exc_info=True)
+        icon_id = None
+        if info.get("icon"):
+            ic = await save_file(info["icon"], "icone.png", "image/png", uploaded_by=a["id"])
+            await db.files.update_one({"_id": ic["file_id"]}, {"$set": {"purpose": "launcher"}})
+            icon_id = ic["file_id"]
+        return {"apk_file_id": att["file_id"], "name": info.get("name") or "", "package": info.get("package") or "",
+                "version": info.get("version") or "", "icon_file_id": icon_id, "size": len(raw)}
+
+    # items
     @r.get("/items")
-    async def list_items(user=Depends(approved_user)):
-        return [_out(d) for d in await db.lb_items.find({}).sort([("kind", 1), ("order", 1), ("name", 1)]).to_list(1000)]
+    async def list_items(a=Depends(A)):
+        docs = await db.lb_items.find(await _q(a)).sort([("kind", 1), ("order", 1), ("name", 1)]).to_list(2000)
+        used: dict = {}
+        async for lay in db.lb_layouts.find(await _q(a), {"main_ids": 1, "app_ids": 1, "banner_ids": 1}):
+            for x in {*lay.get("main_ids", []), *lay.get("app_ids", []), *lay.get("banner_ids", [])}:
+                used[x] = used.get(x, 0) + 1
+        return [{**_out(d), "layouts": used.get(d["_id"], 0)} for d in docs]
 
     @r.post("/items")
-    async def add_item(body: ItemIn, user=Depends(approved_user)):
-        d = {"_id": new_id(), **body.model_dump(), "created_at": now_iso()}
+    async def add_item(body: ItemIn, a=Depends(A)):
+        if body.kind == "app":
+            lim = (await admin_cfg())["limits"]["apps"]
+            if await db.lb_items.count_documents({"kind": "app", "owner": a["id"]}) >= lim:
+                raise HTTPException(400, f"Limite de {lim} aplicativos atingido")
+        d = {"_id": new_id(), **body.model_dump(), "owner": a["id"], "created_at": now_iso()}
         await db.lb_items.insert_one(d)
-        await _log(user, "Launcher", f"Adicionou {body.kind} {body.name}")
+        await _log(a, "Launcher", f"Adicionou {body.kind} {body.name}")
         return _out(d)
 
     @r.put("/items/{iid}")
-    async def edit_item(iid: str, body: ItemIn, user=Depends(approved_user)):
-        if not (await db.lb_items.update_one({"_id": iid}, {"$set": body.model_dump()})).matched_count:
-            raise HTTPException(404, "Item não encontrado")
+    async def edit_item(iid: str, body: ItemIn, a=Depends(A)):
+        old = await _own(db.lb_items, a, iid)
+        patch = body.model_dump()
+        if old.get("apk_file_id") and patch["apk_file_id"] != old["apk_file_id"]:
+            patch["apk_updated_at"] = now_iso()
+        await db.lb_items.update_one({"_id": iid}, {"$set": patch})
+        await _log(a, "Launcher", f"Editou {body.kind} {body.name}")
         return {"ok": True}
 
     @r.delete("/items/{iid}")
-    async def del_item(iid: str, user=Depends(approved_user)):
-        d = await db.lb_items.find_one({"_id": iid})
-        if not d:
-            raise HTTPException(404, "Item não encontrado")
-        await db.lb_layouts.update_many({}, {"$pull": {"banner_ids": iid, "app_ids": iid}})
+    async def del_item(iid: str, a=Depends(A)):
+        d = await _own(db.lb_items, a, iid)
+        await db.lb_layouts.update_many({}, {"$pull": {"banner_ids": iid, "app_ids": iid, "main_ids": iid, "release_ids": iid}})
+        await db.lb_items.update_many({"kind": "drawer"}, {"$pull": {"item_ids": iid}})
         await db.lb_layouts.update_many({"background_id": iid}, {"$set": {"background_id": None}})
         await db.lb_items.delete_one({"_id": iid})
-        await _log(user, "Launcher", f"Excluiu {d['kind']} {d['name']}")
+        await _log(a, "Launcher", f"Excluiu {d['kind']} {d['name']}")
         return {"ok": True}
 
+    # layouts
     @r.get("/layouts")
-    async def list_layouts(user=Depends(approved_user)):
-        counts = {g["_id"]: g["n"] async for g in db.lb_devices.aggregate([{"$group": {"_id": "$layout_id", "n": {"$sum": 1}}}])}
-        return [{**_out(d), "devices": counts.get(d["_id"], 0)} for d in await db.lb_layouts.find({}).sort("name", 1).to_list(200)]
+    async def list_layouts(a=Depends(A)):
+        counts = {g["_id"]: g["n"] async for g in db.lb_devices.aggregate([{"$match": await _q(a)}, {"$group": {"_id": "$layout_id", "n": {"$sum": 1}}}])}
+        return [{**_out(d), "devices": counts.get(d["_id"], 0)} for d in await db.lb_layouts.find(await _q(a)).sort("name", 1).to_list(500)]
 
     @r.post("/layouts")
-    async def add_layout(body: LayoutIn, user=Depends(approved_user)):
-        d = {"_id": new_id(), **body.model_dump(), "created_at": now_iso()}
+    async def add_layout(body: LayoutIn, a=Depends(A)):
+        lim = (await admin_cfg())["limits"]["layouts"]
+        if await db.lb_layouts.count_documents({"owner": a["id"]}) >= lim:
+            raise HTTPException(400, f"Limite de {lim} layouts atingido")
+        d = {"_id": new_id(), **body.model_dump(), "owner": a["id"], "created_at": now_iso()}
         await db.lb_layouts.insert_one(d)
-        await _log(user, "Launcher", f"Criou o layout {body.name}")
+        await _log(a, "Launcher", f"Criou o layout {body.name}")
         return _out(d)
 
     @r.put("/layouts/{lid}")
-    async def edit_layout(lid: str, body: LayoutIn, user=Depends(approved_user)):
-        if not (await db.lb_layouts.update_one({"_id": lid}, {"$set": body.model_dump()})).matched_count:
-            raise HTTPException(404, "Layout não encontrado")
-        await _log(user, "Launcher", f"Editou o layout {body.name}")
+    async def edit_layout(lid: str, body: LayoutIn, a=Depends(A)):
+        await _own(db.lb_layouts, a, lid)
+        await db.lb_layouts.update_one({"_id": lid}, {"$set": body.model_dump()})
+        await db.lb_devices.update_many({"layout_id": lid}, {"$set": {"reload_at": now_iso()}})
+        await _log(a, "Launcher", f"Editou o layout {body.name}")
         return {"ok": True}
+
+    @r.post("/layouts/{lid}/copy")
+    async def copy_layout(lid: str, a=Depends(A)):
+        d = await _own(db.lb_layouts, a, lid)
+        return await add_layout(LayoutIn(**{**{k: v for k, v in d.items() if k in LayoutIn.model_fields}, "name": f"{d['name']} (cópia)"[:80]}), a)
 
     @r.delete("/layouts/{lid}")
-    async def del_layout(lid: str, user=Depends(approved_user)):
-        d = await db.lb_layouts.find_one({"_id": lid})
-        if not d:
-            raise HTTPException(404, "Layout não encontrado")
+    async def del_layout(lid: str, a=Depends(A)):
+        d = await _own(db.lb_layouts, a, lid)
         await db.lb_devices.update_many({"layout_id": lid}, {"$set": {"layout_id": None}})
         await db.lb_layouts.delete_one({"_id": lid})
-        await _log(user, "Launcher", f"Excluiu o layout {d['name']}")
+        await _log(a, "Launcher", f"Excluiu o layout {d['name']}")
         return {"ok": True}
 
-    # ---- aparelhos ----
-    @r.get("/devices")
-    async def list_devices(user=Depends(approved_user)):
-        docs = await db.lb_devices.find({}).sort("created_at", -1).to_list(5000)
-        names = {c["_id"]: c["name"] for c in await db.gestao_clients.find({"_id": {"$in": [d.get("gestao_client_id") for d in docs if d.get("gestao_client_id")]}}, {"name": 1}).to_list(5000)}
-        return [{**_out(d), "state": await device_state(d), "client_name": names.get(d.get("gestao_client_id"), "")} for d in docs]
+    # themes and plans (simple lists)
+    for coll, Model, label in (("lb_themes", ThemeIn, "tema"), ("lb_plans", PlanIn, "plano")):
+        def mk(coll=coll, Model=Model, label=label):
+            path = "/" + coll[3:]
 
-    async def _save_device(body: DeviceIn, did: str | None) -> dict:
-        code = _norm(body.code)
-        if await db.lb_devices.find_one({"code": code, "_id": {"$ne": did}}, {"_id": 1}):
-            raise HTTPException(400, "Já existe um aparelho com esse código")
-        return {**body.model_dump(), "code": code}
+            @r.get(path)
+            async def lst(a=Depends(A)):
+                return [_out(d) for d in await db[coll].find(await _q(a)).sort("name", 1).to_list(500)]
+
+            @r.post(path)
+            async def add(body: Model, a=Depends(A)):
+                d = {"_id": new_id(), **body.model_dump(), "owner": a["id"], "created_at": now_iso()}
+                if coll == "lb_themes" and body.default:
+                    await db.lb_themes.update_many({"owner": a["id"]}, {"$set": {"default": False}})
+                await db[coll].insert_one(d)
+                await _log(a, "Launcher", f"Criou o {label} {body.name}")
+                return _out(d)
+
+            @r.put(path + "/{oid}")
+            async def edit(oid: str, body: Model, a=Depends(A)):
+                await _own(db[coll], a, oid)
+                if coll == "lb_themes" and body.default:
+                    await db.lb_themes.update_many({"owner": a["id"]}, {"$set": {"default": False}})
+                await db[coll].update_one({"_id": oid}, {"$set": body.model_dump()})
+                return {"ok": True}
+
+            @r.delete(path + "/{oid}")
+            async def rm(oid: str, a=Depends(A)):
+                d = await _own(db[coll], a, oid)
+                await db[coll].delete_one({"_id": oid})
+                await _log(a, "Launcher", f"Excluiu o {label} {d['name']}")
+                return {"ok": True}
+        mk()
+
+    # devices
+    @r.get("/devices")
+    async def list_devices(q: str = "", page: int = 1, a=Depends(A)):
+        f = await _q(a)
+        if q.strip():
+            rx = {"$regex": q.strip(), "$options": "i"}
+            f["$or"] = [{"code": {"$regex": _norm(q) or q.strip(), "$options": "i"}}, {"name": rx}, {"whatsapp": rx}]
+        total = await db.lb_devices.count_documents(f)
+        docs = await db.lb_devices.find(f).sort("created_at", -1).skip(max(0, page - 1) * 20).limit(20).to_list(20)
+        rnames = {x["_id"]: x["name"] async for x in db.lb_resellers.find({}, {"name": 1})}
+        soon = _plus(_today(), 5)
+        items = []
+        for d in docs:
+            st = await device_state(d)
+            items.append({**_out(d), "state": st, "warn": st == "active" and d["expires_at"] <= soon,
+                          "owner_name": "Você" if d.get("owner", ROOT) == a["id"] else rnames.get(d.get("owner"), "Painel principal")})
+        return {"items": items, "total": total, "page": page, "pages": max(1, -(-total // 20))}
+
+    async def _check_code(code: str, did: str | None) -> str:
+        c = _norm(code)
+        if len(c) < 3:
+            raise HTTPException(400, "Código do dispositivo inválido")
+        if await db.lb_devices.find_one({"code": c, "_id": {"$ne": did}}, {"_id": 1}):
+            raise HTTPException(400, "Já existe um dispositivo com esse ID")
+        return c
 
     @r.post("/devices")
-    async def add_device(body: DeviceIn, user=Depends(approved_user)):
-        d = {"_id": new_id(), **await _save_device(body, None), "expires_at": None, "blocked": False, "created_at": now_iso()}
+    async def add_device(body: NewDeviceIn, a=Depends(A)):
+        """Cadastro gasta 1 crédito: a licença vale 1 ou 2 anos e o vencimento do cliente segue o plano."""
+        code = await _check_code(body.code, None)
+        await spend(a["id"], body.credit)
+        plan = await db.lb_plans.find_one({"_id": body.plan_id}) if body.plan_id else None
+        data = body.model_dump(exclude={"credit"})
+        d = {"_id": new_id(), **data, "code": code, "owner": a["id"], "blocked": False, "created_at": now_iso(),
+             "license_until": _plus(_today(), PLAN_DAYS[body.credit]),
+             "expires_at": body.expires_at or _plus(_today(), plan["days"] if plan else PLAN_DAYS[body.credit])}
         await db.lb_devices.insert_one(d)
-        await _log(user, "Aparelho", f"Cadastrou {d['code']} {body.name}".strip())
+        await _log(a, "Ativação", f"Cadastrou {code} {body.name} · 1 crédito {PLAN_LABEL[body.credit]}".strip(), kind="recharge", plan=body.credit, credits=-1, device=code)
         return _out(d)
 
     @r.put("/devices/{did}")
-    async def edit_device(did: str, body: DeviceIn, user=Depends(approved_user)):
-        if not (await db.lb_devices.update_one({"_id": did}, {"$set": await _save_device(body, did)})).matched_count:
-            raise HTTPException(404, "Aparelho não encontrado")
+    async def edit_device(did: str, body: DeviceIn, a=Depends(A)):
+        old = await _own(db.lb_devices, a, did)
+        data = {**body.model_dump(), "code": await _check_code(body.code, did), "reload_at": now_iso()}
+        if not data.get("expires_at"):
+            data["expires_at"] = old.get("expires_at")
+        await db.lb_devices.update_one({"_id": did}, {"$set": data})
+        await _log(a, "Dispositivo", f"Editou {data['code']} {body.name}".strip(), device=data["code"])
         return {"ok": True}
 
     @r.delete("/devices/{did}")
-    async def del_device(did: str, user=Depends(approved_user)):
-        d = await db.lb_devices.find_one({"_id": did})
-        if not d:
-            raise HTTPException(404, "Aparelho não encontrado")
+    async def del_device(did: str, a=Depends(A)):
+        d = await _own(db.lb_devices, a, did)
         await db.lb_devices.delete_one({"_id": did})
-        await _log(user, "Aparelho", f"Excluiu {d['code']}")
+        await _log(a, "Dispositivo", f"Excluiu {d['code']}", device=d["code"])
         return {"ok": True}
 
-    @r.post("/devices/{did}/activate")
-    async def activate(did: str, body: ActivateIn, user=Depends(approved_user)):
-        """Gasta 1 crédito (anual ou 2 anos) da revenda do aparelho, ou da carteira principal, e soma o prazo."""
-        from gestao import today
-        d = await db.lb_devices.find_one({"_id": did})
-        if not d:
-            raise HTTPException(404, "Aparelho não encontrado")
-        coll, key = (db.lb_resellers, d["reseller_id"]) if d.get("reseller_id") else (db.lb_wallet, "wallet")
-        if not (await coll.update_one({"_id": key, body.plan: {"$gte": 1}}, {"$inc": {body.plan: -1}})).modified_count:
-            raise HTTPException(400, "Sem créditos " + ("anuais" if body.plan == "annual" else "de 2 anos"))
-        start = max(d.get("expires_at") or today(), today())
-        exp = (date.fromisoformat(start) + timedelta(days=PLAN_DAYS[body.plan])).isoformat()
-        await db.lb_devices.update_one({"_id": did}, {"$set": {"expires_at": exp, "blocked": False, "keep_unlocked": False}})
-        await _log(user, "Ativação", f"{d['code']} até {exp[8:10]}/{exp[5:7]}/{exp[:4]}", plan=body.plan, credits=-1)
+    @r.post("/devices/{did}/renew")
+    async def renew(did: str, body: dict, a=Depends(A)):
+        """Recarga: 1 crédito anual soma 1 ano na licença e no vencimento."""
+        d = await _own(db.lb_devices, a, did)
+        plan = body.get("credit") if body.get("credit") in PLAN_DAYS else "annual"
+        await spend(a["id"], plan)
+        days = PLAN_DAYS[plan]
+        lic = _plus(max(d.get("license_until") or _today(), _today()), days)
+        exp = _plus(max(d.get("expires_at") or _today(), _today()), days)
+        await db.lb_devices.update_one({"_id": did}, {"$set": {"license_until": lic, "expires_at": exp, "blocked": False, "keep_unlocked": False, "reload_at": now_iso()}})
+        await _log(a, "Recarga", f"{d['code']} até {exp[8:10]}/{exp[5:7]}/{exp[:4]} · 1 crédito {PLAN_LABEL[plan]}", kind="recharge", plan=plan, credits=-1, device=d["code"])
         return {"ok": True, "expires_at": exp}
 
-    @r.post("/devices/{did}/{action}")
-    async def device_action(did: str, action: Literal["block", "unblock", "keep_unlocked"], user=Depends(approved_user)):
-        patch = {"block": {"blocked": True}, "unblock": {"blocked": False, "keep_unlocked": False}, "keep_unlocked": {"blocked": False, "keep_unlocked": True}}[action]
-        d = await db.lb_devices.find_one_and_update({"_id": did}, {"$set": patch})
-        if not d:
-            raise HTTPException(404, "Aparelho não encontrado")
-        await _log(user, "Aparelho", f"{ {'block': 'Bloqueou', 'unblock': 'Desbloqueou', 'keep_unlocked': 'Liberou mesmo vencido'}[action]} {d['code']}")
+    @r.post("/devices/renew-bulk")
+    async def renew_bulk(body: dict, a=Depends(A)):
+        ok, fail = 0, []
+        for did in list(body.get("ids") or [])[:200]:
+            try:
+                await renew(did, {"credit": body.get("credit")}, a)
+                ok += 1
+            except HTTPException as e:
+                fail.append(e.detail)
+                if "crédito" in str(e.detail).lower():
+                    break
+        return {"renewed": ok, "errors": fail[:5]}
+
+    @r.post("/devices/{did}/action")
+    async def device_action(did: str, body: dict, a=Depends(A)):
+        d = await _own(db.lb_devices, a, did)
+        act = body.get("action")
+        soon = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+        patches = {"block": {"blocked": True}, "unblock": {"blocked": False, "keep_unlocked": False}, "reload": {"reload_at": now_iso()},
+                   "passwords_off": {"pw_off_until": soon, "reload_at": now_iso()}, "no_cache": {"no_cache_until": soon, "reload_at": now_iso()}}
+        if act == "expiry":
+            exp = str(body.get("expires_at") or "")[:10]
+            date.fromisoformat(exp)
+            patch = {"expires_at": exp, "reload_at": now_iso()}
+        elif act == "swap":
+            patch = {"code": await _check_code(str(body.get("code") or ""), did), "reload_at": now_iso()}
+        elif act in patches:
+            patch = patches[act]
+        else:
+            raise HTTPException(400, "Ação inválida")
+        await db.lb_devices.update_one({"_id": did}, {"$set": patch})
+        labels = {"block": "Bloqueou", "unblock": "Desbloqueou", "reload": "Recarregou a launcher de", "passwords_off": "Desativou as senhas (15 min) de",
+                  "no_cache": "Desativou o cache de", "expiry": f"Alterou o vencimento para {patch.get('expires_at', '')} de", "swap": f"Trocou para o ID {patch.get('code', '')} o"}
+        await _log(a, "Dispositivo", f"{labels[act]} {d['code']}", device=d["code"])
         return {"ok": True}
 
-    # ---- créditos, revendas, logs, resumo ----
-    @r.get("/summary")
-    async def summary(user=Depends(approved_user)):
-        from gestao import today
-        devs = await db.lb_devices.find({}).to_list(5000)
-        soon = (date.fromisoformat(today()) + timedelta(days=7)).isoformat()
-        states = [await device_state(d) for d in devs]
-        w = await _wallet()
-        return {"wallet": {"annual": w.get("annual", 0), "two_years": w.get("two_years", 0)}, "devices": len(devs),
-                "active": states.count("active"), "expired": states.count("expired"), "blocked": states.count("blocked"),
-                "expiring": sum(1 for d, s in zip(devs, states) if s == "active" and d["expires_at"] <= soon),
-                "resellers": await db.lb_resellers.count_documents({}), "layouts": await db.lb_layouts.count_documents({}),
-                "apps": await db.lb_items.count_documents({"kind": "app"}), "company_id": CURRENT_COMPANY.get()}
+    @r.get("/devices/{did}/logs")
+    async def device_logs(did: str, a=Depends(A)):
+        d = await _own(db.lb_devices, a, did)
+        return [_out(x) for x in await db.lb_logs.find({"device": d["code"]}).sort("at", -1).to_list(100)]
 
-    @r.post("/credits")
-    async def recharge(body: CreditsIn, user=Depends(approved_user)):
-        if user.get("role") != "admin":
-            raise HTTPException(403, "Só o administrador lança recargas")
-        if body.qty == 0:
-            raise HTTPException(400, "Informe a quantidade")
-        w = await _wallet()
-        if w.get(body.plan, 0) + body.qty < 0:
-            raise HTTPException(400, "O saldo não pode ficar negativo")
-        await db.lb_wallet.update_one({"_id": "wallet"}, {"$inc": {body.plan: body.qty}}, upsert=True)
-        await _log(user, "Recarga", f"{body.qty:+d} crédito(s) {'anual' if body.plan == 'annual' else '2 anos'}", plan=body.plan, credits=body.qty)
-        return {"ok": True}
-
+    # resellers
     @r.get("/resellers")
-    async def list_resellers(user=Depends(approved_user)):
-        counts = {g["_id"]: g["n"] async for g in db.lb_devices.aggregate([{"$group": {"_id": "$reseller_id", "n": {"$sum": 1}}}])}
-        return [{**_out(d), "devices": counts.get(d["_id"], 0)} for d in await db.lb_resellers.find({}).sort("name", 1).to_list(500)]
+    async def list_resellers(a=Depends(A)):
+        s = await scope(a)
+        f = {} if s is None else {"parent": {"$in": s}}
+        counts = {g["_id"]: g["n"] async for g in db.lb_devices.aggregate([{"$group": {"_id": "$owner", "n": {"$sum": 1}}}])}
+        names = {x["_id"]: x["name"] async for x in db.lb_resellers.find({}, {"name": 1})}
+        return [{**_out(d), "devices": counts.get(d["_id"], 0), "parent_name": names.get(d.get("parent"), "Painel principal")}
+                for d in await db.lb_resellers.find(f).sort("name", 1).to_list(2000)]
 
     @r.post("/resellers")
-    async def add_reseller(body: ResellerIn, user=Depends(approved_user)):
-        d = {"_id": new_id(), **body.model_dump(), "annual": 0, "two_years": 0, "created_at": now_iso()}
+    async def add_reseller(body: ResellerIn, a=Depends(A)):
+        if await db.lb_resellers.find_one({"username": body.username.lower()}, {"_id": 1}):
+            raise HTTPException(400, "Esse login já existe")
+        for plan in ("annual", "two_years"):
+            if getattr(body, plan):
+                await spend(a["id"], plan, getattr(body, plan))
+        d = {"_id": new_id(), "name": body.name, "username": body.username.lower(), "phone": body.phone, "parent": a["id"],
+             "pw_hash": bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode(), "annual": 0, "two_years": 0, "blocked": False, "created_at": now_iso()}
         await db.lb_resellers.insert_one(d)
-        await _log(user, "Revenda", f"Cadastrou a revenda {body.name}")
+        for plan in ("annual", "two_years"):
+            if getattr(body, plan):
+                await give(d["_id"], plan, getattr(body, plan))
+        await _log(a, "Revenda", f"Criou a revenda {body.name} ({d['username']}) com {body.annual} anual e {body.two_years} de 2 anos", kind="credit_out")
+        ns = await owner_settings(ROOT)
+        if ns["notices"]["new_reseller"] and ns["notices"].get("admin_phone"):
+            asyncio.create_task(whatsapp(ns["notices"]["admin_phone"], "Avisos Launcher", f"📺 Nova revenda no Launcher Box: *{body.name}* ({d['username']}), criada por {a['name']}."))
         return _out(d)
 
-    @r.post("/resellers/{rid}/credits")
-    async def send_credits(rid: str, body: CreditsIn, user=Depends(approved_user)):
-        """Envia (qty > 0) ou recolhe (qty < 0) créditos entre a carteira principal e a revenda."""
-        rv = await db.lb_resellers.find_one({"_id": rid})
+    @r.patch("/resellers/{rid}")
+    async def edit_reseller(rid: str, body: ResellerEdit, a=Depends(A)):
+        rv = await db.lb_resellers.find_one(await _q(a, {"_id": rid}) if a["kind"] == ROOT else {"_id": rid, "parent": {"$in": await scope(a)}})
         if not rv:
             raise HTTPException(404, "Revenda não encontrada")
-        if body.qty == 0:
-            raise HTTPException(400, "Informe a quantidade")
-        src, dst = (db.lb_wallet, "wallet"), (db.lb_resellers, rid)
-        if body.qty < 0:
-            src, dst = dst, src
+        patch = {k: v for k, v in body.model_dump().items() if v is not None and k != "password"}
+        if body.password:
+            patch["pw_hash"] = bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode()
+        await db.lb_resellers.update_one({"_id": rid}, {"$set": patch})
+        await _log(a, "Revenda", f"Alterou a revenda {rv['name']}: {', '.join(k for k in body.model_dump() if body.model_dump()[k] is not None)}")
+        return {"ok": True}
+
+    @r.post("/resellers/{rid}/credits")
+    async def move_credits(rid: str, body: CreditsIn, a=Depends(A)):
+        """Adicionar (qty > 0) sai do saldo de quem envia; deduzir (qty < 0) volta para ele. O dono do painel pode lançar sem saldo."""
+        s = await scope(a)
+        rv = await db.lb_resellers.find_one({"_id": rid, **({} if s is None else {"parent": {"$in": s}})})
+        if not rv or body.qty == 0:
+            raise HTTPException(404 if not rv else 400, "Revenda não encontrada" if not rv else "Informe a quantidade")
         n = abs(body.qty)
-        if not (await src[0].update_one({"_id": src[1], body.plan: {"$gte": n}}, {"$inc": {body.plan: -n}})).modified_count:
-            raise HTTPException(400, "Créditos insuficientes")
-        await dst[0].update_one({"_id": dst[1]}, {"$inc": {body.plan: n}}, upsert=True)
-        await _log(user, "Créditos enviados" if body.qty > 0 else "Créditos recolhidos", f"{n} {'anual' if body.plan == 'annual' else '2 anos'} {'para' if body.qty > 0 else 'de'} {rv['name']}", plan=body.plan, credits=-body.qty)
+        if body.qty > 0:
+            if a["kind"] != ROOT or not a["is_admin"]:
+                await spend(a["id"], body.plan, n)
+            await give(rid, body.plan, n)
+        else:
+            if not (await db.lb_resellers.update_one({"_id": rid, body.plan: {"$gte": n}}, {"$inc": {body.plan: -n}})).modified_count:
+                raise HTTPException(400, "A revenda não tem esse saldo")
+            if a["kind"] != ROOT:
+                await give(a["id"], body.plan, n)
+        txt = f"{n} crédito(s) {PLAN_LABEL[body.plan]} {'para' if body.qty > 0 else 'de'} {rv['name']}"
+        await _log(a, "Créditos enviados" if body.qty > 0 else "Créditos deduzidos", txt, kind="credit_out", plan=body.plan, credits=-body.qty)
+        await _log(a, "Créditos recebidos" if body.qty > 0 else "Créditos deduzidos", f"{n} crédito(s) {PLAN_LABEL[body.plan]} {'de' if body.qty > 0 else 'por'} {a['name']}",
+                   kind="credit_in", owner=rid, plan=body.plan, credits=body.qty)
+        if (await owner_settings(ROOT))["notices"]["credits"] and rv.get("phone"):
+            asyncio.create_task(whatsapp(rv["phone"], rv["name"], f"📺 Launcher Box: {'+' if body.qty > 0 else '-'}{n} crédito(s) {PLAN_LABEL[body.plan]} na sua conta."))
         return {"ok": True}
 
     @r.delete("/resellers/{rid}")
-    async def del_reseller(rid: str, user=Depends(approved_user)):
-        rv = await db.lb_resellers.find_one({"_id": rid})
+    async def del_reseller(rid: str, a=Depends(A)):
+        s = await scope(a)
+        rv = await db.lb_resellers.find_one({"_id": rid, **({} if s is None else {"parent": {"$in": s}})})
         if not rv:
             raise HTTPException(404, "Revenda não encontrada")
-        if rv.get("annual") or rv.get("two_years"):
-            raise HTTPException(400, "Recolha os créditos da revenda antes de excluir")
-        await db.lb_devices.update_many({"reseller_id": rid}, {"$set": {"reseller_id": None}})
+        if rv.get("annual") or rv.get("two_years") or await db.lb_resellers.find_one({"parent": rid}, {"_id": 1}) \
+                or await db.lb_devices.find_one({"owner": rid}, {"_id": 1}):
+            raise HTTPException(400, "Recolha os créditos e mova os clientes e sub-revendas antes de excluir (ou bloqueie a revenda)")
         await db.lb_resellers.delete_one({"_id": rid})
-        await _log(user, "Revenda", f"Excluiu a revenda {rv['name']}")
+        await _log(a, "Revenda", f"Excluiu a revenda {rv['name']}")
         return {"ok": True}
 
-    @r.get("/logs")
-    async def logs(kind: str = "", user=Depends(approved_user)):
-        q = {"action": {"$in": ["Recarga"]}} if kind == "recharges" else {"action": {"$in": ["Créditos enviados", "Créditos recolhidos"]}} if kind == "sent" else {}
-        return [_out(d) for d in await db.lb_logs.find(q).sort("at", -1).to_list(300)]
+    # credits bought with Mercado Pago (the panel owner's account)
+    @r.post("/credits/buy")
+    async def buy_credits(body: CreditsIn, a=Depends(A)):
+        import saas
+        cfg = await admin_cfg()
+        price = cfg["prices"].get(body.plan) or 0
+        if a["kind"] == ROOT or not cfg["buy_enabled"] or price <= 0 or body.qty < 1:
+            raise HTTPException(400, "Compra de créditos indisponível")
+        oid = new_id()
+        saas.MP_ACCOUNT.set(None)
+        p = await saas.mp_request("POST", "/v1/payments", idem=oid, json={
+            "transaction_amount": round(price * body.qty / 100, 2), "payment_method_id": "pix", "description": f"{body.qty} crédito(s) {PLAN_LABEL[body.plan]} Launcher Box",
+            "payer": {"email": f"revenda-{a['id'][:8]}@pulsezoom.online"}, "external_reference": f"lbc:{oid}"})
+        tx = (p.get("point_of_interaction") or {}).get("transaction_data") or {}
+        await db.lb_orders.insert_one({"_id": oid, "owner": a["id"], "plan": body.plan, "qty": body.qty, "amount": price * body.qty, "mp_id": str(p["id"]),
+                                       "status": "pending", "created_at": now_iso()})
+        return {"order_id": oid, "qr_code": tx.get("qr_code"), "qr_base64": tx.get("qr_code_base64"), "amount": price * body.qty}
 
-    # ---- público: a TV Box ----
+    @r.get("/credits/orders/{oid}")
+    async def order_status(oid: str, a=Depends(A)):
+        import saas
+        o = await db.lb_orders.find_one({"_id": oid, "owner": a["id"]})
+        if not o:
+            raise HTTPException(404, "Pedido não encontrado")
+        if o["status"] == "pending":
+            saas.MP_ACCOUNT.set(None)
+            p = await saas.mp_request("GET", f"/v1/payments/{o['mp_id']}")
+            if p.get("status") == "approved" and (await db.lb_orders.update_one({"_id": oid, "status": "pending"}, {"$set": {"status": "paid", "paid_at": now_iso()}})).modified_count:
+                await give(a["id"], o["plan"], o["qty"])
+                await _log(a, "Créditos recebidos", f"Compra de {o['qty']} crédito(s) {PLAN_LABEL[o['plan']]} pelo Mercado Pago", kind="credit_in", plan=o["plan"], credits=o["qty"])
+                o["status"] = "paid"
+        return {"status": o["status"]}
+
+    @r.post("/credits")
+    async def recharge(body: CreditsIn, a=Depends(A)):
+        if a["kind"] != ROOT or not a["is_admin"]:
+            raise HTTPException(403, "Só o administrador lança créditos")
+        if body.qty == 0 or (await balance(ROOT))[body.plan] + body.qty < 0:
+            raise HTTPException(400, "Quantidade inválida")
+        await give(ROOT, body.plan, body.qty)
+        await _log(a, "Créditos recebidos", f"Lançamento manual {body.qty:+d} {PLAN_LABEL[body.plan]}", kind="credit_in", plan=body.plan, credits=body.qty)
+        return {"ok": True}
+
+    # notifications
+    @r.get("/notifications")
+    async def list_notifications(a=Depends(A)):
+        return [_out(d) for d in await db.lb_notifications.find(await _q(a)).sort("at", -1).to_list(200)]
+
+    @r.post("/notifications")
+    async def send_notification(body: NotifyIn, a=Depends(A)):
+        if body.target != "all":
+            if not body.target_id:
+                raise HTTPException(400, "Escolha o destino")
+            await _own(db.lb_devices if body.target == "device" else db.lb_layouts, a, body.target_id)
+        d = {"_id": new_id(), **body.model_dump(), "owner": a["id"], "by": a["name"], "at": now_iso()}
+        await db.lb_notifications.insert_one(d)
+        await _log(a, "Notificação", f"{body.subject} → {({'all': 'todos', 'layout': 'layout', 'device': 'cliente'})[body.target]}")
+        return _out(d)
+
+    @r.delete("/notifications/{nid}")
+    async def del_notification(nid: str, a=Depends(A)):
+        await _own(db.lb_notifications, a, nid)
+        await db.lb_notifications.delete_one({"_id": nid})
+        return {"ok": True}
+
+    # logs
+    @r.get("/logs")
+    async def logs(kind: str = "", by: str = "", plan: str = "", page: int = 1, a=Depends(A)):
+        days = 365 if kind == "credit_in" else 90
+        f = await _q(a, {"at": {"$gte": (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}})
+        if a["kind"] != ROOT:
+            f["owner"] = a["id"]
+        if kind:
+            f["kind"] = kind
+        if by:
+            f["by"] = {"$regex": by, "$options": "i"}
+        if plan in PLAN_DAYS:
+            f["plan"] = plan
+        total = await db.lb_logs.count_documents(f)
+        docs = await db.lb_logs.find(f).sort("at", -1).skip(max(0, page - 1) * 20).limit(20).to_list(20)
+        return {"items": [_out(d) for d in docs], "total": total, "page": page, "pages": max(1, -(-total // 20))}
+
+    # summary
+    @r.get("/summary")
+    async def summary(a=Depends(A)):
+        f = await _q(a)
+        devs = await db.lb_devices.find(f, {"expires_at": 1, "license_until": 1, "blocked": 1, "keep_unlocked": 1, "gestao_client_id": 1}).to_list(20000)
+        states = [await device_state(d) for d in devs]
+        soon = _plus(_today(), 5)
+        s = await scope(a)
+        return {"balance": await balance(a["id"]), "devices": len(devs), "active": states.count("active"), "expired": states.count("expired"),
+                "blocked": states.count("blocked"), "expiring": sum(1 for d, st in zip(devs, states) if st == "active" and d["expires_at"] <= soon),
+                "resellers": await db.lb_resellers.count_documents({} if s is None else {"parent": {"$in": s}}),
+                "layouts": await db.lb_layouts.count_documents({"owner": a["id"]}), "apps": await db.lb_items.count_documents({"kind": "app", "owner": a["id"]}),
+                "limits": (await admin_cfg())["limits"], "company_id": CURRENT_COMPANY.get(),
+                "branding_until": (await balance(a["id"])).get("credits_until")}
+
+    # settings of each panel (own Mercado Pago / Asaas, profile, notices, branding)
+    @r.get("/settings")
+    async def get_settings(a=Depends(A)):
+        s = await owner_settings(a["id"])
+        b = s["billing"]
+        s["billing"] = {**b, "mp_token": _mask(b.get("mp_token", "")), "asaas_key": _mask(b.get("asaas_key", ""))}
+        return s
+
+    @r.put("/settings")
+    async def save_settings(body: dict, a=Depends(A)):
+        cur = await owner_settings(a["id"])
+        new = {}
+        for sec, defaults in SETTINGS_DEFAULTS.items():
+            vals = body.get(sec) or {}
+            new[sec] = {k: (vals[k] if k in vals and isinstance(vals[k], type(dv)) or (dv is None and k in vals) else cur[sec][k]) for k, dv in defaults.items()}
+        for k in ("mp_token", "asaas_key"):  # masked values come back unchanged
+            v = (body.get("billing") or {}).get(k)
+            new["billing"][k] = cur["billing"][k] if not isinstance(v, str) or "••••" in v else v.strip()[:300]
+        await db.lb_settings.update_one({"_id": f"s_{a['id']}"}, {"$set": new}, upsert=True)
+        await _log(a, "Configurações", "Alterou as configurações")
+        return await get_settings(a)
+
+    @r.get("/android-project")
+    async def android_project(a=Depends(A)):
+        """The TV Box app source (Android Studio project), zipped on the fly."""
+        import io
+        import zipfile
+        from pathlib import Path
+        root = Path(__file__).parent / "launcher_android"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in root.rglob("*"):
+                if f.is_file():
+                    z.write(f, f"PulseZoomLauncher/{f.relative_to(root)}")
+        buf.seek(0)
+        return StreamingResponse(buf, media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="PulseZoomLauncher-android.zip"'})
+
+    @r.get("/admin")
+    async def get_admin(a=Depends(A)):
+        return await admin_cfg()
+
+    @r.put("/admin")
+    async def save_admin(body: dict, a=Depends(A)):
+        if a["kind"] != ROOT or not a["is_admin"]:
+            raise HTTPException(403, "Só o administrador")
+        cur = await admin_cfg()
+        new = {"limits": {k: max(1, min(500, int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
+               "prices": {k: max(0, int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
+               "credit_days": max(1, min(3650, int(body.get("credit_days", cur["credit_days"])))), "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
+               "download": {k: str((body.get("download") or {}).get(k, cur["download"][k]))[:500] for k in ADMIN_DEFAULTS["download"]},
+               "tutorials": [{"title": str(t.get("title", ""))[:100], "url": str(t.get("url", ""))[:500], "topic": str(t.get("topic", ""))[:60]}
+                             for t in (body.get("tutorials") or cur["tutorials"])[:100] if isinstance(t, dict) and t.get("url")]}
+        await db.lb_admin.update_one({"_id": "cfg"}, {"$set": new}, upsert=True)
+        return new
+
+
+# ---------------- actors ----------------
+def router(approved_user) -> APIRouter:
+    async def root_actor(user=Depends(approved_user)) -> dict:
+        return {"kind": ROOT, "id": ROOT, "name": user.get("name") or user.get("email") or "Painel", "is_admin": user.get("role") == "admin"}
+
+    async def reseller_actor(x_lb_token: str = Header("")) -> dict:
+        try:
+            c = jwt.decode(x_lb_token, await _secret(), algorithms=["HS256"])
+        except jwt.PyJWTError:
+            raise HTTPException(401, "Entre de novo no painel da revenda")
+        CURRENT_COMPANY.set(c["cid"])
+        rv = await db.lb_resellers.find_one({"_id": c["rid"]})
+        if not rv or rv.get("blocked"):
+            raise HTTPException(401, "Revenda bloqueada ou removida")
+        return {"kind": "reseller", "id": rv["_id"], "name": rv["name"], "is_admin": False}
+
+    main = APIRouter(prefix="/launcher")
+    res = APIRouter(prefix="/launcher-r")
+    _build(main, root_actor)
+    _build(res, reseller_actor)
+    attempts: dict = {}
+
+    @res.post("/login")
+    async def reseller_login(body: LoginIn, request: Request):
+        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "")
+        hits = [t for t in attempts.get(ip, []) if t > time.time() - 600]
+        if len(hits) >= 10:
+            raise HTTPException(429, "Muitas tentativas. Aguarde 10 minutos.")
+        CURRENT_COMPANY.set(body.company)
+        rv = await db.lb_resellers.find_one({"username": body.username.strip().lower()})
+        if not rv or not bcrypt.checkpw(body.password.encode(), rv["pw_hash"].encode()):
+            attempts[ip] = hits + [time.time()]
+            raise HTTPException(401, "Login ou senha incorretos")
+        if rv.get("blocked"):
+            raise HTTPException(403, "Revenda bloqueada. Fale com quem criou sua conta.")
+        token = jwt.encode({"rid": rv["_id"], "cid": body.company, "exp": int(time.time()) + 30 * 86400}, await _secret(), algorithm="HS256")
+        await _log({"id": rv["_id"], "name": rv["name"]}, "Login", "Entrou no painel")
+        return {"token": token, "name": rv["name"]}
+
+    # ---------------- public: the TV and the download page ----------------
     async def _public(company: str):
         CURRENT_COMPANY.set(company)
-        if not await db.companies.find_one({"_id": company}, {"_id": 1}) and company != "company_1":
+        if company != "company_1" and not await db.companies.find_one({"_id": company}, {"_id": 1}):
             raise HTTPException(404, "Painel não encontrado")
 
-    @r.get("/{company}/img/{file_id}")
-    async def public_img(company: str, file_id: str):
+    @main.get("/{company}/img/{file_id}")
+    async def public_file(company: str, file_id: str):
         await _public(company)
         rec = await db.files.find_one({"_id": file_id, "purpose": "launcher", "is_deleted": False})
         if not rec:
-            raise HTTPException(404, "Imagem não encontrada")
+            raise HTTPException(404, "Arquivo não encontrado")
         resp = await asyncio.to_thread(open_stream, rec["storage_path"])
-        return StreamingResponse(resp.iter_content(chunk_size=256 * 1024), media_type=rec["content_type"],
-                                 headers={"Cache-Control": "public, max-age=86400"})
+        headers = {"Cache-Control": "public, max-age=86400"}
+        if rec["content_type"] == "application/vnd.android.package-archive":
+            headers["Content-Disposition"] = f'attachment; filename="{rec.get("filename") or "app.apk"}"'
+        return StreamingResponse(resp.iter_content(chunk_size=256 * 1024), media_type=rec["content_type"], headers=headers)
 
-    @r.get("/{company}/device/{code}")
+    @main.get("/{company}/device/{code}")
     async def device_config(company: str, code: str, request: Request):
         await _public(company)
-        d = await db.lb_devices.find_one({"code": _norm(code)})
+        c = _norm(code)
+        d = await db.lb_devices.find_one({"code": c})
         if not d:
-            return {"status": "unknown", "code": _norm(code), "message": "Aparelho não cadastrado. Informe este código ao seu revendedor."}
+            return {"status": "unknown", "code": c, "message": "Dispositivo não registrado. Informe este código ao seu revendedor."}
         await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"last_seen": now_iso()}})
         state = await device_state(d)
         host = request.headers.get("x-forwarded-host") or request.url.netloc
         base = f"https://{host}/api/launcher/{company}/img/"
         img = lambda fid: base + fid if fid else None  # noqa: E731
-        out = {"status": state, "code": d["code"], "expires_at": d.get("expires_at")}
-        if state != "active":
-            brand = await db.settings.find_one({"_id": "gestao"}, {"pix": 1}) or {}
-            out["message"] = {"expired": "Sua assinatura venceu. Faça o pagamento para liberar.", "blocked": "Aparelho bloqueado. Fale com seu revendedor.",
-                              "inactive": "Aparelho ainda não ativado. Fale com seu revendedor."}[state]
-            out["pix"] = brand.get("pix") or ""
-            return out
+        owner = d.get("owner", ROOT)
+        st = await owner_settings(owner)
+        rv = await db.lb_resellers.find_one({"_id": owner}, {"name": 1, "phone": 1}) if owner != ROOT else None
+        plan = await db.lb_plans.find_one({"_id": d.get("plan_id")}) if d.get("plan_id") else None
+        bill = st["billing"]
+        days_left = (date.fromisoformat(d["expires_at"]) - date.fromisoformat(_today())).days if d.get("expires_at") else None
+        out = {"status": state, "code": d["code"], "name": d.get("name", ""), "expires_at": d.get("expires_at"), "days_left": days_left,
+               "reload_at": d.get("reload_at"), "no_cache": (d.get("no_cache_until") or "") > now_iso(),
+               "passwords_off": (d.get("pw_off_until") or "") > now_iso(), "wifi_lock": d.get("wifi_lock", False), "allow_datetime": d.get("allow_datetime", False),
+               "plan": plan and {"name": plan["name"], "price_cents": plan["price_cents"], "days": plan["days"]},
+               "seller": {"name": st["profile"]["store"] or (rv or {}).get("name") or st["branding"]["name"], "phone": st["profile"]["phone"] or (rv or {}).get("phone", ""),
+                          "pix": st["profile"]["pix"], "hours": st["profile"]["hours"]},
+               "can_pay": bool(plan and plan["price_cents"] > 0 and ((bill["mp_on"] and bill["mp_token"]) or (bill["asaas_on"] and bill["asaas_key"]))),
+               "brand": {"name": st["branding"]["name"], "logo": img(st["branding"]["logo_file_id"]), "color": st["branding"]["color"]}}
         lay = await db.lb_layouts.find_one({"_id": d.get("layout_id")}) or {}
-        ids = [*lay.get("banner_ids", []), *lay.get("app_ids", []), lay.get("background_id")]
-        items = {i["_id"]: i for i in await db.lb_items.find({"_id": {"$in": [x for x in ids if x]}}).to_list(200)}
-        pick = lambda xs: [{"name": items[x]["name"], "image": img(items[x].get("file_id")), "link": items[x].get("link", "")} for x in xs if x in items]  # noqa: E731
+        ids = [*lay.get("banner_ids", []), *lay.get("app_ids", []), *lay.get("main_ids", []), lay.get("background_id")]
+        items = {i["_id"]: i for i in await db.lb_items.find({"_id": {"$in": [x for x in ids if x]}}).to_list(300)}
+        sub = [x for i in items.values() if i["kind"] == "drawer" for x in i.get("item_ids", [])]
+        if sub:
+            items.update({i["_id"]: i for i in await db.lb_items.find({"_id": {"$in": sub}}).to_list(300)})
+        released = set(lay.get("release_ids", []))
+
+        def one(i: dict) -> dict:
+            return {"id": i["_id"], "kind": i["kind"], "name": i["name"], "icon": img(i.get("file_id")), "package": i.get("package", ""),
+                    "version": i.get("version", ""), "apk": img(i.get("apk_file_id")), "link": i.get("link", ""), "uninstall_old": i.get("uninstall_old", False),
+                    "released": i["_id"] in released, "items": [one(items[x]) for x in i.get("item_ids", []) if x in items and items[x].get("active", True)] if i["kind"] == "drawer" else None}
+        pick = lambda xs: [one(items[x]) for x in xs if x in items and items[x].get("active", True)]  # noqa: E731
+        theme = await db.lb_themes.find_one({"_id": lay.get("theme_id")}) if lay.get("theme_id") else None
+        theme = theme or await db.lb_themes.find_one({"owner": owner, "default": True}) or {}
         bg = items.get(lay.get("background_id")) or {}
-        out["layout"] = {"name": lay.get("name"), "logo": img(lay.get("logo_file_id")), "background": img(bg.get("file_id")),
-                         "message": lay.get("message", ""), "banners": pick(lay.get("banner_ids", [])), "apps": pick(lay.get("app_ids", []))}
+        out["layout"] = {"name": lay.get("name"), "logo": img(lay.get("logo_file_id")) or out["brand"]["logo"], "background": img(bg.get("file_id")),
+                         "message": lay.get("message", ""), "logo_pos": lay.get("logo_pos", "left"), "icon_size": lay.get("icon_size", "md"),
+                         "clock_size": lay.get("clock_size", "md"), "banner_pos": lay.get("banner_pos", "top"),
+                         "banners": pick(lay.get("banner_ids", [])), "main": pick(lay.get("main_ids", [])), "apps": pick(lay.get("app_ids", [])),
+                         "theme": {k: theme.get(k, v) for k, v in ThemeIn(name="x").model_dump().items() if k not in ("name", "default")}}
+        if state != "active" and d.get("block_apps", True):
+            out["layout"]["main"] = [x for x in out["layout"]["main"] if x["released"]]
+            out["layout"]["apps"] = [x for x in out["layout"]["apps"] if x["released"]]
+        out["message"] = {"expired": "Sua ativação expirou. Faça o pagamento para liberar.", "blocked": "Dispositivo bloqueado. Fale com seu revendedor.",
+                          "inactive": "Dispositivo ainda não ativado. Fale com seu revendedor."}.get(state, "")
+        notes = [_out(n) for n in await db.lb_notifications.find({"$or": [{"target": "all", "owner": owner}, {"target": "device", "target_id": d["_id"]},
+                                                                        {"target": "layout", "target_id": d.get("layout_id") or "-"}]}).sort("at", -1).to_list(30)]
+        for n in notes:
+            n["file"] = img(n.get("file_id"))
+        if days_left is not None and 0 <= days_left <= 15:
+            notes.insert(0, {"id": "expiring", "subject": "Seu plano está perto de vencer", "text": f"Faltam {days_left} dia(s) para o vencimento.", "at": now_iso()})
+        out["notifications"] = notes
         return out
 
-    return r
+    @main.post("/{company}/device/{code}/unlock")
+    async def unlock(company: str, code: str, body: dict):
+        await _public(company)
+        d = await db.lb_devices.find_one({"code": _norm(code)}, {"password": 1, "pw_off_until": 1, "code": 1})
+        if not d:
+            raise HTTPException(404, "Dispositivo não registrado")
+        ok = (d.get("pw_off_until") or "") > now_iso() or str(body.get("password") or "") in {d.get("password") or "", default_password(d["code"])} - {""}
+        return {"ok": ok}
+
+    async def _pay_provider(owner: str) -> tuple[str, dict]:
+        b = (await owner_settings(owner))["billing"]
+        if b["mp_on"] and b["mp_token"]:
+            return "mp", b
+        if b["asaas_on"] and b["asaas_key"]:
+            return "asaas", b
+        raise HTTPException(400, "Pagamento automático não configurado. Fale com seu revendedor.")
+
+    @main.post("/{company}/device/{code}/pay")
+    async def device_pay(company: str, code: str):
+        """QR Code Pix for the client's plan, charged on the seller's own Mercado Pago or Asaas."""
+        await _public(company)
+        d = await db.lb_devices.find_one({"code": _norm(code)})
+        plan = d and d.get("plan_id") and await db.lb_plans.find_one({"_id": d["plan_id"]})
+        if not plan or not plan["price_cents"]:
+            raise HTTPException(400, "Plano sem valor. Fale com seu revendedor.")
+        prov, b = await _pay_provider(d.get("owner", ROOT))
+        pid, amount = new_id(), round(plan["price_cents"] / 100, 2)
+        desc = f"{plan['name']} - TV {d['code']}"
+        if prov == "mp":
+            import saas
+            saas.MP_ACCOUNT.set({"token": b["mp_token"], "secret": ""})
+            p = await saas.mp_request("POST", "/v1/payments", idem=pid, json={"transaction_amount": amount, "payment_method_id": "pix", "description": desc,
+                                                                            "payer": {"email": f"tv-{d['code'].lower()}@pulsezoom.online"}, "external_reference": f"lbd:{pid}"})
+            tx = (p.get("point_of_interaction") or {}).get("transaction_data") or {}
+            ext, qr, qr64 = str(p["id"]), tx.get("qr_code"), tx.get("qr_code_base64")
+        else:
+            h = {"access_token": b["asaas_key"], "Content-Type": "application/json"}
+            api_url = "https://api-sandbox.asaas.com/v3" if b["asaas_key"].startswith("$aact_hmlg") else "https://api.asaas.com/v3"
+            async with httpx.AsyncClient(timeout=20) as c:
+                cus = await c.post(f"{api_url}/customers", headers=h, json={"name": d.get("name") or d["code"], "cpfCnpj": "".join(x for x in d.get("cpf", "") if x.isdigit()) or None})
+                if cus.is_error:
+                    raise HTTPException(400, "O Asaas recusou o cliente (confira o CPF no cadastro do dispositivo)")
+                pay = await c.post(f"{api_url}/payments", headers=h, json={"customer": cus.json()["id"], "billingType": "PIX", "value": amount,
+                                                                          "dueDate": _today(), "description": desc, "externalReference": f"lbd:{pid}"})
+                if pay.is_error:
+                    raise HTTPException(400, "O Asaas recusou a cobrança")
+                qrr = (await c.get(f"{api_url}/payments/{pay.json()['id']}/pixQrCode", headers=h)).json()
+            ext, qr, qr64 = pay.json()["id"], qrr.get("payload"), qrr.get("encodedImage")
+        await db.lb_payments.insert_one({"_id": pid, "device_id": d["_id"], "owner": d.get("owner", ROOT), "provider": prov, "ext_id": ext,
+                                         "amount": plan["price_cents"], "plan_id": plan["_id"], "status": "pending", "created_at": now_iso()})
+        return {"payment_id": pid, "qr_code": qr, "qr_base64": qr64, "amount_cents": plan["price_cents"], "provider": prov}
+
+    @main.get("/{company}/device/{code}/pay/{pid}")
+    async def device_pay_status(company: str, code: str, pid: str):
+        """Called by RECARREGAR: when the provider says paid, the due date moves forward once."""
+        await _public(company)
+        p = await db.lb_payments.find_one({"_id": pid})
+        d = p and await db.lb_devices.find_one({"_id": p["device_id"], "code": _norm(code)})
+        if not d:
+            raise HTTPException(404, "Pagamento não encontrado")
+        if p["status"] == "pending":
+            _prov, b = await _pay_provider(p["owner"])
+            paid = False
+            if p["provider"] == "mp":
+                import saas
+                saas.MP_ACCOUNT.set({"token": b["mp_token"], "secret": ""})
+                paid = (await saas.mp_request("GET", f"/v1/payments/{p['ext_id']}")).get("status") == "approved"
+            else:
+                api_url = "https://api-sandbox.asaas.com/v3" if b["asaas_key"].startswith("$aact_hmlg") else "https://api.asaas.com/v3"
+                async with httpx.AsyncClient(timeout=20) as c:
+                    paid = (await c.get(f"{api_url}/payments/{p['ext_id']}", headers={"access_token": b["asaas_key"]})).json().get("status") in ("RECEIVED", "CONFIRMED")
+            if paid and (await db.lb_payments.update_one({"_id": pid, "status": "pending"}, {"$set": {"status": "paid", "paid_at": now_iso()}})).modified_count:
+                plan = await db.lb_plans.find_one({"_id": p["plan_id"]}) or {"days": 30}
+                exp = await extend_paid(d, plan)
+                who = {"id": p["owner"], "name": "Pagamento automático"}
+                await _log(who, "Pagamento", f"{d['code']} pagou R$ {p['amount'] / 100:.2f} ({'Mercado Pago' if p['provider'] == 'mp' else 'Asaas'}) · vence {exp[8:10]}/{exp[5:7]}/{exp[:4]}".replace(".", ","),
+                           device=d["code"])
+                await db.lb_notifications.insert_one({"_id": new_id(), "subject": "Pagamento recebido", "text": f"Obrigado! Seu plano vale até {exp[8:10]}/{exp[5:7]}/{exp[:4]}.",
+                                                      "target": "device", "target_id": d["_id"], "owner": p["owner"], "by": "Sistema", "at": now_iso()})
+                if (await owner_settings(p["owner"]))["notices"]["paid"] and d.get("whatsapp"):
+                    asyncio.create_task(whatsapp(d["whatsapp"], d.get("name") or d["code"], f"✅ Pagamento recebido! Sua TV ({d['code']}) está liberada até {exp[8:10]}/{exp[5:7]}/{exp[:4]}."))
+                p["status"] = "paid"
+        return {"status": p["status"]}
+
+    @main.get("/{company}/download")
+    async def download_info(company: str):
+        await _public(company)
+        cfg = await admin_cfg()
+        a = secrets.randbelow(9) + 1, secrets.randbelow(9) + 1
+        tok = jwt.encode({"s": sum(a), "exp": int(time.time()) + 600}, await _secret(), algorithm="HS256")
+        return {"download": cfg["download"], "tutorials": cfg["tutorials"], "captcha": {"a": a[0], "b": a[1], "token": tok}}
+
+    @main.post("/{company}/default-password")
+    async def lookup_password(company: str, body: PwLookupIn, request: Request):
+        await _public(company)
+        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "")
+        hits = [t for t in attempts.get("pw" + ip, []) if t > time.time() - 600]
+        if len(hits) >= 5:
+            raise HTTPException(429, "Muitas consultas. Aguarde 10 minutos.")
+        attempts["pw" + ip] = hits + [time.time()]
+        try:
+            c = jwt.decode(body.token, await _secret(), algorithms=["HS256"])
+        except jwt.PyJWTError:
+            raise HTTPException(400, "Conta expirada. Toque em Nova Soma.")
+        if body.a + body.b != c["s"] or body.answer != c["s"]:
+            raise HTTPException(400, "Resultado da soma incorreto")
+        if not _norm(body.prefix) or len(_norm(body.prefix)) != 3:
+            raise HTTPException(400, "Digite os 3 primeiros caracteres do ID")
+        return {"password": default_password(body.prefix)}
+
+    return main, res
+
+
+async def charge_reminders_loop() -> None:
+    """Daily: WhatsApp to clients whose TV plan ends tomorrow (when the seller left the notice on)."""
+    while True:
+        await asyncio.sleep(3600)
+        if datetime.now(timezone.utc).hour != 12:  # 9h in Brasília
+            continue
+        try:
+            cids = {d.get("company_id") or "company_1" async for d in raw_db.lb_devices.find({}, {"company_id": 1})}
+            for cid in cids:
+                CURRENT_COMPANY.set(cid)
+                tomorrow = _plus(_today(), 1)
+                async for d in db.lb_devices.find({"expires_at": tomorrow, "whatsapp": {"$ne": ""}, "reminded": {"$ne": tomorrow}}):
+                    st = await owner_settings(d.get("owner", ROOT))
+                    if not st["notices"]["charge24"]:
+                        continue
+                    await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"reminded": tomorrow}})
+                    await whatsapp(d["whatsapp"], d.get("name") or d["code"], f"📺 Olá! O plano da sua TV ({d['code']}) vence amanhã. "
+                                   f"Pague pelo QR Code na própria TV ou fale com {st['profile']['store'] or 'seu revendedor'}" + (f" (Pix: {st['profile']['pix']})" if st['profile']['pix'] else "") + ".")
+        except Exception:
+            log.exception("launcher reminders")

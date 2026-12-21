@@ -634,7 +634,8 @@ api.include_router(push.router(approved_user))
 import panels  # noqa: E402
 api.include_router(panels.router(approved_user))
 import launcher  # noqa: E402
-api.include_router(launcher.router(approved_user))
+for _lr in launcher.router(approved_user):
+    api.include_router(_lr)
 
 
 @api.post("/company/logo")
@@ -2525,6 +2526,7 @@ async def startup():
     await system.record_version()
     asyncio.create_task(system.checkin_loop())
     await edition.load()
+    asyncio.create_task(launcher.charge_reminders_loop())
     await saas.load_platform_mp()
     asyncio.create_task(stale_installs_loop())  # does nothing until this server sells installs (hosted or full edition)
     if local_mode():

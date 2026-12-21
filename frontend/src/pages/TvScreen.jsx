@@ -1,0 +1,236 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
+import axios from "axios";
+import { QRCodeSVG } from "qrcode.react";
+import { Wifi, Settings, Bell, Grid3x3, Trash2, RefreshCw, X, Folder } from "lucide-react";
+import { API } from "@/lib/api";
+
+const bridge = () => window.PulseBox; // set by the Android app; absent in a normal browser
+const brl = (c) => ((c || 0) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const fmt = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "—");
+const SZ = { sm: "w-28 h-28", md: "w-36 h-36", lg: "w-44 h-44" };
+const MAIN = { sm: "w-56 h-32", md: "w-72 h-40", lg: "w-80 h-48" };
+const CLOCK = { sm: "text-2xl", md: "text-4xl", lg: "text-6xl" };
+
+// Remote-control navigation: arrows move to the nearest focusable in that direction, OK clicks, Back closes.
+function useSpatialNav(onBack) {
+  useEffect(() => {
+    const h = (e) => {
+      const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+      if (e.key === "Escape" || e.key === "Backspace" || e.keyCode === 4) { if (document.activeElement?.tagName !== "INPUT" || e.key === "Escape") { onBack?.(); } return; }
+      if (!dir) return;
+      if (document.activeElement?.tagName === "INPUT" && dir[1] === 0) return;
+      const els = [...document.querySelectorAll("[data-tv]")].filter((el) => el.offsetParent);
+      const cur = document.activeElement?.hasAttribute("data-tv") ? document.activeElement : null;
+      if (!cur) { els[0]?.focus(); e.preventDefault(); return; }
+      const a = cur.getBoundingClientRect(); const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+      let best = null, bd = Infinity;
+      for (const el of els) {
+        if (el === cur) continue;
+        const b = el.getBoundingClientRect(); const dx = b.left + b.width / 2 - ax, dy = b.top + b.height / 2 - ay;
+        if (dx * dir[0] + dy * dir[1] <= 4) continue;
+        const d = Math.abs(dir[0] ? dx : dy) + 2.5 * Math.abs(dir[0] ? dy : dx);
+        if (d < bd) { bd = d; best = el; }
+      }
+      if (best) { best.focus(); best.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onBack]);
+}
+
+const Tile = ({ children, onClick, className = "", sel, testId, autoFocus }) => (
+  <button data-tv data-testid={testId} autoFocus={autoFocus} onClick={onClick} style={{ "--sel": sel }}
+    className={`rounded-2xl outline-none transition-transform duration-150 focus:scale-105 focus:ring-4 focus:ring-[var(--sel)] ${className}`}>{children}</button>
+);
+
+function Clock({ size, allow }) {
+  const [now, setNow] = useState(new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 15000); return () => clearInterval(t); }, []);
+  const body = <><p className={`${CLOCK[size]} font-bold tabular-nums`}>{now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p>
+    <p className="text-sm opacity-70 capitalize">{now.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" })}</p></>;
+  return allow ? <button data-tv data-testid="tv-clock" onClick={() => bridge()?.openDateSettings?.()} className="text-right outline-none focus:ring-4 rounded-lg px-2">{body}</button> : <div data-testid="tv-clock" className="text-right">{body}</div>;
+}
+
+function launch(app, setMsg) {
+  const b = bridge();
+  if (b) {
+    if (app.package && b.isInstalled?.(app.package) && !(app.apk && b.needsUpdate?.(app.package, app.version || ""))) return b.openApp(app.package);
+    if (app.apk || app.link) return b.installApk(app.apk || app.link, app.package || "", !!app.uninstall_old);
+    if (app.package) return b.openApp(app.package);
+  }
+  if (app.kind === "link" || app.link) return window.open(app.link || app.apk, "_blank");
+  setMsg(`"${app.name}" abre no aplicativo da TV Box.`);
+}
+
+function PayBox({ cfg, company, onPaid }) {
+  const [pay, setPay] = useState(null);
+  const [state, setState] = useState("");
+  const gen = async () => {
+    setState("Gerando…");
+    try { setPay((await axios.post(`${API}/launcher/${company}/device/${cfg.code}/pay`)).data); setState(""); } catch (e) { setState(e.response?.data?.detail || "Não foi possível gerar o pagamento"); }
+  };
+  const check = async () => {
+    if (!pay) return onPaid();
+    setState("Conferindo…");
+    const r = await axios.get(`${API}/launcher/${company}/device/${cfg.code}/pay/${pay.payment_id}`).catch(() => null);
+    if (r?.data.status === "paid") { setState("Pagamento confirmado!"); onPaid(); } else setState("Pagamento ainda não confirmado. Tente de novo em alguns segundos.");
+  };
+  return (
+    <div data-testid="tv-pay" className="flex flex-col items-center gap-3">
+      {pay ? (pay.qr_base64 ? <img alt="QR Code Pix" src={`data:image/png;base64,${pay.qr_base64}`} className="w-56 h-56 bg-white p-2 rounded-xl" />
+        : <div className="bg-white p-3 rounded-xl"><QRCodeSVG value={pay.qr_code || ""} size={208} /></div>)
+        : cfg.can_pay && <Tile testId="tv-pay-generate" autoFocus sel="#10B981" onClick={gen} className="px-8 py-4 bg-emerald-500 text-emerald-950 font-bold text-xl">Pagar {cfg.plan && brl(cfg.plan.price_cents)} com Pix</Tile>}
+      <Tile testId="tv-reload" sel="#38BDF8" onClick={check} className="px-10 py-4 bg-sky-500 text-sky-950 font-extrabold text-2xl inline-flex items-center gap-2"><RefreshCw className="h-6 w-6" /> RECARREGAR</Tile>
+      {state && <p data-testid="tv-pay-state" className="text-lg opacity-80">{state}</p>}
+    </div>
+  );
+}
+
+function Info({ cfg, company, title, onPaid, onClose }) {
+  const hour = new Date().getHours();
+  const hi = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+  return (
+    <div data-testid={`tv-screen-${cfg.status}`} className="fixed inset-0 z-30 bg-[#05070B]/95 flex items-center justify-center p-10">
+      <div className="max-w-4xl w-full grid md:grid-cols-2 gap-10 items-center">
+        <div className="space-y-3 text-xl">
+          <p className="text-4xl font-extrabold">{hi}{cfg.name ? `, ${cfg.name.split(" ")[0]}` : ""}!</p>
+          <p className="text-2xl text-amber-300 font-semibold">{title}</p>
+          <p>Dispositivo: <b data-testid="tv-code" className="tracking-widest">{cfg.code}</b></p>
+          <p>Validade: <b>{fmt(cfg.expires_at)}</b></p>
+          {cfg.plan && <p>Plano: <b>{cfg.plan.name}</b> · {brl(cfg.plan.price_cents)}</p>}
+          {cfg.seller?.name && <p>Revendedor: <b>{cfg.seller.name}</b></p>}
+          {cfg.seller?.phone && <p>WhatsApp: <b>{cfg.seller.phone}</b></p>}
+          {cfg.seller?.pix && <p>Pix: <b>{cfg.seller.pix}</b></p>}
+          {cfg.seller?.hours && <p className="text-base opacity-70">Atendimento: {cfg.seller.hours}</p>}
+        </div>
+        <div className="flex flex-col items-center gap-4">
+          <PayBox cfg={cfg} company={company} onPaid={onPaid} />
+          {onClose && <Tile testId="tv-info-close" sel="#94A3B8" onClick={onClose} className="px-6 py-3 bg-white/10 text-lg">Voltar</Tile>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function TvScreen() {
+  const { company } = useParams();
+  const qs = new URLSearchParams(window.location.search);
+  const [code, setCode] = useState(() => bridge()?.getDeviceId?.() || qs.get("code") || localStorage.getItem("pz_tv_code") || "");
+  const [typed, setTyped] = useState("");
+  const [cfg, setCfg] = useState(null);
+  const [overlay, setOverlay] = useState(null);
+  const [msg, setMsg] = useState("");
+  const [bi, setBi] = useState(0);
+  const lastReload = useRef(null);
+  const load = useCallback(async () => {
+    if (!code) return;
+    const r = await axios.get(`${API}/launcher/${company}/device/${code}`).catch(() => null);
+    if (!r) return;
+    if (lastReload.current && r.data.reload_at && r.data.reload_at !== lastReload.current) { bridge()?.clearCache?.(); window.location.reload(); return; }
+    lastReload.current = r.data.reload_at; setCfg(r.data);
+  }, [code, company]);
+  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { const t = setInterval(() => setBi((x) => x + 1), 8000); return () => clearInterval(t); }, []);
+  useEffect(() => { window.__pzToast = setMsg; }, []);
+  useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
+  useSpatialNav(useCallback(() => setOverlay(null), []));
+
+  if (!code) return (
+    <div className="h-screen bg-[#05070B] text-white grid place-items-center">
+      <form onSubmit={(e) => { e.preventDefault(); localStorage.setItem("pz_tv_code", typed); setCode(typed); }} className="space-y-4 text-center">
+        <p className="text-3xl font-bold">Digite o ID do dispositivo</p>
+        <input data-tv data-testid="tv-code-input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase())} className="h-14 w-80 rounded-xl bg-white/10 px-4 text-2xl text-center outline-none focus:ring-4 ring-emerald-400" />
+        <div><button data-tv data-testid="tv-code-submit" className="h-12 px-8 rounded-xl bg-emerald-500 text-emerald-950 font-bold text-xl focus:ring-4 ring-white outline-none">Entrar</button></div>
+      </form>
+    </div>
+  );
+  if (!cfg) return <div className="h-screen bg-[#05070B] text-white grid place-items-center text-2xl">Carregando…</div>;
+  if (cfg.status === "unknown") return (
+    <div data-testid="tv-screen-unknown" className="h-screen bg-[#05070B] text-white grid place-items-center text-center p-10">
+      <div className="space-y-5"><p className="text-4xl font-extrabold">Dispositivo não registrado</p>
+        <div className="bg-white p-4 rounded-2xl inline-block"><QRCodeSVG value={cfg.code} size={200} /></div>
+        <p className="text-5xl font-black tracking-[0.3em]" data-testid="tv-code">{cfg.code}</p>
+        <p className="text-xl opacity-80">Informe este código ao seu revendedor para registrar a TV Box.</p>
+        <Tile testId="tv-retry" autoFocus sel="#10B981" onClick={load} className="px-8 py-3 bg-white/10 text-xl">Tentar de novo</Tile></div>
+    </div>
+  );
+  const L = cfg.layout || {}; const T = L.theme || {}; const sel = T.select || "#10B981";
+  const cardBg = (alpha) => `${T.card || "#1F2937"}${Math.round(((alpha ?? T.opacity ?? 80) / 100) * 255).toString(16).padStart(2, "0")}`;
+  const guard = async (what, fn) => {
+    if (cfg.passwords_off || (what === "wifi" && !cfg.wifi_lock)) return fn();
+    const pw = window.prompt("Senha:");
+    if (!pw) return;
+    const r = await axios.post(`${API}/launcher/${company}/device/${cfg.code}/unlock`, { password: pw }).catch(() => null);
+    r?.data.ok ? fn() : setMsg("Senha incorreta");
+  };
+  const open = (a) => (a.kind === "drawer" ? setOverlay({ drawer: a }) : launch(a, setMsg));
+  const banner = L.banners?.length ? L.banners[bi % L.banners.length] : null;
+  const Banner = banner && L.banner_pos !== "hidden" && (
+    <Tile testId="tv-banner" sel={sel} onClick={() => banner.link && launch({ ...banner, kind: "link" }, setMsg)} className="w-full h-56 overflow-hidden"><img src={banner.icon} alt={banner.name} className="w-full h-full object-cover rounded-2xl" /></Tile>);
+  const icon = (a, big, i) => (
+    <Tile key={a.id} testId={`tv-app-${a.name}`} sel={sel} autoFocus={big && i === 0} onClick={() => open(a)}
+      className={`relative isolate ${big ? MAIN[L.icon_size || "md"] : SZ[T.card_size || L.icon_size || "md"]} flex flex-col items-center justify-center gap-2 p-3`}>
+      <div style={{ background: cardBg() }} className="absolute inset-0 rounded-2xl -z-10" />
+      {a.icon ? <img src={a.icon} alt="" className={`${big ? "h-20" : "h-14"} object-contain`} /> : a.kind === "drawer" ? <Folder className="h-12 w-12" style={{ color: T.icon }} /> : <div className="h-14 w-14 rounded-xl bg-white/10" />}
+      <span className={`${big ? "text-xl" : "text-sm"} font-semibold truncate max-w-full`} style={{ color: T.text }}>{a.name}</span>
+    </Tile>);
+  const expiredTitle = cfg.status === "expired" ? "Sua ativação expirou" : cfg.status === "blocked" ? "Dispositivo bloqueado" : cfg.status === "inactive" ? "Dispositivo ainda não ativado" : "";
+  return (
+    <div data-testid="tv-home" className="h-screen overflow-hidden text-white bg-[#05070B] bg-cover bg-center" style={{ backgroundImage: L.background ? `url(${L.background})` : undefined, color: T.text }}>
+      <div className="h-full overflow-y-auto bg-black/30 px-12 py-8 space-y-6">
+        <header className={`flex items-center gap-6 ${L.logo_pos === "center" ? "justify-center" : ""}`}>
+          {L.logo_pos !== "right" && L.logo && <img src={L.logo} alt="logo" className="h-16 object-contain" />}
+          <div className="flex-1" />
+          {L.logo_pos === "right" && L.logo && <img src={L.logo} alt="logo" className="h-16 object-contain" />}
+          <Clock size={L.clock_size || "md"} allow={cfg.allow_datetime} />
+          {[["wifi", Wifi, () => guard("wifi", () => bridge()?.openWifi?.() ?? setMsg("Wi-Fi abre no app da TV"))],
+            ["settings", Settings, () => guard("settings", () => bridge()?.openSettings?.() ?? setMsg("Configurações abrem no app da TV"))],
+            ["bell", Bell, () => setOverlay({ notes: true })]].map(([k, Icon, fn]) => (
+            <Tile key={k} testId={`tv-icon-${k}`} sel={sel} onClick={fn} className="relative p-3 bg-white/10"><Icon className="h-7 w-7" style={{ color: T.icon }} />
+              {k === "bell" && cfg.notifications?.length > 0 && <span className="absolute -top-1 -right-1 h-5 min-w-5 px-1 rounded-full bg-rose-500 text-xs grid place-items-center">{cfg.notifications.length}</span>}</Tile>))}
+        </header>
+        {cfg.status === "active" && cfg.days_left !== null && cfg.days_left <= 3 && (
+          <button data-tv data-testid="tv-warning" onClick={() => setOverlay({ license: true })}
+            className={`w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white ${cfg.days_left === 0 ? "bg-rose-600 animate-pulse" : "bg-amber-500 text-amber-950"}`}>
+            {cfg.days_left === 0 ? "URGENTE: seu plano vence hoje! Toque para pagar." : `Seu plano vence em ${cfg.days_left} dia(s). Toque para renovar.`}</button>)}
+        {L.message && <p className="text-lg opacity-90">{L.message}</p>}
+        {L.banner_pos === "top" && Banner}
+        <div className="flex flex-wrap gap-6">{(L.main || []).map((a, i) => icon(a, true, i))}</div>
+        {L.banner_pos === "middle" && Banner}
+        <div className="flex flex-wrap gap-5">{(L.apps || []).map((a) => icon(a, false))}
+          {bridge() && <Tile testId="tv-all-apps" sel={sel} onClick={() => setOverlay({ all: JSON.parse(bridge().listApps?.() || "[]") })} className={`${SZ.md} flex flex-col items-center justify-center gap-2 bg-white/10`}><Grid3x3 className="h-12 w-12" /><span>Todos os apps</span></Tile>}
+          {bridge() && <Tile testId="tv-clear-memory" sel={sel} onClick={() => { bridge().clearMemory?.(); setMsg("Memória limpa"); }} className={`${SZ.md} flex flex-col items-center justify-center gap-2 bg-white/10`}><Trash2 className="h-12 w-12" /><span>Limpar memória</span></Tile>}
+          {cfg.status === "active" && <Tile testId="tv-license" sel={sel} onClick={() => setOverlay({ license: true })} className={`${SZ.md} flex flex-col items-center justify-center gap-2 bg-white/10`}><RefreshCw className="h-12 w-12" /><span>Minha assinatura</span></Tile>}
+        </div>
+        {L.banner_pos === "bottom" && Banner}
+      </div>
+      {cfg.status !== "active" && !overlay && <Info cfg={cfg} company={company} title={cfg.message || expiredTitle} onPaid={load} />}
+      {overlay?.license && <Info cfg={cfg} company={company} title={`Licença ativa até ${fmt(cfg.expires_at)}`} onPaid={() => { setOverlay(null); load(); }} onClose={() => setOverlay(null)} />}
+      {overlay?.drawer && (
+        <div data-testid="tv-drawer" className="fixed inset-0 z-30 bg-black/80 p-16"><p className="text-3xl font-bold mb-6">{overlay.drawer.name}</p>
+          <div className="flex flex-wrap gap-5">{(overlay.drawer.items || []).map((a, i) => icon(a, false, i))}
+            <Tile testId="tv-drawer-close" sel={sel} onClick={() => setOverlay(null)} className={`${SZ.md} grid place-items-center bg-white/10`}><X className="h-10 w-10" /></Tile></div></div>)}
+      {overlay?.notes && (
+        <div data-testid="tv-notifications" className="fixed inset-0 z-30 bg-black/85 p-16 overflow-y-auto space-y-4"><p className="text-3xl font-bold">Notificações</p>
+          {(cfg.notifications || []).length === 0 && <p className="text-xl opacity-70">Nenhuma notificação.</p>}
+          {(cfg.notifications || []).map((n) => (
+            <div key={n.id} data-tv tabIndex={0} className="rounded-2xl bg-white/10 p-5 outline-none focus:ring-4 ring-white max-w-3xl">
+              <p className="text-sm opacity-60">{new Date(n.at).toLocaleString("pt-BR")}</p><p className="text-2xl font-semibold">{n.subject}</p><p className="text-lg opacity-90 whitespace-pre-wrap">{n.text}</p>
+              {n.file && n.media === "image" && <img src={n.file} alt="" className="mt-3 max-h-80 rounded-xl" />}
+              {n.file && n.media === "video" && <video src={n.file} controls autoPlay muted className="mt-3 max-h-80 rounded-xl" />}
+            </div>))}
+          <Tile testId="tv-notifications-close" autoFocus sel={sel} onClick={() => setOverlay(null)} className="px-8 py-3 bg-white/10 text-xl">Fechar</Tile></div>)}
+      {overlay?.all && (
+        <div data-testid="tv-all-apps-list" className="fixed inset-0 z-30 bg-black/90 p-12 overflow-y-auto"><p className="text-3xl font-bold mb-4">Todos os apps</p>
+          {overlay.all.map((a) => (
+            <div key={a.package} className="flex items-center gap-4 py-2 text-lg"><span className="flex-1">{a.name} <span className="opacity-50 text-sm">v{a.version} · {a.package}</span></span>
+              <Tile sel={sel} onClick={() => bridge().openApp(a.package)} className="px-4 py-2 bg-white/10">Abrir</Tile>
+              <Tile sel={sel} onClick={() => bridge().forceStop?.(a.package)} className="px-4 py-2 bg-white/10">Forçar parada</Tile>
+              <Tile sel={sel} onClick={() => bridge().uninstall?.(a.package)} className="px-4 py-2 bg-rose-500/30">Desinstalar</Tile></div>))}
+          <Tile sel={sel} autoFocus onClick={() => setOverlay(null)} className="mt-4 px-8 py-3 bg-white/10 text-xl">Fechar</Tile></div>)}
+      {msg && <div data-testid="tv-toast" className="fixed bottom-8 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-black/80 px-6 py-3 text-xl">{msg}</div>}
+    </div>
+  );
+}

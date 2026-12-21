@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Plus, Search, Pencil, MoreVertical, MessageCircle, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card, FormDialog, useLb, STATE, fmtD, errMsg, inputCls, btnMain, btnGhost } from "@/components/launcher/shared";
+
+const BASE = { block_apps: true, wifi_lock: false, allow_datetime: false, credit: "annual", notes: "", whatsapp: "", cpf: "", name: "" };
+
+function fields(layouts, plans, isNew) {
+  return [
+    { k: "code", label: "ID do dispositivo (aparece na TV)", hint: "Atenção: o ID não tem a letra O, só o número 0." },
+    { k: "name", label: "Nome do cliente" }, { k: "whatsapp", label: "WhatsApp" }, { k: "cpf", label: "CPF (necessário para cobrar pelo Asaas)" },
+    { k: "layout_id", label: "Layout", t: "select", opts: [["", "Sem layout"], ...layouts.map((l) => [l.id, l.name])] },
+    { k: "plan_id", label: "Plano", t: "select", opts: [["", "Sem plano"], ...plans.map((p) => [p.id, p.name])] },
+    ...(isNew ? [{ k: "credit", label: "Crédito usado", t: "select", opts: [["annual", "1 crédito ANUAL (1 ano)"], ["two_years", "1 crédito 2 ANOS"]] }] : [{ k: "expires_at", label: "Vencimento", t: "date" }]),
+    { k: "block_apps", label: "Bloquear os apps ao vencer", t: "switch" }, { k: "wifi_lock", label: "Bloquear o Wi-Fi com senha", t: "switch" },
+    { k: "allow_datetime", label: "Permitir abrir data e hora", t: "switch" }, { k: "notes", label: "Anotações", t: "textarea" },
+  ];
+}
+const STEPS = [{ title: "ID", keys: ["code"] }, { title: "Cliente", keys: ["name", "whatsapp", "cpf"] }, { title: "Layout", keys: ["layout_id", "plan_id"] },
+  { title: "Crédito", keys: ["credit", "expires_at", "block_apps", "wifi_lock", "allow_datetime", "notes"] }];
+
+function DeviceLogs({ d, onClose }) {
+  const { client } = useLb();
+  const [rows, setRows] = useState([]);
+  useEffect(() => { client.get(`/devices/${d.id}/logs`).then((r) => setRows(r.data)).catch(() => {}); }, [client, d.id]);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-testid="lb-device-logs" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-lg max-h-[80vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>Logs de {d.code}</DialogTitle></DialogHeader>
+        {rows.length === 0 ? <p className="text-xs text-slate-500">Sem registros.</p> : rows.map((r) => (
+          <p key={r.id} className="text-xs border-b border-white/[0.05] py-1.5"><span className="text-slate-500">{new Date(r.at).toLocaleString("pt-BR")} · {r.by}</span><br />{r.action}: {r.detail}</p>))}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function Devices({ layouts, plans, onChanged }) {
+  const { client } = useLb();
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [res, setRes] = useState({ items: [], total: 0, pages: 1 });
+  const [edit, setEdit] = useState(null);
+  const [logs, setLogs] = useState(null);
+  const [sel, setSel] = useState([]);
+  const load = useCallback(() => client.get("/devices", { params: { q, page } }).then((r) => setRes(r.data)).catch(() => {}), [client, q, page]);
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  const done = () => { load(); onChanged(); };
+  const act = async (d, action, extra = {}, msg = "Feito") => {
+    try { await client.post(`/devices/${d.id}/action`, { action, ...extra }); toast.success(msg); done(); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const renew = async (d) => {
+    if (!window.confirm(`Recarregar ${d.code}? Gasta 1 crédito ANUAL e soma 1 ano.`)) return;
+    try { const r = await client.post(`/devices/${d.id}/renew`, { credit: "annual" }); toast.success(`Renovado até ${fmtD(r.data.expires_at)}`); done(); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const bulk = async () => {
+    if (!window.confirm(`Renovar ${sel.length} dispositivo(s)? Gasta ${sel.length} crédito(s) ANUAL.`)) return;
+    try { const r = await client.post("/devices/renew-bulk", { ids: sel, credit: "annual" }); toast.success(`${r.data.renewed} renovado(s)`); if (r.data.errors.length) toast.error(r.data.errors[0]); setSel([]); done(); }
+    catch (e) { toast.error(errMsg(e)); }
+  };
+  const notify = async (d) => {
+    const subject = window.prompt("Assunto da notificação:");
+    if (subject) try { await client.post("/notifications", { subject, text: window.prompt("Texto:") || "", target: "device", target_id: d.id }); toast.success("Notificação enviada"); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const save = async (v) => {
+    const { id, state, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, ...body } = v;
+    if (edit.id) await client.put(`/devices/${edit.id}`, body); else await client.post("/devices", body);
+    toast.success(edit.id ? "Dispositivo salvo" : "Dispositivo cadastrado (1 crédito usado)"); done();
+  };
+  return (
+    <Card data-testid="lb-devices">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <h3 className="font-semibold mr-auto">Clientes e dispositivos <span className="text-xs text-slate-500">({res.total})</span></h3>
+        <div className="relative"><Search className="h-4 w-4 absolute left-2.5 top-2.5 text-slate-500" />
+          <input data-testid="lb-devices-search" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Buscar ID, nome ou WhatsApp" className={`${inputCls} pl-8 w-56`} /></div>
+        {sel.length > 0 && <button data-testid="lb-devices-bulk-renew" className={btnGhost} onClick={bulk}><RefreshCw className="h-4 w-4" /> Renovar {sel.length}</button>}
+        <button data-testid="lb-device-add" className={btnMain} onClick={() => setEdit({ ...BASE })}><Plus className="h-4 w-4" /> Cadastrar</button>
+      </div>
+      <div className="divide-y divide-white/[0.05]">
+        {res.items.length === 0 && <p className="text-xs text-slate-500 py-2">Nenhum dispositivo.</p>}
+        {res.items.map((d) => { const [label, cls] = STATE[d.warn ? "warn" : d.state] || STATE.inactive; return (
+          <div key={d.id} data-testid={`lb-device-${d.code}`} className="flex items-center gap-3 py-2">
+            <input type="checkbox" data-testid={`lb-device-select-${d.code}`} checked={sel.includes(d.id)} onChange={(e) => setSel(e.target.checked ? [...sel, d.id] : sel.filter((x) => x !== d.id))} />
+            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${d.state === "active" ? (d.warn ? "bg-orange-400" : "bg-emerald-400") : d.state === "inactive" ? "bg-slate-500" : "bg-rose-500"}`} />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium truncate">{d.code} {d.name && <span className="text-slate-400 font-normal">· {d.name}</span>}</p>
+              <p className="text-[11px] text-slate-500 truncate">vence {fmtD(d.expires_at)} · licença {fmtD(d.license_until)} · {d.owner_name}</p>
+            </div>
+            <span data-testid={`lb-device-state-${d.code}`} className={`text-[10px] rounded-full border px-2 py-0.5 ${cls}`}>{label}</span>
+            {d.whatsapp && <a data-testid={`lb-device-wa-${d.code}`} href={`https://wa.me/${d.whatsapp.replace(/\D/g, "").replace(/^(?!55)/, "55")}`} target="_blank" rel="noreferrer" className="p-1.5 text-emerald-300"><MessageCircle className="h-4 w-4" /></a>}
+            <button data-testid={`lb-device-edit-${d.code}`} onClick={() => setEdit(d)} className="p-1.5 text-slate-400 hover:text-slate-100"><Pencil className="h-4 w-4" /></button>
+            <DropdownMenu>
+              <DropdownMenuTrigger data-testid={`lb-device-menu-${d.code}`} className="p-1.5 text-slate-400"><MoreVertical className="h-4 w-4" /></DropdownMenuTrigger>
+              <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-200">
+                <DropdownMenuItem data-testid="lb-act-renew" onClick={() => renew(d)}>Recarregar (1 crédito anual)</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-reload" onClick={() => act(d, "reload", {}, "A TV recarrega a launcher")}>Recarregar a launcher</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-expiry" onClick={() => { const v = window.prompt("Novo vencimento (AAAA-MM-DD):", d.expires_at || ""); v && act(d, "expiry", { expires_at: v }, "Vencimento alterado"); }}>Alterar vencimento</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-block" onClick={() => act(d, d.state === "blocked" ? "unblock" : "block", {}, d.state === "blocked" ? "Desbloqueado" : "Bloqueado")}>{d.state === "blocked" ? "Desbloquear" : "Bloquear"}</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-pw-off" onClick={() => act(d, "passwords_off", {}, "Senhas desativadas por 15 minutos")}>Desativar senhas (15 min)</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-no-cache" onClick={() => act(d, "no_cache", {}, "Cache desativado por 15 minutos")}>Desabilitar cache temporário</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-swap" onClick={() => { const c = window.prompt("ID do novo dispositivo:"); c && act(d, "swap", { code: c }, "Ativação migrada para o novo ID"); }}>Trocar dispositivo</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-notify" onClick={() => notify(d)}>Enviar notificação</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-logs" onClick={() => setLogs(d)}>Ver logs</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-delete" className="text-rose-300" onClick={async () => { if (window.confirm(`Excluir ${d.code}?`)) try { await client.delete(`/devices/${d.id}`); toast.success("Excluído"); done(); } catch (e) { toast.error(errMsg(e)); } }}>Excluir</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>); })}
+      </div>
+      {res.pages > 1 && (
+        <div className="flex items-center justify-end gap-2 mt-3 text-xs text-slate-400">
+          <button data-testid="lb-devices-prev" disabled={page <= 1} onClick={() => setPage(page - 1)} className={btnGhost}><ChevronLeft className="h-4 w-4" /></button>
+          {page} / {res.pages}
+          <button data-testid="lb-devices-next" disabled={page >= res.pages} onClick={() => setPage(page + 1)} className={btnGhost}><ChevronRight className="h-4 w-4" /></button>
+        </div>
+      )}
+      {edit && <FormDialog open testId="lb-device-form" title={edit.id ? `Editar ${edit.code}` : "Cadastrar dispositivo"} fields={fields(layouts, plans, !edit.id)}
+        steps={edit.id ? undefined : STEPS} initial={edit} onClose={() => setEdit(null)} onSubmit={save} />}
+      {logs && <DeviceLogs d={logs} onClose={() => setLogs(null)} />}
+    </Card>
+  );
+}

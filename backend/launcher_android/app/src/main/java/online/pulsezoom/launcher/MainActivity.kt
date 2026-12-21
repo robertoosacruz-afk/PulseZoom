@@ -1,0 +1,62 @@
+package online.pulsezoom.launcher
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+
+// Tela inicial da TV Box: abre a tela da TV do painel (/tv/{empresa}) e expõe a ponte "PulseBox" para instalar e abrir apps.
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    lateinit var bridge: Bridge
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this)
+        bridge = Bridge(this, web)
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+        web.webViewClient = WebViewClient()
+        web.webChromeClient = WebChromeClient()
+        web.addJavascriptInterface(bridge, "PulseBox")
+        web.isFocusable = true
+        web.isFocusableInTouchMode = true
+        setContentView(web)
+        hideBars()
+        web.loadUrl("${BuildConfig.PANEL_URL}/tv/${BuildConfig.COMPANY}?code=${bridge.getDeviceId()}")
+        bridge.checkSelfUpdate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideBars()
+        web.evaluateJavascript("window.dispatchEvent(new Event('focus'))", null)
+    }
+
+    private fun hideBars() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    }
+
+    // Voltar fecha janelas da tela; como é a tela inicial, nunca sai do app.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            web.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))", null)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { /* tela inicial: não fecha */ }
+}

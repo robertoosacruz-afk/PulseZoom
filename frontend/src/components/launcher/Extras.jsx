@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { ChevronLeft, ChevronRight, Copy, Download, Loader2 } from "lucide-react";
+import { API } from "@/lib/api";
+import axios from "axios";
+import { Card, CrudSection, Field, useLb, errMsg, btnMain, btnGhost, inputCls } from "@/components/launcher/shared";
+
+export function Notifications({ data, onChanged }) {
+  const [rows, setRows] = useState([]);
+  const { client } = useLb();
+  const load = useCallback(() => client.get("/notifications").then((r) => setRows(r.data)).catch(() => {}), [client]);
+  useEffect(() => { load(); }, [load]);
+  return (
+    <CrudSection testId="lb-notifications" title="Notificações" path="/notifications" rows={rows} noEdit onChanged={() => { load(); onChanged(); }}
+      defaults={{ target: "all", media: "", text: "" }}
+      fields={[{ k: "subject", label: "Assunto" }, { k: "text", label: "Texto", t: "textarea" },
+        { k: "media", label: "Mídia", t: "select", opts: [["", "Sem mídia"], ["image", "Imagem"], ["video", "Vídeo MP4"]] },
+        { k: "file_id", label: "Arquivo", t: "media", when: (v) => v.media },
+        { k: "target", label: "Enviar para", t: "select", opts: [["all", "Todos os clientes"], ["layout", "Clientes de um layout"]] },
+        { k: "target_id", label: "Layout", t: "select", when: (v) => v.target === "layout", opts: [["", "Escolha"], ...data.layouts.map((l) => [l.id, l.name])] }]}
+      render={(n) => <><p className="text-sm font-medium truncate">{n.subject}</p><p className="text-[11px] text-slate-500">{new Date(n.at).toLocaleString("pt-BR")} · {({ all: "todos", layout: "layout", device: "um cliente" })[n.target]} · {n.by}</p></>} />
+  );
+}
+
+const LOG_TABS = [["", "Gerais (90 dias)"], ["credit_in", "Créditos recebidos (1 ano)"], ["credit_out", "Créditos enviados"], ["recharge", "Recargas"]];
+export function Logs() {
+  const { client } = useLb();
+  const [kind, setKind] = useState("");
+  const [by, setBy] = useState("");
+  const [plan, setPlan] = useState("");
+  const [page, setPage] = useState(1);
+  const [res, setRes] = useState({ items: [], pages: 1, total: 0 });
+  useEffect(() => { client.get("/logs", { params: { kind, by, plan, page } }).then((r) => setRes(r.data)).catch(() => {}); }, [client, kind, by, plan, page]);
+  return (
+    <Card data-testid="lb-logs">
+      <div className="flex flex-wrap gap-1.5 mb-3">{LOG_TABS.map(([k, l]) => (
+        <button key={k} data-testid={`lb-logs-tab-${k || "general"}`} onClick={() => { setKind(k); setPage(1); }}
+          className={`px-3 py-1 rounded-full text-xs border ${kind === k ? "border-emerald-500/50 text-emerald-200 bg-emerald-500/10" : "border-white/[0.08] text-slate-400"}`}>{l}</button>))}</div>
+      {kind === "credit_in" && <div className="flex gap-2 mb-3">
+        <select data-testid="lb-logs-plan" value={plan} onChange={(e) => setPlan(e.target.value)} className={`${inputCls} w-40`}><option value="">Todos os tipos</option><option value="annual">ANUAL</option><option value="two_years">2 ANOS</option></select>
+        <input data-testid="lb-logs-by" value={by} onChange={(e) => setBy(e.target.value)} placeholder="Responsável" className={`${inputCls} w-48`} /></div>}
+      <div className="divide-y divide-white/[0.05]">
+        {res.items.length === 0 && <p className="text-xs text-slate-500 py-2">Sem registros.</p>}
+        {res.items.map((l) => <p key={l.id} className="py-1.5 text-xs"><span className="text-slate-500">{new Date(l.at).toLocaleString("pt-BR")} · {l.by}</span> · <b className="text-slate-300">{l.action}</b> {l.detail}</p>)}
+      </div>
+      <div className="flex items-center justify-end gap-2 mt-3 text-xs text-slate-400">
+        <button data-testid="lb-logs-prev" disabled={page <= 1} onClick={() => setPage(page - 1)} className={btnGhost}><ChevronLeft className="h-4 w-4" /></button>
+        {page} / {res.pages} · {res.total} registro(s)
+        <button data-testid="lb-logs-next" disabled={page >= res.pages} onClick={() => setPage(page + 1)} className={btnGhost}><ChevronRight className="h-4 w-4" /></button>
+      </div>
+    </Card>
+  );
+}
+
+const SET_FIELDS = {
+  profile: ["Perfil da empresa (aparece nas telas de cobrança da TV)", [["store", "Nome da loja"], ["phone", "Telefone / WhatsApp"], ["pix", "Chave Pix"], ["hours", "Horário de atendimento"]]],
+  billing: ["Cobranças automáticas na TV", [["mp_on", "Mercado Pago ligado", "switch"], ["mp_token", "Access Token do Mercado Pago", "password"], ["asaas_on", "Asaas ligado", "switch"], ["asaas_key", "Chave de API do Asaas", "password"]]],
+  notices: ["Avisos no WhatsApp (pela conexão do Pulse Zoom)", [["charge24", "Cobrança 24 h antes do vencimento", "switch"], ["paid", "Pagamento recebido", "switch"], ["new_reseller", "Nova revenda", "switch"],
+    ["credits", "Alteração de créditos", "switch"], ["admin_phone", "Seu WhatsApp para avisos"]]],
+  branding: ["Branding", [["name", "Nome"], ["logo_file_id", "Logomarca", "image"], ["color", "Cor principal", "color"]]],
+};
+
+export function Settings({ me }) {
+  const { client } = useLb();
+  const [s, setS] = useState(null);
+  const [adm, setAdm] = useState(null);
+  useEffect(() => { client.get("/settings").then((r) => setS(r.data)); if (me.kind === "root" && me.is_admin) client.get("/admin").then((r) => setAdm(r.data)); }, [client, me]);
+  if (!s) return null;
+  const save = async () => { try { setS((await client.put("/settings", s)).data); toast.success("Configurações salvas"); } catch (e) { toast.error(errMsg(e)); } };
+  const saveAdm = async () => { try { setAdm((await client.put("/admin", adm)).data); toast.success("Administração salva"); } catch (e) { toast.error(errMsg(e)); } };
+  const setA = (sec, k, v) => setAdm((o) => ({ ...o, [sec]: k ? { ...o[sec], [k]: v } : v }));
+  return (
+    <div className="space-y-4">
+      {Object.entries(SET_FIELDS).map(([sec, [title, fs]]) => (
+        <Card key={sec} data-testid={`lb-settings-${sec}`} className="space-y-3">
+          <h3 className="font-semibold">{title}</h3>
+          {fs.map(([k, label, t]) => <Field key={k} f={{ k: `${sec}-${k}`, label, t }} v={s[sec][k]} set={(v) => setS((o) => ({ ...o, [sec]: { ...o[sec], [k]: v } }))} />)}
+        </Card>
+      ))}
+      <button data-testid="lb-settings-save" className={btnMain} onClick={save}>Salvar configurações</button>
+      {adm && (
+        <Card data-testid="lb-admin" className="space-y-3 border-amber-400/20">
+          <h3 className="font-semibold text-amber-200">Administração (só o dono)</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <Field f={{ k: "adm-layouts", label: "Limite de layouts por painel", t: "number" }} v={adm.limits.layouts} set={(v) => setA("limits", "layouts", v)} />
+            <Field f={{ k: "adm-apps", label: "Limite de apps por painel", t: "number" }} v={adm.limits.apps} set={(v) => setA("limits", "apps", v)} />
+            <Field f={{ k: "adm-price-annual", label: "Preço do crédito ANUAL (R$)", t: "money" }} v={adm.prices.annual} set={(v) => setA("prices", "annual", v)} />
+            <Field f={{ k: "adm-price-2y", label: "Preço do crédito 2 ANOS (R$)", t: "money" }} v={adm.prices.two_years} set={(v) => setA("prices", "two_years", v)} />
+            <Field f={{ k: "adm-credit-days", label: "Validade dos créditos (dias)", t: "number" }} v={adm.credit_days} set={(v) => setA("credit_days", null, v)} />
+            <Field f={{ k: "adm-buy", label: "Revendas compram créditos pelo Mercado Pago", t: "switch" }} v={adm.buy_enabled} set={(v) => setA("buy_enabled", null, v)} />
+          </div>
+          <Field f={{ k: "adm-dl-url", label: "Link para baixar a launcher (APK)" }} v={adm.download.url} set={(v) => setA("download", "url", v)} />
+          <Field f={{ k: "adm-dl-code", label: "Código do Downloader" }} v={adm.download.downloader_code} set={(v) => setA("download", "downloader_code", v)} />
+          <Field f={{ k: "adm-tutorials", label: "Vídeos tutoriais (um por linha: tema | título | link)", t: "textarea" }}
+            v={adm.tutorials.map((t) => `${t.topic} | ${t.title} | ${t.url}`).join("\n")}
+            set={(v) => setA("tutorials", null, v.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((p) => p[2]).map(([topic, title, url]) => ({ topic, title, url })))} />
+          <div className="flex flex-wrap gap-2">
+            <button data-testid="lb-admin-save" className={btnMain} onClick={saveAdm}>Salvar administração</button>
+            <button data-testid="lb-android-project" className={btnGhost} onClick={async () => {
+              const r = await client.get("/android-project", { responseType: "blob" });
+              const u = URL.createObjectURL(r.data); const el = document.createElement("a"); el.href = u; el.download = "PulseZoomLauncher-android.zip"; el.click(); URL.revokeObjectURL(u);
+            }}><Download className="h-4 w-4" /> Baixar projeto do APK (Android Studio)</button>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+const GUIDE = [
+  ["Instalar pelo Downloader", "Instale o app Downloader na TV Box, abra, digite o código do Downloader acima e confirme a instalação."],
+  ["Definir como launcher padrão", "Ao apertar o botão Home, escolha Pulse Zoom Launcher e marque Sempre. Em Android 13+: Configurações > Apps > Apps padrão > App de início."],
+  ["Android 13 ou mais novo", "Permita Instalar apps desconhecidos para a launcher em Configurações > Apps > Acesso especial."],
+  ["Aparelho com root", "A launcher pode ser instalada como app de sistema para não ser trocada; use um gerenciador root de sua confiança."],
+  ["Android TV sem root", "Use o Downloader e defina a launcher padrão pelo botão Home. Em algumas TVs é preciso desativar a launcher original via ADB."],
+  ["MXQ e modelos antigos", "Em Android 7 ou menor, ative Fontes desconhecidas em Segurança antes de instalar."],
+  ["Remapear o controle", "Use um app de remapear botões para que o botão Home do controle abra a launcher."],
+];
+
+export function DownloadGuide({ company }) {
+  const [info, setInfo] = useState(null);
+  const [prefix, setPrefix] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [pw, setPw] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const fresh = useCallback(() => axios.get(`${API}/launcher/${company}/download`).then((r) => { setInfo(r.data); setAnswer(""); }), [company]);
+  useEffect(() => { fresh(); }, [fresh]);
+  if (!info) return null;
+  const consult = async () => {
+    setBusy(true);
+    try { setPw((await axios.post(`${API}/launcher/${company}/default-password`, { prefix, ...info.captcha, answer: Number(answer) })).data.password); }
+    catch (e) { toast.error(errMsg(e)); fresh(); } finally { setBusy(false); }
+  };
+  const tvUrl = `${window.location.origin}/tv/${company}`;
+  const topics = [...new Set(info.tutorials.map((t) => t.topic || "Geral"))];
+  return (
+    <div className="space-y-4">
+      <Card data-testid="lb-download" className="space-y-2">
+        <h3 className="font-semibold">Baixar a launcher</h3>
+        {info.download.url ? <a data-testid="lb-download-btn" href={info.download.url} className={btnMain}><Download className="h-4 w-4" /> Baixar APK</a> : <p className="text-xs text-slate-500">O link do APK ainda não foi configurado.</p>}
+        {info.download.downloader_code && <p className="text-sm">Código Downloader: <b data-testid="lb-downloader-code" className="text-emerald-300">{info.download.downloader_code}</b></p>}
+        <div className="flex gap-2 items-center text-xs"><code className="flex-1 truncate rounded bg-black/30 px-2 py-1.5">{tvUrl}</code>
+          <button data-testid="lb-tv-url-copy" onClick={() => { navigator.clipboard.writeText(tvUrl); toast.success("Endereço copiado"); }} className="p-1.5 text-slate-400"><Copy className="h-4 w-4" /></button></div>
+        <p className="text-[11px] text-slate-500">Esse é o endereço da tela da TV (o app Android abre ele sozinho). Para testar no navegador, abra e digite um ID cadastrado.</p>
+      </Card>
+      <Card data-testid="lb-default-password" className="space-y-2">
+        <h3 className="font-semibold">Consultar a senha padrão</h3>
+        <p className="text-xs text-slate-400">Digite os 3 primeiros caracteres do ID do dispositivo e resolva a conta.</p>
+        <div className="flex flex-wrap gap-2 items-center">
+          <input data-testid="lb-pw-prefix" maxLength={3} value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} placeholder="ABC" className={`${inputCls} w-24`} />
+          <span className="text-sm">{info.captcha.a} + {info.captcha.b} =</span>
+          <input data-testid="lb-pw-answer" value={answer} onChange={(e) => setAnswer(e.target.value)} className={`${inputCls} w-20`} />
+          <button data-testid="lb-pw-new-sum" className={btnGhost} onClick={fresh}>Nova Soma</button>
+          <button data-testid="lb-pw-consult" disabled={busy || prefix.length !== 3 || !answer} className={btnMain} onClick={consult}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Consultar senha</button>
+        </div>
+        {pw && <p data-testid="lb-pw-result" className="text-lg">Senha padrão: <b className="text-emerald-300 tracking-widest">{pw}</b></p>}
+      </Card>
+      {info.tutorials.length > 0 && <Card data-testid="lb-tutorials" className="space-y-2"><h3 className="font-semibold">Vídeos tutoriais</h3>
+        {topics.map((tp) => <div key={tp}><p className="text-xs text-emerald-300 mt-2">{tp}</p>{info.tutorials.filter((t) => (t.topic || "Geral") === tp).map((t) => (
+          <a key={t.url} href={t.url} target="_blank" rel="noreferrer" className="block text-sm text-sky-300 hover:underline py-0.5">{t.title || t.url}</a>))}</div>)}</Card>}
+      <Card data-testid="lb-guide" className="space-y-2"><h3 className="font-semibold">Guia de instalação na TV Box</h3>
+        {GUIDE.map(([t, d]) => <details key={t} className="rounded-lg bg-white/[0.03] px-3 py-2"><summary className="text-sm cursor-pointer">{t}</summary><p className="text-xs text-slate-400 mt-1">{d}</p></details>)}</Card>
+    </div>
+  );
+}
