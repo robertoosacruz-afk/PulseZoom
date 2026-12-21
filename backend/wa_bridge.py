@@ -310,7 +310,7 @@ class WhatsAppBridge:
         now = asyncio.get_running_loop().time()
         if self.connected:
             try:
-                alive = self.client.is_connected
+                alive = await self.client.is_connected
             except Exception:
                 alive = False
             if alive:
@@ -423,7 +423,7 @@ class WhatsAppBridge:
             if not job:
                 return
             sent_id = None
-            if not self._client_alive():
+            if not await self._client_alive():
                 await db.wa_outbox.update_one({"_id": job["_id"], "status": "sending"}, {"$set": {"status": "queued"}})
                 self._mark_dead()
                 return
@@ -442,7 +442,7 @@ class WhatsAppBridge:
                     else:
                         sent_id = await self.send_text(job["jid"], job["text"], job)
             except Exception as e:
-                if "client is nil" in str(e) or not self._client_alive():
+                if "client is nil" in str(e) or not await self._client_alive():
                     log.warning("WhatsApp client is gone (%s); message kept in queue until it reconnects", e)
                     await db.wa_outbox.update_one({"_id": job["_id"], "status": "sending"}, {"$set": {"status": "queued"}})
                     self._mark_dead()
@@ -461,9 +461,9 @@ class WhatsAppBridge:
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": patch})
             await notify(job.get("conversation_id"), "delivery")
 
-    def _client_alive(self) -> bool:
+    async def _client_alive(self) -> bool:
         try:
-            return bool(self.client and self.client.is_connected)
+            return bool(self.client and await self.client.is_connected)
         except Exception:
             return False
 
