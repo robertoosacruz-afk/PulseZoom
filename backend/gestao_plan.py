@@ -79,6 +79,8 @@ async def sync_plan_charge(cid: str, allow_past: bool = True) -> None:
     if cur:
         fields["amount_cents"] += (cur.get("carried_cents") or 0) - (cur.get("discount_cents") or 0)  # carried month + one-off discount stay until the baixa
         await db.gestao_receivables.update_one({"_id": cur["_id"], "status": "open"}, {"$set": fields})
+        if c.get("discount_next") and not cur.get("discount_cents"):  # a saved referral credit is used on the open charge too
+            await _use_pending_discount(c, cur["_id"], fields["amount_cents"])
         return
     if not allow_past and p["due_date"] < today():
         return
@@ -107,11 +109,33 @@ async def set_discount(rid: str, base_cents: int, cents: int, note: str, by: str
 
 
 async def _use_pending_discount(c: dict, rid: str, base_cents: int) -> None:
-    """A discount saved for "the next monthly charge" is applied once to the new charge, then cleared."""
+    """A discount saved for "the next monthly charge" is applied once to the new charge, then cleared.
+    When it covers the whole charge, the charge gets its baixa automatically (paid with the referral credit)."""
     d = c.get("discount_next")
-    if d and d.get("cents") and d["cents"] < base_cents:
-        await set_discount(rid, base_cents, d["cents"], d.get("note") or "Desconto", d.get("by_name") or "")
-        await db.gestao_clients.update_one({"_id": c["_id"]}, {"$unset": {"discount_next": ""}})
+    if not (d and d.get("cents")):
+        return
+    if d["cents"] >= base_cents:
+        rest = d["cents"] - base_cents
+        await db.gestao_clients.update_one({"_id": c["_id"]}, {"$set": {"discount_next": {**d, "cents": rest}}} if rest else {"$unset": {"discount_next": ""}})
+        await pay_with_credit(rid, base_cents, d.get("note") or "Desconto")
+        return
+    await set_discount(rid, base_cents, d["cents"], d.get("note") or "Desconto", d.get("by_name") or "")
+    await db.gestao_clients.update_one({"_id": c["_id"]}, {"$unset": {"discount_next": ""}})
+
+
+async def pay_with_credit(rid: str, base_cents: int, note: str) -> None:
+    """Referral credit worth the whole monthly charge: automatic baixa, R$ 0,00 received (it does not enter the cash)."""
+    from gestao import fmt_val, log_history
+    res = await db.gestao_receivables.update_one({"_id": rid, "status": "open"}, {"$set": {
+        "amount_cents": 0, "discount_cents": base_cents, "discount_note": note, "discount_by_name": "Automático",
+        "status": "paid", "paid_date": today(), "paid_method": "indicacao", "paid_method_label": "Indicação",
+        "paid_at": now_iso(), "paid_by_name": "Automático"}})
+    if not res.modified_count:
+        return
+    rec = await db.gestao_receivables.find_one({"_id": rid})
+    await log_history(rec["client_id"], "Automático", "Baixa automática pela indicação", [{"field": f"Mensalidade {rec.get('number', '')}".strip(),
+        "old": f"vence {fmt_val('d', rec['due_date'])}", "new": f"paga {fmt_val('d', today())} · Indicação · desconto {fmt_val('amount_cents', base_cents)} ({note})"}])
+    await on_charge_paid(rec)
 
 
 async def _release(rec: dict) -> None:
@@ -183,7 +207,14 @@ async def credit_referrer(cid: str, on_signup: bool = False) -> None:
     note = f"Indicação de {c['name']}"
     ch = await db.gestao_receivables.find_one({"plan_client_id": r["_id"], "status": "open"})
     base = ch and ch["amount_cents"] + (ch.get("discount_cents") or 0)
-    if ch and not ch.get("discount_cents") and cfg["cents"] < base:
+    if ch and cfg["cents"] >= ch["amount_cents"]:  # covers what is left of this month: automatic baixa, the rest goes to the next one
+        rest = cfg["cents"] - ch["amount_cents"]
+        if rest:
+            pend = (r.get("discount_next") or {}).get("cents") or 0
+            await db.gestao_clients.update_one({"_id": r["_id"]}, {"$set": {"discount_next": {"cents": pend + rest, "note": note, "by_name": "Automático", "at": now_iso()}}})
+        await pay_with_credit(ch["_id"], base, " + ".join(x for x in (ch.get("discount_note"), note) if x))
+        where = "com baixa automática da mensalidade"
+    elif ch and not ch.get("discount_cents"):
         await set_discount(ch["_id"], base, cfg["cents"], note, "Automático")
         where = "nesta mensalidade"
     else:  # already discounted (or no open charge): it goes to the next one, adding up with any pending discount
