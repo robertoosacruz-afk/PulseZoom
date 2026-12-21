@@ -1,0 +1,20 @@
+{
+  "summary": "Quick frontend regression after the black-screen fix (missing photoUrl import in AppShell.jsx and Team.jsx). Signed in as admin and as member with Clerk tickets. Inbox/AppShell renders with sidebar and profile-avatar-btn. /equipe, /gestao, /configuracoes and /versoes all render, with no pageerror or console errors. The 'Meu perfil' dialog works: a PNG uploaded through profile-photo-input updates both the dialog and sidebar avatars (/api/users/photo/{id}, naturalWidth 320); profile-photo-remove-btn removes the photo, and the sidebar falls back to initials; signature-save-btn saves and closes the dialog. Member account: inbox, /equipe (cards only, no admin access panel) and the dialog all render. Black-screen bug confirmed fixed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Equipe (and other pages)", "issues": ["The red alert '6 clientes esperando há mais de 5 min' sits at the top centre and covers the page title 'Equipe de atendimento'. This is a cosmetic issue only."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": ["Optional: move the waiting-clients alert so it does not cover page headings"],
+  "critical_code_review_comments": ["photoUrl is now imported in AppShell.jsx (line 15), Team.jsx (line 2) and SignatureDialog.jsx. GProducts.jsx defines its own local photoUrl with different behaviour (it takes a file_id object). It does not conflict with the shared one, but the name is ambiguous; consider renaming it to productPhotoUrl."],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "100%"},
+  "seed_data_creation": "Ran /app/scripts/seed_test_session.py, which is idempotent and only creates tokens and tickets. The admin photo was uploaded and then removed, and the signature name was kept as 'QA'. At the end both test users have no photo.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Tickets are single-use; re-run seed_test_session.py for each browser session (output goes to /tmp/creds.txt, ticket order: admin, then member). Use wait_until='load' and wait for [data-testid=profile-avatar-btn]."
+}
