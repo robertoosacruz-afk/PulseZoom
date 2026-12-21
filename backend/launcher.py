@@ -4,6 +4,7 @@ Os mesmos endpoints servem o dono (/api/launcher, login do Pulse Zoom) e as reve
 cada revenda só vê os próprios dados e os das suas sub-revendas. A TV usa os endpoints públicos /api/launcher/{empresa}/..."""
 import asyncio
 import hashlib
+import re
 import logging
 import secrets
 import time
@@ -53,6 +54,11 @@ def default_password(code: str) -> str:
     """7 digits from the first 3 characters of the device ID (what the owner looks up)."""
     h = hashlib.sha256(f"pulsebox:{_norm(code)[:3]}".encode()).hexdigest()
     return str(int(h, 16))[-7:]
+
+
+def _ip(request) -> str:
+    xff = request.headers.get("x-forwarded-for") or ""
+    return xff.split(",")[0].strip() or (request.client.host if request.client else "")
 
 
 def _mask(v: str) -> str:
@@ -483,8 +489,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     async def list_devices(q: str = "", page: int = 1, a=Depends(A)):
         f = await _q(a)
         if q.strip():
-            rx = {"$regex": q.strip(), "$options": "i"}
-            f["$or"] = [{"code": {"$regex": _norm(q) or q.strip(), "$options": "i"}}, {"name": rx}, {"whatsapp": rx}]
+            rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+            f["$or"] = [{"code": {"$regex": re.escape(_norm(q) or q.strip()), "$options": "i"}}, {"name": rx}, {"whatsapp": rx}]
         total = await db.lb_devices.count_documents(f)
         docs = await db.lb_devices.find(f).sort("created_at", -1).skip(max(0, page - 1) * 20).limit(20).to_list(20)
         rnames = {x["_id"]: x["name"] async for x in db.lb_resellers.find({}, {"name": 1})}
@@ -495,6 +501,12 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
             items.append({**_out(d), "state": st, "warn": st == "active" and d["expires_at"] <= soon,
                           "owner_name": "Você" if d.get("owner", ROOT) == a["id"] else rnames.get(d.get("owner"), "Painel principal")})
         return {"items": items, "total": total, "page": page, "pages": max(1, -(-total // 20))}
+
+    async def _check_refs(body, a) -> None:
+        if body.layout_id:
+            await _own(db.lb_layouts, a, body.layout_id)
+        if body.plan_id:
+            await _own(db.lb_plans, a, body.plan_id)
 
     async def _check_code(code: str, did: str | None) -> str:
         c = _norm(code)
@@ -508,6 +520,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     async def add_device(body: NewDeviceIn, a=Depends(A)):
         """Cadastro gasta 1 crédito: a licença vale 1 ou 2 anos e o vencimento do cliente segue o plano."""
         code = await _check_code(body.code, None)
+        await _check_refs(body, a)
         await spend(a["id"], body.credit)
         plan = await db.lb_plans.find_one({"_id": body.plan_id}) if body.plan_id else None
         data = body.model_dump(exclude={"credit"})
@@ -515,17 +528,18 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
              "license_until": _plus(_today(), PLAN_DAYS[body.credit]),
              "expires_at": body.expires_at or _plus(_today(), plan["days"] if plan else PLAN_DAYS[body.credit])}
         await db.lb_devices.insert_one(d)
-        await _log(a, "Ativação", f"Cadastrou {code} {body.name} · 1 crédito {PLAN_LABEL[body.credit]}".strip(), kind="recharge", plan=body.credit, credits=-1, device=code)
+        await _log(a, "Ativação", f"Cadastrou {code} {body.name} · 1 crédito {PLAN_LABEL[body.credit]}".strip(), kind="recharge", plan=body.credit, credits=-1, device=code, device_id=d["_id"])
         return _out(d)
 
     @r.put("/devices/{did}")
     async def edit_device(did: str, body: DeviceIn, a=Depends(A)):
         old = await _own(db.lb_devices, a, did)
+        await _check_refs(body, a)
         data = {**body.model_dump(), "code": await _check_code(body.code, did), "reload_at": now_iso()}
         if not data.get("expires_at"):
             data["expires_at"] = old.get("expires_at")
         await db.lb_devices.update_one({"_id": did}, {"$set": data})
-        await _log(a, "Dispositivo", f"Editou {data['code']} {body.name}".strip(), device=data["code"])
+        await _log(a, "Dispositivo", f"Editou {data['code']} {body.name}".strip(), device=data["code"], device_id=did)
         return {"ok": True}
 
     @r.delete("/devices/{did}")
@@ -545,7 +559,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         lic = _plus(max(d.get("license_until") or _today(), _today()), days)
         exp = _plus(max(d.get("expires_at") or _today(), _today()), days)
         await db.lb_devices.update_one({"_id": did}, {"$set": {"license_until": lic, "expires_at": exp, "blocked": False, "keep_unlocked": False, "reload_at": now_iso()}})
-        await _log(a, "Recarga", f"{d['code']} até {exp[8:10]}/{exp[5:7]}/{exp[:4]} · 1 crédito {PLAN_LABEL[plan]}", kind="recharge", plan=plan, credits=-1, device=d["code"])
+        await _log(a, "Recarga", f"{d['code']} até {exp[8:10]}/{exp[5:7]}/{exp[:4]} · 1 crédito {PLAN_LABEL[plan]}", kind="recharge", plan=plan, credits=-1, device=d["code"], device_id=did)
         return {"ok": True, "expires_at": exp}
 
     @r.post("/devices/renew-bulk")
@@ -570,7 +584,10 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
                    "passwords_off": {"pw_off_until": soon, "reload_at": now_iso()}, "no_cache": {"no_cache_until": soon, "reload_at": now_iso()}}
         if act == "expiry":
             exp = str(body.get("expires_at") or "")[:10]
-            date.fromisoformat(exp)
+            try:
+                date.fromisoformat(exp)
+            except ValueError:
+                raise HTTPException(400, "Data inválida")
             patch = {"expires_at": exp, "reload_at": now_iso()}
         elif act == "swap":
             patch = {"code": await _check_code(str(body.get("code") or ""), did), "reload_at": now_iso()}
@@ -581,13 +598,13 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         await db.lb_devices.update_one({"_id": did}, {"$set": patch})
         labels = {"block": "Bloqueou", "unblock": "Desbloqueou", "reload": "Recarregou a launcher de", "passwords_off": "Desativou as senhas (15 min) de",
                   "no_cache": "Desativou o cache de", "expiry": f"Alterou o vencimento para {patch.get('expires_at', '')} de", "swap": f"Trocou para o ID {patch.get('code', '')} o"}
-        await _log(a, "Dispositivo", f"{labels[act]} {d['code']}", device=d["code"])
+        await _log(a, "Dispositivo", f"{labels[act]} {d['code']}", device=d["code"], device_id=did)
         return {"ok": True}
 
     @r.get("/devices/{did}/logs")
     async def device_logs(did: str, a=Depends(A)):
         d = await _own(db.lb_devices, a, did)
-        return [_out(x) for x in await db.lb_logs.find({"device": d["code"]}).sort("at", -1).to_list(100)]
+        return [_out(x) for x in await db.lb_logs.find({"$or": [{"device_id": did}, {"device": d["code"]}]}).sort("at", -1).to_list(100)]
 
     # resellers
     @r.get("/resellers")
@@ -603,9 +620,20 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     async def add_reseller(body: ResellerIn, a=Depends(A)):
         if await db.lb_resellers.find_one({"username": body.username.lower()}, {"_id": 1}):
             raise HTTPException(400, "Esse login já existe")
+        bal = await balance(a["id"])
         for plan in ("annual", "two_years"):
-            if getattr(body, plan):
-                await spend(a["id"], plan, getattr(body, plan))
+            if getattr(body, plan) > bal[plan]:
+                raise HTTPException(400, f"Sem créditos {PLAN_LABEL[plan]} suficientes")
+        spent = []
+        try:
+            for plan in ("annual", "two_years"):
+                if getattr(body, plan):
+                    await spend(a["id"], plan, getattr(body, plan))
+                    spent.append(plan)
+        except HTTPException:
+            for plan in spent:  # give back what was taken before the failure
+                await give(a["id"], plan, getattr(body, plan)) if a["id"] != ROOT else await db.lb_wallet.update_one({"_id": "wallet"}, {"$inc": {plan: getattr(body, plan)}})
+            raise
         d = {"_id": new_id(), "name": body.name, "username": body.username.lower(), "phone": body.phone, "parent": a["id"],
              "pw_hash": bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode(), "annual": 0, "two_years": 0, "blocked": False, "created_at": now_iso()}
         await db.lb_resellers.insert_one(d)
@@ -613,7 +641,11 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
             if getattr(body, plan):
                 await give(d["_id"], plan, getattr(body, plan))
         await _log(a, "Revenda", f"Criou a revenda {body.name} ({d['username']}) com {body.annual} anual e {body.two_years} de 2 anos", kind="credit_out")
-        ns = await owner_settings(ROOT)
+        for plan in ("annual", "two_years"):
+            if getattr(body, plan):
+                await _log(a, "Créditos recebidos", f"{getattr(body, plan)} crédito(s) {PLAN_LABEL[plan]} iniciais de {a['name']}", kind="credit_in", owner=d["_id"],
+                           plan=plan, credits=getattr(body, plan))
+        ns = await owner_settings(a["id"])
         if ns["notices"]["new_reseller"] and ns["notices"].get("admin_phone"):
             asyncio.create_task(whatsapp(ns["notices"]["admin_phone"], "Avisos Launcher", f"📺 Nova revenda no Launcher Box: *{body.name}* ({d['username']}), criada por {a['name']}."))
         return _out(d)
@@ -645,13 +677,12 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         else:
             if not (await db.lb_resellers.update_one({"_id": rid, body.plan: {"$gte": n}}, {"$inc": {body.plan: -n}})).modified_count:
                 raise HTTPException(400, "A revenda não tem esse saldo")
-            if a["kind"] != ROOT:
-                await give(a["id"], body.plan, n)
+            await give(a["id"], body.plan, n)
         txt = f"{n} crédito(s) {PLAN_LABEL[body.plan]} {'para' if body.qty > 0 else 'de'} {rv['name']}"
         await _log(a, "Créditos enviados" if body.qty > 0 else "Créditos deduzidos", txt, kind="credit_out", plan=body.plan, credits=-body.qty)
         await _log(a, "Créditos recebidos" if body.qty > 0 else "Créditos deduzidos", f"{n} crédito(s) {PLAN_LABEL[body.plan]} {'de' if body.qty > 0 else 'por'} {a['name']}",
                    kind="credit_in", owner=rid, plan=body.plan, credits=body.qty)
-        if (await owner_settings(ROOT))["notices"]["credits"] and rv.get("phone"):
+        if (await owner_settings(a["id"]))["notices"]["credits"] and rv.get("phone"):
             asyncio.create_task(whatsapp(rv["phone"], rv["name"], f"📺 Launcher Box: {'+' if body.qty > 0 else '-'}{n} crédito(s) {PLAN_LABEL[body.plan]} na sua conta."))
         return {"ok": True}
 
@@ -743,7 +774,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         if kind:
             f["kind"] = kind
         if by:
-            f["by"] = {"$regex": by, "$options": "i"}
+            f["by"] = {"$regex": re.escape(by), "$options": "i"}
         if plan in PLAN_DAYS:
             f["plan"] = plan
         total = await db.lb_logs.count_documents(f)
@@ -804,6 +835,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
 
     @r.get("/admin")
     async def get_admin(a=Depends(A)):
+        if a["kind"] != ROOT or not a["is_admin"]:
+            raise HTTPException(403, "Só o administrador")
         return await admin_cfg()
 
     @r.put("/admin")
@@ -842,10 +875,11 @@ def router(approved_user) -> APIRouter:
     _build(main, root_actor)
     _build(res, reseller_actor)
     attempts: dict = {}
+    used_captchas: set = set()
 
     @res.post("/login")
     async def reseller_login(body: LoginIn, request: Request):
-        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "")
+        ip = _ip(request)
         hits = [t for t in attempts.get(ip, []) if t > time.time() - 600]
         if len(hits) >= 10:
             raise HTTPException(429, "Muitas tentativas. Aguarde 10 minutos.")
@@ -1028,13 +1062,13 @@ def router(approved_user) -> APIRouter:
         await _public(company)
         cfg = await admin_cfg()
         a = secrets.randbelow(9) + 1, secrets.randbelow(9) + 1
-        tok = jwt.encode({"s": sum(a), "exp": int(time.time()) + 600}, await _secret(), algorithm="HS256")
+        tok = jwt.encode({"s": sum(a), "n": new_id(), "exp": int(time.time()) + 600}, await _secret(), algorithm="HS256")
         return {"download": cfg["download"], "tutorials": cfg["tutorials"], "captcha": {"a": a[0], "b": a[1], "token": tok}}
 
     @main.post("/{company}/default-password")
     async def lookup_password(company: str, body: PwLookupIn, request: Request):
         await _public(company)
-        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "")
+        ip = _ip(request)
         hits = [t for t in attempts.get("pw" + ip, []) if t > time.time() - 600]
         if len(hits) >= 5:
             raise HTTPException(429, "Muitas consultas. Aguarde 10 minutos.")
@@ -1043,6 +1077,9 @@ def router(approved_user) -> APIRouter:
             c = jwt.decode(body.token, await _secret(), algorithms=["HS256"])
         except jwt.PyJWTError:
             raise HTTPException(400, "Conta expirada. Toque em Nova Soma.")
+        if c.get("n") in used_captchas:
+            raise HTTPException(400, "Conta já usada. Toque em Nova Soma.")
+        used_captchas.add(c.get("n"))
         if body.a + body.b != c["s"] or body.answer != c["s"]:
             raise HTTPException(400, "Resultado da soma incorreto")
         if not _norm(body.prefix) or len(_norm(body.prefix)) != 3:

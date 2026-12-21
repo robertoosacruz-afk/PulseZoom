@@ -44,7 +44,8 @@ export function Devices({ layouts, plans, onChanged }) {
   const [edit, setEdit] = useState(null);
   const [logs, setLogs] = useState(null);
   const [sel, setSel] = useState([]);
-  const load = useCallback(() => client.get("/devices", { params: { q, page } }).then((r) => setRes(r.data)).catch(() => {}), [client, q, page]);
+  const [expiry, setExpiry] = useState(null);
+  const load = useCallback(() => client.get("/devices", { params: { q, page } }).then((r) => setRes(r.data)).catch((e) => toast.error(errMsg(e, "Não foi possível buscar"))), [client, q, page]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const done = () => { load(); onChanged(); };
   const act = async (d, action, extra = {}, msg = "Feito") => {
@@ -95,7 +96,7 @@ export function Devices({ layouts, plans, onChanged }) {
               <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-200">
                 <DropdownMenuItem data-testid="lb-act-renew" onClick={() => renew(d)}>Recarregar (1 crédito anual)</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-reload" onClick={() => act(d, "reload", {}, "A TV recarrega a launcher")}>Recarregar a launcher</DropdownMenuItem>
-                <DropdownMenuItem data-testid="lb-act-expiry" onClick={() => { const v = window.prompt("Novo vencimento (AAAA-MM-DD):", d.expires_at || ""); v && act(d, "expiry", { expires_at: v }, "Vencimento alterado"); }}>Alterar vencimento</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-expiry" onClick={() => setExpiry({ d, v: d.expires_at || "" })}>Alterar vencimento</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-block" onClick={() => act(d, d.state === "blocked" ? "unblock" : "block", {}, d.state === "blocked" ? "Desbloqueado" : "Bloqueado")}>{d.state === "blocked" ? "Desbloquear" : "Bloquear"}</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-pw-off" onClick={() => act(d, "passwords_off", {}, "Senhas desativadas por 15 minutos")}>Desativar senhas (15 min)</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-no-cache" onClick={() => act(d, "no_cache", {}, "Cache desativado por 15 minutos")}>Desabilitar cache temporário</DropdownMenuItem>
@@ -117,6 +118,13 @@ export function Devices({ layouts, plans, onChanged }) {
       {edit && <FormDialog open testId="lb-device-form" title={edit.id ? `Editar ${edit.code}` : "Cadastrar dispositivo"} fields={fields(layouts, plans, !edit.id)}
         steps={edit.id ? undefined : STEPS} initial={edit} onClose={() => setEdit(null)} onSubmit={save} />}
       {logs && <DeviceLogs d={logs} onClose={() => setLogs(null)} />}
+      <Dialog open={!!expiry} onOpenChange={(o) => !o && setExpiry(null)}>
+        <DialogContent data-testid="lb-expiry-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-xs">
+          <DialogHeader><DialogTitle>Alterar vencimento {expiry?.d.code}</DialogTitle></DialogHeader>
+          <input data-testid="lb-expiry-input" type="date" value={expiry?.v || ""} onChange={(e) => setExpiry({ ...expiry, v: e.target.value })} className={inputCls} />
+          <button data-testid="lb-expiry-save" disabled={!expiry?.v} className={btnMain} onClick={() => { act(expiry.d, "expiry", { expires_at: expiry.v }, "Vencimento alterado"); setExpiry(null); }}>Salvar</button>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

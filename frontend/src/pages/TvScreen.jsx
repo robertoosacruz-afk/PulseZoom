@@ -29,6 +29,7 @@ function useSpatialNav(onBack) {
         if (el === cur) continue;
         const b = el.getBoundingClientRect(); const dx = b.left + b.width / 2 - ax, dy = b.top + b.height / 2 - ay;
         if (dx * dir[0] + dy * dir[1] <= 4) continue;
+        if (dir[0] && (b.bottom <= a.top || b.top >= a.bottom)) continue; // left/right only moves along the same row
         const d = Math.abs(dir[0] ? dx : dy) + 2.5 * Math.abs(dir[0] ? dy : dx);
         if (d < bd) { bd = d; best = el; }
       }

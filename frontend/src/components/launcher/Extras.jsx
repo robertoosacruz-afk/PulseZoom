@@ -147,9 +147,9 @@ export function DownloadGuide({ company }) {
         <h3 className="font-semibold">Consultar a senha padrão</h3>
         <p className="text-xs text-slate-400">Digite os 3 primeiros caracteres do ID do dispositivo e resolva a conta.</p>
         <div className="flex flex-wrap gap-2 items-center">
-          <input data-testid="lb-pw-prefix" maxLength={3} value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} placeholder="ABC" className={`${inputCls} w-24`} />
+          <input data-testid="lb-pw-prefix" maxLength={3} value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} placeholder="ABC" className="h-9 w-24 rounded-md bg-[#0A0D14] border border-white/[0.08] px-3 text-sm outline-none" />
           <span className="text-sm">{info.captcha.a} + {info.captcha.b} =</span>
-          <input data-testid="lb-pw-answer" value={answer} onChange={(e) => setAnswer(e.target.value)} className={`${inputCls} w-20`} />
+          <input data-testid="lb-pw-answer" value={answer} onChange={(e) => setAnswer(e.target.value)} className="h-9 w-20 rounded-md bg-[#0A0D14] border border-white/[0.08] px-3 text-sm outline-none" />
           <button data-testid="lb-pw-new-sum" className={btnGhost} onClick={fresh}>Nova Soma</button>
           <button data-testid="lb-pw-consult" disabled={busy || prefix.length !== 3 || !answer} className={btnMain} onClick={consult}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Consultar senha</button>
         </div>

@@ -1,0 +1,59 @@
+{
+  "summary": "Launcher Box Phase 1 testing, backend and frontend. Backend: 24 pytest cases (admin /api/launcher, reseller /api/launcher-r, public TV, APK chunked upload); 18 pass and the 6 failures are real bugs. Core CRUD works: items (5 kinds), layouts + copy, themes, plans, devices (create uses 1 credit, 'Sem créditos' when the balance is 0, duplicate ID gives 400), renew, renew-bulk, actions, notifications, reseller creation/login/scope/block, credits add/deduct, settings masking, admin 403 for member, android zip, TV device config (unknown/active/expired with block_apps), unlock, pay 400 'não configurado' and the captcha password lookup. Frontend: all 8 tabs render. Created through the UI: plan, theme, app by package, a 4-step layout, credits launch (prompts), a 2-step reseller, a 4-step device. Status badges Ativo -> Vence em breve -> Bloqueado -> back all work. Actions reload/expiry/block/unblock/notify/logs work, search works and the 4 logs tabs work. Settings save keeps the masked Asaas key after reload. The Android zip downloads and the default password lookup with 'Nova Soma' works. Reseller portal: login error, login, scoped data (no root devices/layouts, no admin card, no Lançar créditos), session survives refresh, logout. TV: tv-home with apps, 3-day warning, arrow focus, bell -> tv-notifications (expiring + custom). Unknown code -> tv-screen-unknown with code. Without a code -> tv-code-input -> home. Expired -> tv-screen-expired with greeting/code/validity/plan/value + tv-reload. No page errors.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/launcher/resellers (and /launcher-r)", "issue": "Credits are spent before every check passes. With annual=1 and two_years=1 while the creator has 0 two_years credits, 1 annual credit is taken and then 400 'Sem créditos 2 anos suficientes' is returned. The reseller is not created and the annual credit is lost (reproduced: wallet 1 -> 0). Fix: check both balances first, or refund on failure / use a transaction.", "priority": "HIGH"},
+      {"endpoint": "GET /api/launcher/devices?q=  and GET /api/launcher/logs?by=", "issue": "The user's text goes into $regex without escaping. A search like '(' or '([' returns 500 (pymongo OperationFailure: invalid regex). The panel search box crashes the list when a user types '(' or '['. Fix: re.escape(q) / re.escape(by).", "priority": "HIGH"},
+      {"endpoint": "POST /api/launcher/devices/{id}/action {action:'expiry'}", "issue": "An invalid date (e.g. 'bad', or a typo in the UI prompt) makes date.fromisoformat raise ValueError -> 500. It should be 400 'Data inválida'.", "priority": "MEDIUM"},
+      {"endpoint": "POST /api/launcher/{company}/default-password and POST /api/launcher-r/login", "issue": "The rate limit does not work behind the preview ingress. 8 bad tries through the public URL all returned 400; on localhost with a fixed X-Forwarded-For the 6th try got 429. The key is the whole X-Forwarded-For header, which changes per request through the proxy chain. Fix: key on the first IP (xff.split(',')[0].strip()), or on the real client IP header the ingress sets.", "priority": "MEDIUM"}
+    ],
+    "minor": [
+      {"endpoint": "POST /devices/{id}/action {action:'swap'} + GET /devices/{id}/logs", "issue": "Logs are stored by device code and looked up by the current code. After swapping the ID, all earlier logs (including the swap itself) disappear from the device's log view. Store the device _id in the logs or query by both codes."},
+      {"endpoint": "POST /resellers (initial credits)", "issue": "Initial credits given when a reseller is created write no 'credit_in' log for the new reseller (only credit_out for the creator). The reseller's 'Créditos recebidos' tab is empty."},
+      {"endpoint": "POST /resellers/{rid}/credits qty<0 by root", "issue": "When the root (admin or member) deducts credits from a reseller, they vanish: they are not returned to the root wallet. A non-admin root member spends from the wallet when adding but gets nothing back when deducting. The docstring says 'deduzir volta para ele'."},
+      {"endpoint": "GET /api/launcher-r/admin", "issue": "Has no admin check, so resellers can read the global admin config. Only PUT is protected (403)."},
+      {"endpoint": "POST /devices, PUT /devices", "issue": "layout_id and plan_id are not checked against the actor's scope. A reseller can attach a root/other reseller layout or plan by id (the plan is found by _id without the owner filter)."},
+      {"endpoint": "Reseller settings 'notices'", "issue": "The new_reseller/credits/admin_phone toggles are shown to resellers, but the backend only ever reads the ROOT settings for those notices, so changing them as a reseller does nothing."},
+      {"endpoint": "Captcha token", "issue": "The default-password captcha JWT can be reused for its whole 10 minutes (no nonce), and a/b are returned to the client. It is weak protection on top of the rate limit, which is broken."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TV arrow navigation", "issue": "From the only main app tile, ArrowRight moves focus to the wide warning banner ABOVE it. A Right press should stay or go right, not up. The spatial nav picks the nearest element regardless of direction overlap.", "selector": "[data-tv]", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Devices search", "issue": "Typing '(' or '[' in lb-devices-search triggers a backend 500, and the list silently keeps its old results (the error is swallowed by .catch(()=>{})).", "affected_selectors": ["[data-testid=lb-devices-search]"]},
+      {"flow": "Alterar vencimento prompt", "issue": "A bad date typed into the prompt returns 500, and the toast shows the generic 'Não foi possível'. Use the shadcn date picker in a dialog instead of window.prompt.", "affected_selectors": ["[data-testid=lb-act-expiry]"]}
+    ],
+    "design_issues": [
+      {"screen": "Download tab - Consultar a senha padrão", "issues": ["lb-pw-prefix (w-24) and lb-pw-answer (w-20) render full width because inputCls has w-full, which breaks the inline row 'ABC  a + b = [ ]  Nova Soma  Consultar senha' into stacked full-width lines"]},
+      {"screen": "Panel actions", "issues": ["Many flows use window.prompt/confirm (credits launch, reseller rename/password/credits, expiry, swap, notify). This works but is unstyled and error-prone; consider shadcn dialogs"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration43_launcher_phase1.py", "/app/backend/tests/test_iteration43_launcher_apk.py", "/app/test_reports/pytest/iteration43.xml"],
+  "action_items": [
+    "Check both credit balances before spending in add_reseller (atomic or refund on failure)",
+    "re.escape the search text in GET /devices (q) and GET /logs (by)",
+    "Return 400 for an invalid expires_at in the device action 'expiry'",
+    "Fix the rate-limit key: use the first IP of X-Forwarded-For (default-password and reseller login)",
+    "Store the device _id in lb_logs so logs survive an ID swap",
+    "Write a credit_in log for the new reseller when initial credits are given at creation",
+    "Decide/document whether a root deduct should go back to the root wallet; scope-check layout_id/plan_id on device create/edit; protect GET /admin for resellers if it should stay private",
+    "Remove the conflicting w-full on the password lookup inputs"
+  ],
+  "critical_code_review_comments": [
+    "launcher.py is 1074 lines (>700). Split it into models/helpers/panel/public modules",
+    "add_item for a drawer does not check that item_ids belong to the actor's scope",
+    "del_item runs update_many({}) on layouts and drawers for every owner. It works, but scope it to the owner",
+    "list_resellers counts devices over the whole collection for every request. Fine for the MVP, but filter it by scope",
+    "Device list owner_name loads every reseller name each request"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration43_launcher_phase1.py", "/app/backend/tests/test_iteration43_launcher_apk.py"],
+  "success_rate": {"backend": "75% (18/24, all 6 failures are real bugs listed above)", "frontend": "95% (all requested flows work; minor nav/design issues)"},
+  "test_credentials": "Admin/member via /app/scripts/seed_test_session.py tokens/tickets; reseller revteste1 / 12345 (company_1)",
+  "seed_data_creation": "None kept. All TEST_/ZZT* items, layouts, themes, plans, devices, notifications and resellers were deleted by id. The root wallet was restored to annual=1 (its value before testing). TST123X and revteste1 (2 annual) were not changed. One fake TEST_fake.apk file stays in the files store (there is no delete endpoint for it).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the pytest files with -n 0 (they depend on order): `source tokens; pytest tests/test_iteration43_launcher_phase1.py -n 0`. ADMIN_TOKEN/MEMBER_TOKEN come from seed_test_session.py (TOKEN lines: admin first, then member). The cleanup returns spent credits to the root wallet. Note that a root deduct from a reseller does not refund the wallet. The UI flows used Clerk tickets (single use, re-seed for each browser session) and wait_until='load'. Expected-to-fail tests until fixed: regex search, expiry bad date, logs after swap, reseller credit_in log, logs by regex, rate limit via ingress.",
+  "rca of the issue": "Rate limit: attempts[ip] uses request.headers['x-forwarded-for'] as the key. Behind the k8s ingress that header holds a chain that changes per request, so every hit gets a new key. Regex 500: user text goes into {'$regex': q} without escaping. Credit loss: spend() runs per plan inside the loop before the second balance is checked, and nothing is refunded."
+}
