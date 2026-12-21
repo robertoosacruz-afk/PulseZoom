@@ -12,7 +12,7 @@ import { WhatsNew } from "@/components/WhatsNew";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
-import { api, API } from "@/lib/api";
+import { api, API, photoUrl } from "@/lib/api";
 import { toast } from "sonner";
 
 const nav = [
