@@ -790,3 +790,4 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Causa: WhatsApp rejeitava a biblioteca antiga (Client outdated 405, neonize 0.10.0).
 - Correção: neonize atualizado para 0.13.0 (backend e installer requirements). QR volta a ser gerado no preview.
 - Pacote instalador 2026.12.21-2315 gerado.
+- 2026-12-21: neonize 0.13 tornou client.is_connected assíncrono -> corrigido (await) em _socket_dead/_client_alive. start() só abre socket se for dono do lease (fencing testado). Fila de envio espera 30s após conectar e envia 1 msg/s (evitar bloqueio do WhatsApp após parear). Logs de posse agora mostram pod e empresa. Produção: 401 "logged out from another device" ~50s após parear; RCA do deployer apontou 2 réplicas, mas lease verificado correto no preview.

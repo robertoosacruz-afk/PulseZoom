@@ -1,32 +1,55 @@
-# RCA — pulsezoom.online WhatsApp pairing never reaches "connected"
+# RCA — pulsezoom.online (equipe-zap-1) WhatsApp 401 "logged out from another device" after pairing
 
-Run: 5b88dfeb-34e7-4bae-9f29-d9ceda28972e (active, success) · Deployment: equipe-zap-1 · frontend: cloudflare · tier_2 (Grow)
+## Summary
+Company `company_1` paired number `5522996101528` at 23:24:57 UTC (2026-12-21), authenticated 23:25:12, then was kicked by WhatsApp with `401 logged out from another device` at 23:26:04 (~67s later). Cause: **split-brain — two backend replicas simultaneously owned the WhatsApp connection for company_1** and both opened a whatsmeow socket on the same just-paired session. WhatsApp allows one socket per linked device and invalidated the session.
 
-## Problem statement
-User scans QR on /api/whatsapp pairing page, phone pairs successfully, but the site never flips to status "connected". Last deploy bumped neonize 0.10.0 -> 0.13.0.
+## Affected company
+- company_id = `company_1` (legacy/default tenant).
+- It is the ONLY tenant using the legacy GLOBAL lease key `wa_lease._id = "owner"` and `wa_connection._id = "singleton"`. Other tenants (71e4b28f…, b9006882…) use namespaced `<company>:owner` / `<company>:singleton` keys.
+- wa_connection `_id: "singleton"` (company_1) → status `disconnected`, updated_at 23:26:05.081 (matches the 401).
 
-## Verified facts (tool evidence)
-1. **neonize == 0.13.0 CONFIRMED.** `backend/requirements.txt` in this run's source pins `neonize==0.13.0`.
-2. **TWO backend replicas running CONFIRMED.** Tier is tier_2 (Grow): `replicas: 2, max_replicas: 2, hpa_enabled: false`. `get_pod_events` shows two pods (…-2w2n2 and …-l7q7w), both Running / ready, restart_count 0.
-3. **WhatsApp "logged out from another device" after a successful pair — the direct cause.** Backend logs (active run) trace the pairing:
-   - 23:24:39–23:24:42 — **multiple replicas simultaneously log `this replica now owns the WhatsApp connection`** (3 "now owns" lines across both pods) interleaved with `waiting for the previous replica to release the WhatsApp socket`. The ownership lease is NOT mutually exclusive.
-   - 23:24:57.757 — `Successfully paired 5522996101528:37@s.whatsapp.net`
-   - 23:24:58.122 — `Got 515 code, reconnecting...` (normal post-pair restart)
-   - 23:25:12.494 — `Successfully authenticated`; 23:25:13.069 — `WhatsApp connected`
-   - **23:26:04.946 — `Got 401: logged out from another device connect failure, sending LoggedOut event and deleting session`** followed by websocket EOF and `failure reason="401"`.
-4. **DB confirms the drop.** `db.wa_connection` (qr_code/backup_path NOT read):
-   - `_id: "singleton"` (company_1) — the freshly paired session: `paired:false, status:"disconnected", socket_pod:null, updated_at 2026-12-21T23:26:05` — i.e. it flipped to disconnected at the exact moment of the 401. This is the session that "never showed connected".
-   - `_id: "71e4b28f-…:singleton"` — a DIFFERENT company/phone (+556592727875) that happened to win the race: `paired:true, status:"connected", socket_pod set, heartbeat_at 23:27:54` (healthy). So the symptom is intermittent and depends on which replica wins.
-5. **neonize 0.13.0 API-break code bug (secondary).** Log: `/app/backend/wa_bridge.py:293: RuntimeWarning: coroutine 'GoCode.__getattr__.<locals>.fast_call' was never awaited`. Code read of `_socket_dead()` shows `alive = self.client.is_connected` used as a plain property. In neonize 0.13.0 that attribute is now a Go-backed async call (`fast_call`), so it returns an **un-awaited coroutine (always truthy)** → `_socket_dead()` effectively never returns True → the watchdog's socket-death detection and auto-reconnect/rebuild path is dead. Once a socket drops, state is not corrected back toward "connected".
+## Evidence — logs (23:23–23:27 UTC)
+Pod 2w2n2 (paired here):
+- 23:24:39.888 & .925 [zapflow.wa] this replica now owns the WhatsApp connection
+- 23:24:39.947 / 23:24:49.971 / 23:24:59.994 waiting for the previous replica to release the WhatsApp socket
+- 23:24:57.757 [whatsmeow] Successfully paired 5522996101528:37@s.whatsapp.net
+- 23:24:58.122 Got 515 code, reconnecting (normal post-pair)
+- 23:25:11.786 WhatsApp session restored from storage
+- 23:25:12.494 Successfully authenticated
+- 23:25:16.258 / 23:25:25.338 WhatsApp session backed up
+- 23:26:04.946 [whatsmeow] Got 401: logged out from another device connect failure, sending LoggedOut event and deleting session
+- 23:26:04.950 <failure location="vll" reason="401"/>
+- 23:26:10.436 this replica now owns the WhatsApp connection (re-acquire after logout)
+
+Pod l7q7w (SECOND replica — the smoking gun):
+- 23:24:42.595 [zapflow.wa] this replica now owns the WhatsApp connection  ← concurrent owner, 3s after 2w2n2
+- 23:25:52 GET /api/releases/command 200 (polling / command consumer active on this replica too)
+
+Absent in window (checked): "lost WhatsApp ownership", "start postponed", "rebuilding the client", 516 stream errors, outbox sends.
+
+## Evidence — Mongo
+wa_lease (snapshot):
+- `owner` → company_1 → pod 0af71f5d60b54719a4d01c95a6a45ab1 → expires 23:32:45.648
+- `71e4b28f…:owner` → pod 0af71f5d… → expires 23:32:45.984
+- `b9006882…:owner` → pod fb91e8db3d3d4025984124e3cf52b309 → expires 23:32:48.202
+Note: company_1 has only the single global `owner` doc, so the lease row itself cannot distinguish the two k8s replicas; the split-brain is proven by the two distinct pods' logs.
+
+wa_commands (company_1, in/around window) — all recorded pod 0af71f5d…:
+- start created 23:24:05.081 → done 23:24:39.889
+- start created 23:24:39.973 → done 23:24:49.926 (back-to-back overlap with the prior)
+- start created 23:25:52.184 → done 23:26:00.390 (4s before the 401)
+
+wa_outbox: no sends in window; last sent 22:22 (pod ea23abec…); one failed 22:32:53; two future-dated queued (12-22). Not a contributor.
+
+(qr_code / backup_path / secrets never read — excluded via projection.)
 
 ## Root cause
-The backend runs as **2 replicas** but the WhatsApp/whatsmeow session is strictly **single-socket per account**. The app's ownership lease is racy (both replicas log ownership at the same time), so a second socket connects with the same session right after pairing; WhatsApp responds with **"401 logged out from another device"** and deletes the session, so the just-paired connection is immediately torn down and the UI never reaches "connected". A second, independent defect introduced by the neonize 0.10→0.13 upgrade (`client.is_connected` is now async and is not awaited in `wa_bridge.py` `_socket_dead`) breaks socket-health detection and recovery.
+The legacy global single-owner lease (`"owner"`/`"singleton"`) for company_1 did not enforce mutual exclusion between the two replicas of this tier_2 deployment. After the 23:23:14 redeploy promoted two fresh replicas, both elected themselves WhatsApp owner for company_1 and both ran the `start` command-queue consumer, opening parallel whatsmeow sockets on the same freshly-paired session. WhatsApp permits one socket per linked device, so it invalidated the session → 401 "logged out from another device".
 
-## Suggested fixes
-### Code (E1) — required, then redeploy
-1. **Make WhatsApp ownership a true atomic single-owner lock.** Replace the current best-effort lease with an atomic DB lock (e.g. MongoDB findOneAndUpdate with a fenced token + TTL/heartbeat) so only ONE replica can ever hold/open the socket; the non-owner must never call `start()`/connect. This stops the "logged out from another device" collision.
-2. **Fix the neonize 0.13.0 async API break.** In `wa_bridge.py` `_socket_dead()`, `self.client.is_connected` now returns a coroutine — `await` it (and audit other previously-sync neonize calls on the client for the same `fast_call`/await regression). Without this, socket-death detection and auto-recovery stay broken.
-(Both are source fixes; the version pin was reproduced in an eph sandbox, the await bug is evidenced by the RuntimeWarning + code read.)
-
-### User — operational mitigation
-Because WhatsApp permits only one live socket per account and this tier runs 2 replicas, until the atomic-lock fix ships the backend should run as a **single replica**. This is not self-serve via tier (tier_2 fixes replicas=2); the user should decide and coordinate a single-replica configuration (via Emergent support) to immediately stop the cross-replica "logged out from another device" drops.
+## Fixes
+1. CODE (E1): Make WhatsApp owner election atomic and single-flighted for company_1.
+   - Migrate company_1 off the legacy global keys (`wa_lease._id="owner"`, `wa_connection._id="singleton"`) onto the same namespaced `<company>:owner` scheme the other tenants use, OR fix the global-key path to use an atomic compare-and-set (pod identity + TTL) on lease acquire/renew.
+   - Gate the `wa_commands` `start` consumer and the whatsmeow connect on CURRENT lease ownership, so a replica that is not the lease holder never opens a socket or runs `start`.
+   - Ensure graceful handoff on rollout: new replica must wait for the old socket to fully release (the "waiting for the previous replica to release" path) before connecting, and never let a second live replica connect concurrently.
+   - Cannot be reproduced in the eph sandbox (requires live WhatsApp + 2 replicas + prod DB) — diagnosed from logs + DB.
+2. USER: The session for 5522996101528 was deleted by the 401, so the number must be re-paired (scan QR again) once the fix is deployed, then verify it stays connected past a redeploy.

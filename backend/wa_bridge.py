@@ -45,6 +45,8 @@ LEASE_RENEW = 5  # seconds; renewal runs in its own loop so slow work never dela
 LEASE_SAFETY = 20  # an owner that could not renew for TTL - SAFETY seconds drops its socket first
 SOCKET_STALE = timedelta(seconds=90)  # a socket not refreshed for this long is considered gone
 OUTBOX_MAX_AGE = timedelta(minutes=10)
+OUTBOX_WARMUP = 30  # seconds after (re)connecting before queued messages go out
+OUTBOX_PACE = 1.0  # seconds between queued messages
 RECONNECT_GRACE = 45  # seconds to wait for the library's own reconnect before rebuilding the client
 POD_ID = uuid.uuid4().hex  # one per backend process/replica
 DELIVERY_ORDER = ["queued", "sent", "delivered", "read"]
@@ -144,6 +146,7 @@ class WhatsAppBridge:
         self.is_owner = False
         self._lease_at: float | None = None
         self._lease_task: asyncio.Task | None = None
+        self._send_after = 0.0
 
     # ---------- session backup (Emergent Object Storage) ----------
     async def _backup_object(self) -> str:
@@ -226,7 +229,7 @@ class WhatsAppBridge:
                     self._lease_at = asyncio.get_running_loop().time()
                 if self.client:
                     if not self._holds_lease():
-                        log.info("lost WhatsApp ownership, stopping local client")
+                        log.info("pod %s lost WhatsApp ownership of %s, stopping local client", POD_ID[:8], self.cid)
                         self.is_owner = False
                         await self.stop(release=False)
                     else:
@@ -273,13 +276,13 @@ class WhatsAppBridge:
                     continue
                 if not owner:
                     if self.is_owner or self.client:
-                        log.info("lost WhatsApp ownership, stopping local client")
+                        log.info("pod %s lost WhatsApp ownership of %s, stopping local client", POD_ID[:8], self.cid)
                         self.is_owner = False
                         await self.stop(release=False)
                 else:
                     if not self.is_owner:
                         self.is_owner = True
-                        log.info("this replica now owns the WhatsApp connection")
+                        log.info("pod %s now owns the WhatsApp connection of %s", POD_ID[:8], self.cid)
                         if os.path.exists(self.session) and not self.client:
                             os.remove(self.session)  # always start from the latest shared backup
                     await self._run_commands()
@@ -410,7 +413,7 @@ class WhatsAppBridge:
     async def _outbox_loop(self) -> None:
         while True:
             try:
-                if self.is_owner and self.connected:
+                if self.is_owner and self.connected and asyncio.get_running_loop().time() >= self._send_after:
                     await self._drain_outbox()
             except Exception:
                 log.exception("outbox error")
@@ -460,6 +463,7 @@ class WhatsAppBridge:
                 continue
             await db.messages.update_one({"_id": job["message_id"]}, {"$set": patch})
             await notify(job.get("conversation_id"), "delivery")
+            await asyncio.sleep(OUTBOX_PACE)
 
     async def _client_alive(self) -> bool:
         try:
@@ -552,6 +556,11 @@ class WhatsAppBridge:
     async def start(self) -> None:
         if self.client:
             return
+        if await self._try_lease():
+            self._lease_at = asyncio.get_running_loop().time()
+        if not self._holds_lease():  # only the lease holder may ever open a socket
+            log.info("pod %s skipped WhatsApp start of %s: not the lease holder", POD_ID[:8], self.cid)
+            return
         Path(self.session).parent.mkdir(parents=True, exist_ok=True)
         c = NewAClient(self.session, uuid="zapflow" if self.cid == DEFAULT_COMPANY else f"zapflow-{self.cid}")
         h = self._h
@@ -628,6 +637,7 @@ class WhatsAppBridge:
 
     async def _on_connected(self, c, _ev) -> None:
         self.connected, self._down_since = True, None
+        self._send_after = asyncio.get_running_loop().time() + OUTBOX_WARMUP
         fields = {"status": "connected", "qr_code": None, "connected_at": now_iso(), "paired": True, "heartbeat_at": now_iso()}
         try:
             me = await c.get_me()
