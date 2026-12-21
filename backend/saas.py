@@ -56,7 +56,8 @@ def _company_out(c: dict) -> dict:
                                                       "trial_ends_at", "mp_status", "last_payment_at", "last_payment_status", "created_at",
                                                       "referred_by_name", "reseller_id", "reseller_name", "price_cents")},
             "is_reseller": bool((c.get("reseller") or {}).get("enabled")), "reseller_fee_cents": (c.get("reseller") or {}).get("fee_cents", 0),
-            "referral_credits": c.get("referral_credits", 0), "referral_given": c.get("referral_given", 0)}
+            "referral_credits": c.get("referral_credits", 0), "referral_given": c.get("referral_given", 0),
+            "paid_until": c.get("pix_paid_until"), "can_undo_manual": bool(c.get("manual_pay_prev"))}
 
 
 async def _reuse_or_create(c: dict) -> str:
@@ -520,6 +521,40 @@ def admin_router(admin_user) -> APIRouter:
             "status": "paid", "paid_at": now_iso(), "paid_manually": True, "created_at": now_iso()}}, upsert=True)
         await _to_reseller(cid, f"✅ Recebemos o pagamento da revenda de {_month_label(month)}: R$ {active * fee / 100:.2f}. Obrigado!".replace(".", ",", 1))
         return {"ok": True}
+
+    @r.post("/{cid}/pay-month")
+    async def pay_company_month(cid: str):
+        """Baixa manual da mensalidade da empresa (Pix/dinheiro por fora): encerra o teste e paga 30 dias a partir de hoje
+        (ou a partir do fim do mês já pago)."""
+        c = await db.companies.find_one({"_id": cid})
+        if not c:
+            raise HTTPException(404, "Empresa não encontrada")
+        if c.get("status") == "cancelled":
+            raise HTTPException(400, "Assinatura cancelada: reative antes de dar baixa")
+        start = max(c.get("pix_paid_until") or "", now_iso()) if c.get("status") == "active" else now_iso()
+        until = (datetime.fromisoformat(start) + timedelta(days=PIX_DAYS)).isoformat()
+        prev = {k: c.get(k) for k in ("status", "pix_paid_until", "trial_ends_at", "last_payment_at", "last_payment_status", "admin_suspended")}
+        await db.companies.update_one({"_id": cid}, {"$set": {
+            "status": "active", "pix_paid_until": until, "trial_ends_at": min(c.get("trial_ends_at") or now_iso(), now_iso()),
+            "last_payment_at": now_iso(), "last_payment_status": "baixa manual", "admin_suspended": False, "manual_pay_prev": prev, "updated_at": now_iso()},
+            "$push": {"manual_payments": {"at": now_iso(), "until": until}}})
+        if c.get("referred_by"):
+            await db.companies.update_one({"_id": c["referred_by"], "referral_from": {"$ne": cid}},
+                                          {"$inc": {"referral_credits": 1}, "$addToSet": {"referral_from": cid},
+                                           "$push": {"referrals": {"company": c.get("company"), "at": now_iso()}}})
+        return _company_out(await db.companies.find_one({"_id": cid}))
+
+    @r.post("/{cid}/unpay-month")
+    async def undo_company_month(cid: str):
+        """Desfaz a última baixa manual da empresa: volta status, teste e vencimento como estavam."""
+        c = await db.companies.find_one({"_id": cid, "manual_pay_prev": {"$type": "object"}})
+        if not c:
+            raise HTTPException(404, "Não há baixa manual para desfazer")
+        prev = c["manual_pay_prev"]
+        await db.companies.update_one({"_id": cid}, {"$set": {**{k: v for k, v in prev.items() if v is not None}, "updated_at": now_iso()},
+                                                     "$unset": {"manual_pay_prev": "", **{k: "" for k, v in prev.items() if v is None}},
+                                                     "$pop": {"manual_payments": 1}})
+        return _company_out(await db.companies.find_one({"_id": cid}))
 
     class ResellerSet(BaseModel):
         enabled: bool

@@ -60,7 +60,7 @@ export default function Companies() {
                 </p>
               )}
               {c.reseller_name && <p data-testid={`company-soldby-${c.id}`} className="text-[11px] text-sky-300 mt-0.5">Vendida pela revenda {c.reseller_name}{c.price_cents ? ` · R$ ${(c.price_cents / 100).toFixed(2).replace(".", ",")}/mês` : ""}</p>}
-              <p className="text-[11px] text-slate-500 mt-0.5">Cadastro {d(c.created_at)} · teste até {d(c.trial_ends_at)} · último pagamento {d(c.last_payment_at)}{c.last_payment_status ? ` (${c.last_payment_status})` : ""}</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Cadastro {d(c.created_at)} · {c.paid_until ? `paga até ${d(c.paid_until)}` : `teste até ${d(c.trial_ends_at)}`} · último pagamento {d(c.last_payment_at)}{c.last_payment_status ? ` (${c.last_payment_status})` : ""}</p>
             </div>
             {c.referral_credits > 0 && (
               <button type="button" data-testid={`company-referral-given-${c.id}`} onClick={() => act(c, "referral_given")}
@@ -68,11 +68,21 @@ export default function Companies() {
             )}
             {!c.reseller_name && <ResellerToggle c={c} onDone={load} />}
             {c.is_reseller && <ResellerReportButton c={c} />}
-            {c.is_reseller && <button type="button" data-testid={`company-reseller-pay-${c.id}`} title="Dar baixa manual na mensalidade da revenda"
-              onClick={() => { if (window.confirm(`Dar baixa manual na mensalidade de ${c.company}? Se estiver suspensa, ela e as empresas dela voltam a funcionar.`))
-                api.post(`/admin/companies/${c.id}/reseller-pay-month`).then(() => { toast.success("Baixa feita na mensalidade da revenda"); load(); window.dispatchEvent(new Event("reseller-invoices")); })
+            {c.status !== "cancelled" && <button type="button" data-testid={`company-pay-month-${c.id}`} title="Baixa manual: encerra o teste e paga 30 dias"
+              onClick={() => { if (window.confirm(`Dar baixa manual na mensalidade de ${c.company}? ${c.status === "trial" ? "O teste termina hoje e " : ""}a assinatura fica paga por mais 30 dias.`))
+                api.post(`/admin/companies/${c.id}/pay-month`).then((r) => { toast.success(`Baixa feita: paga até ${d(r.data.paid_until)}`); load(); })
                   .catch((e) => toast.error(e.response?.data?.detail || "Não foi possível dar baixa")); }}
               className="h-8 rounded-md border border-emerald-500/40 px-3 text-xs text-emerald-300 hover:bg-emerald-500/10 transition-colors">Dar baixa mensalidade</button>}
+            {c.is_reseller && <button type="button" data-testid={`company-reseller-pay-${c.id}`} title="Baixa manual da taxa da revenda (empresas vendidas por ela)"
+              onClick={() => { if (window.confirm(`Dar baixa na taxa de revenda de ${c.company} deste mês? Se estiver suspensa, ela e as empresas dela voltam a funcionar.`))
+                api.post(`/admin/companies/${c.id}/reseller-pay-month`).then(() => { toast.success("Baixa feita na taxa da revenda"); load(); window.dispatchEvent(new Event("reseller-invoices")); })
+                  .catch((e) => toast.error(e.response?.data?.detail || "Não foi possível dar baixa")); }}
+              className="h-8 rounded-md border border-sky-500/40 px-3 text-xs text-sky-300 hover:bg-sky-500/10 transition-colors">Baixa taxa revenda</button>}
+            {c.can_undo_manual && <button type="button" data-testid={`company-unpay-month-${c.id}`} title="Desfazer a última baixa manual"
+              onClick={() => { if (window.confirm(`Desfazer a última baixa manual de ${c.company}?`))
+                api.post(`/admin/companies/${c.id}/unpay-month`).then(() => { toast.success("Baixa desfeita"); load(); })
+                  .catch((e) => toast.error(e.response?.data?.detail || "Não foi possível desfazer")); }}
+              className="h-8 rounded-md border border-white/[0.12] px-3 text-xs text-slate-300">Desfazer baixa</button>}
             <button type="button" data-testid={`company-sublink-${c.id}`} title="Copiar o link da assinatura para enviar ao cliente"
               onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/assinatura?empresa=${c.id}`); toast.success("Link da assinatura copiado"); }}
               className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.1] text-slate-400 hover:text-slate-200"><Copy className="h-3.5 w-3.5" /></button>
