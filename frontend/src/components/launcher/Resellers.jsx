@@ -7,6 +7,38 @@ import { Card, FormDialog, useLb, errMsg, btnMain, btnGhost, inputCls, brl, fmtD
 
 const PL = { annual: "ANUAL", two_years: "2 ANOS" };
 
+// Admin only: creates (or removes) credits in the main panel balance, without spending anything.
+export function CreateCredits({ open, onClose, onDone, plan: initial = "annual" }) {
+  const { client } = useLb();
+  const [plan, setPlan] = useState(initial);
+  const [qty, setQty] = useState(10);
+  const [sign, setSign] = useState(1);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) { setPlan(initial); setQty(10); setSign(1); } }, [open, initial]);
+  const go = async () => {
+    const n = Math.floor(Number(qty));
+    if (!n || n < 1) return toast.error("Informe a quantidade");
+    setBusy(true);
+    try { await client.post("/credits", { plan, qty: sign * n }); toast.success(`${n} crédito(s) ${PL[plan]} ${sign > 0 ? "criados" : "removidos"}`); onDone?.(); onClose(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-testid="lb-create-credits" className="max-w-sm bg-[var(--lb-card,#111A2E)] border-[var(--lb-line,#1E2A44)] text-[var(--lb-text,#E2E8F0)]">
+        <DialogHeader><DialogTitle>Criar créditos</DialogTitle></DialogHeader>
+        <p className="text-xs text-[var(--lb-muted,#94A3B8)]">Como administrador, você cria os créditos no seu saldo e depois envia para as revendas ou usa para ativar clientes.</p>
+        <div className="grid grid-cols-2 gap-2">{Object.entries(PL).map(([k, l]) => (
+          <button key={k} data-testid={`lb-cc-plan-${k}`} onClick={() => setPlan(k)} className={`rounded-lg border py-2.5 text-sm font-bold transition-colors ${plan === k ? "border-[var(--lb-accent,#22D3EE)] bg-[var(--lb-accent,#22D3EE)] text-[#05202a]" : "border-[var(--lb-line,#1E2A44)]"}`}>{k === "annual" ? "1 ANO" : l}</button>))}</div>
+        <div className="grid grid-cols-2 gap-2">{[[1, "Adicionar"], [-1, "Remover"]].map(([v, l]) => (
+          <button key={v} data-testid={`lb-cc-sign-${v > 0 ? "add" : "remove"}`} onClick={() => setSign(v)} className={`rounded-lg border py-2 text-sm transition-colors ${sign === v ? (v > 0 ? "border-emerald-500 text-emerald-400" : "border-rose-500 text-rose-400") : "border-[var(--lb-line,#1E2A44)] text-[var(--lb-muted,#94A3B8)]"}`}>{l}</button>))}</div>
+        <label className="block text-xs text-[var(--lb-muted,#94A3B8)]">Quantidade
+          <input data-testid="lb-cc-qty" type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} className={`${inputCls} mt-1`} /></label>
+        <button data-testid="lb-cc-submit" disabled={busy} onClick={go} className={btnMain}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{sign > 0 ? "Criar" : "Remover"} {Math.max(0, Math.floor(Number(qty)) || 0)} crédito(s) {plan === "annual" ? "1 ANO" : "2 ANOS"}</button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function BuyCredits({ me, onDone }) {
   const { client } = useLb();
   const [plan, setPlan] = useState("annual");
@@ -69,17 +101,14 @@ export function Resellers({ me, onChanged }) {
     try { await client.post(`/resellers/${r.id}/credits`, { plan, qty: sign * Math.abs(n) }); toast.success("Créditos atualizados"); done(); } catch (e) { toast.error(errMsg(e)); }
   };
   const patch = async (r, body, msg) => { try { await client.patch(`/resellers/${r.id}`, body); toast.success(msg); done(); } catch (e) { toast.error(errMsg(e)); } };
-  const launch = async () => {
-    const plan = window.prompt("Tipo: 1 = ANUAL, 2 = 2 ANOS", "1") === "2" ? "two_years" : "annual";
-    const n = Number(window.prompt(`Quantos créditos ${PL[plan]} lançar no painel? (negativo para tirar)`, "10"));
-    if (n) try { await client.post("/credits", { plan, qty: n }); toast.success("Créditos lançados"); done(); } catch (e) { toast.error(errMsg(e)); }
-  };
+  const [cc, setCc] = useState(false);
   return (
     <div className="space-y-4">
       <Card data-testid="lb-credits">
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="font-semibold mr-auto">Seus créditos</h3>
-          {me.kind === "root" && me.is_admin && <button data-testid="lb-credits-launch" className={btnGhost} onClick={launch}>Lançar créditos</button>}
+          {me.kind === "root" && me.is_admin && <button data-testid="lb-credits-launch" className={btnMain} onClick={() => setCc(true)}><Plus className="h-4 w-4" /> Criar créditos</button>}
+          <CreateCredits open={cc} onClose={() => setCc(false)} onDone={done} />
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3">
           <div className="rounded-xl bg-[#0A0D14] p-3"><p className="text-[11px] text-slate-500">ANUAL</p><p data-testid="lb-bal-annual" className="text-2xl font-extrabold text-emerald-300">{me.balance?.annual ?? 0}</p></div>

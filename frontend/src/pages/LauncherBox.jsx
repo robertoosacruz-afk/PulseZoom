@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { LbCtx, rootClient, Card } from "@/components/launcher/shared";
+import { LbCtx, rootClient } from "@/components/launcher/shared";
 import { Catalog } from "@/components/launcher/Catalog";
 import { Devices } from "@/components/launcher/Devices";
 import { Resellers } from "@/components/launcher/Resellers";
@@ -29,13 +29,11 @@ function LauncherPage({ data, load }) {
 
 function Page({ page, me, s, data, load, setPage, reseller }) {
   const [base, sub] = page.split(":");
-  if (base === "home") return <HomePage me={me} s={s} setPage={setPage} reseller={reseller} />;
+  if (base === "home") return <HomePage me={me} s={s} setPage={setPage} reseller={reseller} onChanged={load} />;
   if (base === "launcher") return <LauncherPage data={data} load={load} />;
   if (base === "devices") return <><PageHead title="Gerenciar clientes / dispositivos" sub="Dispositivos usando a launcher · verde ativo, laranja expirando, vermelho expirado/bloqueado" />
     <Devices layouts={data.layouts} plans={data.plans} onChanged={load} /></>;
   if (base === "resellers") return <><PageHead title="Gerenciar revendas" sub="Cadastre revendedores, distribua créditos e acompanhe cada revenda" />
-    <div className="grid sm:grid-cols-2 gap-3 mb-4">{[["ANUAL", s.balance?.annual, "créditos anuais no seu saldo"], ["2 ANOS", s.balance?.two_years, "créditos de 2 anos no seu saldo"]].map(([t, v, d]) => (
-      <Card key={t}><p className="text-xs font-bold tracking-[0.14em] text-[var(--lb-muted)]">{t}</p><p className="text-3xl font-extrabold text-[var(--lb-accent)]">{v ?? 0}</p><p className="text-xs text-[var(--lb-muted)]">{d}</p></Card>))}</div>
     <Resellers me={me} onChanged={load} /></>;
   if (base === "notifications") return <><PageHead title="Notificações" sub="Mensagens que aparecem na tela da TV dos seus clientes" /><Notifications data={data} onChanged={load} /></>;
   if (LOGS[base]) { const [k, t, d] = LOGS[base]; return <><PageHead title={t} sub={d} /><Logs fixed={k} /></>; }

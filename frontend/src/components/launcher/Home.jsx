@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Coins, LayoutGrid, AppWindow, Users, CalendarClock, Wallet, MonitorSmartphone, Download, ListVideo, ChevronRight, Copy, Pencil } from "lucide-react";
+import { Coins, LayoutGrid, AppWindow, Users, CalendarClock, Wallet, MonitorSmartphone, Download, ListVideo, ChevronRight, Copy, Pencil, Plus } from "lucide-react";
 import { useLb, Card, fmtD } from "@/components/launcher/shared";
+import { CreateCredits } from "@/components/launcher/Resellers";
 
-const Big = ({ icon: I, label, value, foot, testId, tone = "text-[var(--lb-text)]", onEdit }) => (
+const Big = ({ icon: I, label, value, foot, testId, tone = "text-[var(--lb-text)]", onEdit, editIcon: E = Pencil, editLabel }) => (
   <Card className="lb-rise">
     <div className="flex items-center gap-2 text-sm font-semibold text-[var(--lb-muted)]"><I className="h-4 w-4" /><span className="flex-1">{label}</span>
-      {onEdit && <button data-testid={`${testId}-edit`} onClick={onEdit} className="p-1.5 rounded-md bg-[var(--lb-hover)] hover:text-[var(--lb-text)]"><Pencil className="h-3.5 w-3.5" /></button>}</div>
+      {onEdit && <button data-testid={`${testId}-edit`} onClick={onEdit} title={editLabel} className="p-1.5 rounded-md bg-[var(--lb-hover)] hover:text-[var(--lb-text)] inline-flex items-center gap-1 text-xs"><E className="h-3.5 w-3.5" />{editLabel}</button>}</div>
     <p data-testid={testId} className={`mt-2 text-4xl font-extrabold tabular-nums ${tone}`}>{value ?? "—"}</p>
     {foot && <p className="text-xs text-[var(--lb-muted)] mt-1">{foot}</p>}
   </Card>
 );
 
-export function HomePage({ me, s, setPage, reseller }) {
+export function HomePage({ me, s, setPage, reseller, onChanged }) {
   const { client, company } = useLb();
+  const [cc, setCc] = useState(null);
+  const admin = me.kind === "root" && me.is_admin;
   const [soon, setSoon] = useState([]);
   useEffect(() => { client.get("/devices", { params: { expiring: true } }).then((r) => setSoon(r.data.items.slice(0, 5))).catch(() => {}); }, [client]);
   const link = `${window.location.origin}/revenda-tv?empresa=${company}`;
@@ -22,13 +25,14 @@ export function HomePage({ me, s, setPage, reseller }) {
     <div className="space-y-4">
       <div><h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Bem-vindo(a), {me.name?.split(" ")[0]}</h1><p className="text-sm text-[var(--lb-muted)] mt-1">Resumo da sua conta</p></div>
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <Big icon={Coins} label="Créditos ANUAL" value={s.balance?.annual} testId="lb-credits-annual" tone="text-[var(--lb-accent)]" foot={`Validade: ${s.balance?.credits_until ? fmtD(s.balance.credits_until) : "sem validade"}`} />
-        <Big icon={Coins} label="Créditos 2 ANOS" value={s.balance?.two_years} testId="lb-credits-2y" tone="text-[var(--lb-accent)]" foot={`Validade branding: ${me.branding_until ? fmtD(me.branding_until) : "sem validade"}`} />
+        <Big icon={Coins} label="Créditos ANUAL" value={s.balance?.annual} testId="lb-credits-annual" tone="text-[var(--lb-accent)]" onEdit={admin ? () => setCc("annual") : null} editIcon={Plus} editLabel="Criar" foot={`Validade: ${s.balance?.credits_until ? fmtD(s.balance.credits_until) : "sem validade"}`} />
+        <Big icon={Coins} label="Créditos 2 ANOS" value={s.balance?.two_years} testId="lb-credits-2y" tone="text-[var(--lb-accent)]" onEdit={admin ? () => setCc("two_years") : null} editIcon={Plus} editLabel="Criar" foot={`Validade branding: ${me.branding_until ? fmtD(me.branding_until) : "sem validade"}`} />
         <Big icon={LayoutGrid} label="Limite de layouts" value={<>{s.layouts}<span className="text-lg text-[var(--lb-muted)]"> / {s.limits?.layouts}</span></>} testId="lb-stat-layouts"
-          onEdit={me.kind === "root" && me.is_admin ? () => setPage("settings:admin") : null} />
+          onEdit={admin ? () => setPage("settings:admin") : null} />
         <Big icon={AppWindow} label="Limite de aplicativos" value={<>{s.apps}<span className="text-lg text-[var(--lb-muted)]"> / {s.limits?.apps}</span></>} testId="lb-stat-apps"
-          onEdit={me.kind === "root" && me.is_admin ? () => setPage("settings:admin") : null} />
+          onEdit={admin ? () => setPage("settings:admin") : null} />
       </div>
+      <CreateCredits open={!!cc} plan={cc || "annual"} onClose={() => setCc(null)} onDone={onChanged} />
       <div className="grid sm:grid-cols-3 gap-3">
         <Big icon={Users} label="Clientes" value={s.devices} testId="lb-stat-devices" foot={`${s.active ?? 0} ativos · ${s.expired ?? 0} expirados`} />
         <Big icon={CalendarClock} label="Expirando (5 dias)" value={s.expiring} testId="lb-stat-expiring" tone="text-amber-400" />
