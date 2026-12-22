@@ -7,8 +7,8 @@ android {
         applicationId = "online.pulsezoom.launcher"
         minSdk = 21
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         // Endereço do seu painel e código da empresa (Launcher Box > Baixar launcher mostra o endereço da TV)
         buildConfigField("String", "PANEL_URL", "\"https://pulsezoom.online\"")
         buildConfigField("String", "COMPANY", "\"company_1\"")

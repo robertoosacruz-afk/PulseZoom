@@ -220,6 +220,12 @@ export default function TvScreen() {
   const open = (a) => (a.kind === "drawer" ? setOverlay({ drawer: a }) : launch(a, setMsg));
   const allApps = [...(L.main || []), ...(L.apps || []), ...[...(L.main || []), ...(L.apps || [])].flatMap((a) => a.items || [])];
   const pending = bridge() ? allApps.filter((a, i) => allApps.findIndex((x) => x.id === a.id) === i && appStatus(a) !== "ok") : [];
+  const hs = (() => { try { return JSON.parse(bridge()?.homeStatus?.() || "null"); } catch { return null; } })();
+  const setup = hs ? [
+    !hs.default_home && ["tv-setup-home", "Definir como tela inicial", () => bridge().askDefaultHome()],
+    !hs.boot && ["tv-setup-boot", "Abrir sozinha ao ligar a TV Box", () => { setMsg('Ative "Sobrepor a outros apps" para a Pulse Zoom Launcher'); bridge().askOverlay(); }],
+    !hs.home_button && ["tv-setup-homebtn", "Botão Home volta para a launcher", () => { setMsg('Em Acessibilidade, ligue "Pulse Zoom - botão Home"'); bridge().askAccessibility(); }],
+  ].filter(Boolean) : [];
   const canInstall = (() => { try { return JSON.parse(bridge()?.getInfo?.() || "{}").can_install !== false; } catch { return true; } })();
   const installAll = () => {
     if (!canInstall) return bridge()?.openInstallPermission?.();
@@ -258,6 +264,12 @@ export default function TvScreen() {
             className={`w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white ${cfg.days_left === 0 ? "bg-rose-600 animate-pulse" : "bg-amber-500 text-amber-950"}`}>
             {cfg.days_left === 0 ? "URGENTE: seu plano vence hoje! Toque para pagar." : `Seu plano vence em ${cfg.days_left} dia(s). Toque para renovar.`}</button>)}
         {L.message && <p className="text-lg opacity-90">{L.message}</p>}
+        {setup.length > 0 && (
+          <div data-testid="tv-setup" className="w-full rounded-2xl bg-black/40 p-3 space-y-2">
+            <p className="text-sm opacity-80">Configure a launcher nesta TV Box:</p>
+            <div className="flex flex-wrap gap-2">{setup.map(([id, label, fn]) => (
+              <button key={id} data-tv data-testid={id} onClick={fn} className="rounded-xl px-4 py-2 text-base font-semibold outline-none focus:ring-4 ring-white bg-amber-400/90 text-amber-950">{label}</button>))}</div>
+          </div>)}
         {pending.length > 0 && (
           <button data-tv data-testid="tv-install-all" onClick={installAll} className="w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white bg-sky-500/90 text-sky-950 inline-flex items-center gap-3">
             {canInstall ? <Download className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}

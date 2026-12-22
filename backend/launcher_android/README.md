@@ -32,3 +32,10 @@ As TV Boxes procuram versão nova ao ligar e a cada 6 horas; quando o código da
 
 ## Precisa testar no aparelho
 Instalação de apps, launcher padrão e bloqueios dependem do modelo/Android (MXQ, Android 13+). Teste numa TV Box real antes de distribuir.
+
+## 5. Abrir ao ligar e botão Home (versão 1.2.0)
+Na tela da TV aparece "Configure a launcher nesta TV Box" enquanto faltar algo:
+- **Definir como tela inicial**: abre a escolha da tela inicial do Android. Com isso o botão Home já volta para a Pulse Zoom.
+- **Abrir sozinha ao ligar a TV Box**: no Android 10+ é preciso permitir "Sobrepor a outros apps" para a Pulse Zoom.
+- **Botão Home volta para a launcher**: para TVs que não deixam trocar a tela inicial (ex.: Google TV). Ligue "Pulse Zoom - botão Home"
+  em Configurações > Acessibilidade; quando a tela inicial original abrir, a Pulse Zoom volta para a frente.

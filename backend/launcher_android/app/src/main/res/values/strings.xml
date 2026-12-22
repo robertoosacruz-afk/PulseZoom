@@ -1,1 +1,5 @@
-<resources><string name="app_name">Pulse Zoom Launcher</string></resources>
+<resources>
+    <string name="app_name">Pulse Zoom Launcher</string>
+    <string name="home_service_name">Pulse Zoom - botão Home</string>
+    <string name="home_service_desc">Faz o botão Home do controle voltar para a Pulse Zoom Launcher. Não lê nada do que aparece na tela, só percebe quando a tela inicial original abre.</string>
+</resources>

@@ -132,6 +132,49 @@ class Bridge(private val ctx: MainActivity, private val web: WebView) {
     @JavascriptInterface
     fun openDateSettings() = open(Settings.ACTION_DATE_SETTINGS)
 
+    // O que falta para a launcher abrir ao ligar e o botão Home voltar para ela.
+    @JavascriptInterface
+    fun homeStatus(): String {
+        val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
+        val isHome = home?.activityInfo?.packageName == ctx.packageName
+        val overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx)
+        val enabled = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        val access = enabled.split(':').any { it.startsWith("${ctx.packageName}/") }
+        return JSONObject().put("default_home", isHome).put("boot", overlay || access).put("home_button", isHome || access).put("sdk", Build.VERSION.SDK_INT).toString()
+    }
+
+    @JavascriptInterface
+    fun askDefaultHome() {
+        ctx.runOnUiThread {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val rm = ctx.getSystemService(android.app.role.RoleManager::class.java)
+                    if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
+                        ctx.startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 7); return@runOnUiThread
+                    }
+                }
+                ctx.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                toast("Esta TV não deixa trocar a tela inicial: use a opção do botão Home.")
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun askOverlay() {
+        if (Build.VERSION.SDK_INT >= 23) ctx.runOnUiThread {
+            try { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (e: Exception) { open(Settings.ACTION_SETTINGS) }
+        }
+    }
+
+    @JavascriptInterface
+    fun askAccessibility() {
+        ctx.runOnUiThread {
+            try { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { open(Settings.ACTION_SETTINGS) }
+        }
+    }
+
     @JavascriptInterface
     fun openInstallPermission() {
         if (Build.VERSION.SDK_INT >= 26) ctx.runOnUiThread {
