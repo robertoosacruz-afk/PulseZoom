@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Building2, CreditCard, MessageCircle, Sparkles, ShieldCheck, Check } from "lucide-react";
+import { Building2, CreditCard, MessageCircle, Sparkles, ShieldCheck, Check, Copy } from "lucide-react";
+import { API } from "@/lib/api";
 import { useLb, Card, Field, errMsg, btnMain, inputCls } from "@/components/launcher/shared";
 import { AdminPanel } from "@/components/launcher/Extras";
 import { PageHead } from "@/components/launcher/Shell";
@@ -46,13 +47,19 @@ function ProfileTab({ s, save, reseller }) {
 
 const WAYS = [["pix", "Chave pix direta em seu banco", "O cliente paga direto na sua conta e você dá baixa"], ["mp", "API Mercado Pago", "Pagamento automático com liberação na hora"], ["asaas", "API ASAAS", "Pagamento automático via Asaas"]];
 
+const Hook = ({ url, testId }) => (
+  <div className="flex gap-2 items-center"><code data-testid={testId} className="flex-1 truncate rounded-lg bg-[var(--lb-input)] border border-[var(--lb-line)] px-3 py-2 text-xs">{url}</code>
+    <button type="button" data-testid={`${testId}-copy`} onClick={() => { navigator.clipboard.writeText(url); toast.success("Endereço copiado"); }} className="p-2 text-[var(--lb-muted)] hover:text-[var(--lb-accent)]"><Copy className="h-4 w-4" /></button></div>
+);
+
 function BillingTab({ s, set, save }) {
+  const { company } = useLb();
   const b = s.billing;
   const on = { pix: b.tv_mode !== "auto", mp: b.mp_on, asaas: b.asaas_on };
+  const mode = (n) => (n.pix ? (n.mp || n.asaas ? "both" : "pix_key") : "auto");
   const toggle = (k) => {
     const n = { ...on, [k]: !on[k] };
-    const api = n.mp || n.asaas;
-    set({ ...s, billing: { ...b, mp_on: n.mp, asaas_on: n.asaas, tv_mode: n.pix ? (api ? "both" : "pix_key") : "auto" } });
+    set({ ...s, billing: { ...b, mp_on: n.mp, asaas_on: n.asaas, tv_mode: mode(n) } });
   };
   const fb = (k, v) => set({ ...s, billing: { ...b, [k]: v } });
   return (
@@ -66,20 +73,54 @@ function BillingTab({ s, set, save }) {
           <p className="font-bold text-sm pr-5">{t}</p><p className="text-xs text-[var(--lb-muted)] mt-1">{d}</p></button>))}</div>
       {!on.pix && !on.mp && !on.asaas && <p className="text-xs text-amber-500">Nenhuma forma marcada: a TV não mostra como pagar.</p>}
       {on.pix && <div className="border-t border-[var(--lb-line)] pt-4 text-sm"><h4 className="font-bold">Chave pix direta</h4>
-        <p className="text-xs text-[var(--lb-muted)]">A TV mostra o QR Code da chave <b>{s.profile.pix || "(cadastre em Perfil)"}</b> com o valor do plano. Depois de receber, use "Confirmar pagamento" no cliente.</p></div>}
+        <p className="text-xs text-[var(--lb-muted)]">A TV mostra o QR Code da chave <b>{s.profile.pix || "(cadastre em Perfil)"}</b>{s.profile.pix_type ? ` (${PIX_LABEL[s.profile.pix_type]})` : " — informe o tipo de pix em Perfil para o QR Code sair certo"} com o valor do plano.
+          Sem API o pagamento não é confirmado sozinho: depois de receber o comprovante, use "Confirmar pagamento (baixa manual)" no cliente.</p></div>}
       {on.mp && <div className="border-t border-[var(--lb-line)] pt-4 space-y-2"><h4 className="font-bold">API Mercado Pago</h4>
+        <Field f={{ k: "billing-mp_public", label: "Public Key (produção)" }} v={b.mp_public} set={(v) => fb("mp_public", v)} />
         <Field f={{ k: "billing-mp_token", label: "Access Token (produção)", t: "password" }} v={b.mp_token} set={(v) => fb("mp_token", v)} />
         <ol className="text-xs text-[var(--lb-muted)] list-decimal pl-4 space-y-0.5"><li>Entre em mercadopago.com.br/developers e abra Suas integrações.</li><li>Crie ou escolha uma aplicação e abra Credenciais de produção.</li><li>Copie o Access Token e cole acima.</li></ol>
-        <p className="text-xs text-[var(--lb-muted)]">Com a API ativa, quando o cliente paga um plano, o vencimento do dispositivo muda sozinho.</p></div>}
+        <p className="text-xs text-[var(--lb-muted)]">Opcional, para liberar na hora: em Suas integrações → Webhooks, cadastre o endereço abaixo com o evento Pagamentos.</p>
+        <Hook testId="lb-hook-mp" url={`${API}/launcher/${company}/mp_notificar`} />
+        <p className="text-xs text-[var(--lb-muted)]">Com a API ativa, quando o cliente paga um plano, o vencimento do dispositivo muda sozinho (e o cliente também pode tocar em RECARREGAR na TV).</p></div>}
       {on.asaas && <div className="border-t border-[var(--lb-line)] pt-4 space-y-2"><h4 className="font-bold">API ASAAS</h4>
         <Field f={{ k: "billing-asaas_key", label: "Chave de API do Asaas", t: "password" }} v={b.asaas_key} set={(v) => fb("asaas_key", v)} />
-        <p className="text-xs text-[var(--lb-muted)]">No Asaas: Integrações → Chave de API → Gerar chave. Cole a chave acima.</p></div>}
-      <button data-testid="lb-billing-save" className={btnMain} onClick={() => save(s)}>Salvar configurações</button>
+        <p className="text-xs text-[var(--lb-muted)]">No Asaas: Integrações → Chave de API → Gerar chave. Cole a chave acima (deixe como está para não alterar).</p>
+        <p className="text-xs text-[var(--lb-muted)]">Webhook: em Integrações → Webhooks, cadastre o endereço abaixo (API v3, token de autenticação em branco, envio sequencial NÃO, marque todas as opções de cobranças).</p>
+        <Hook testId="lb-hook-asaas" url={`${API}/launcher/${company}/pixasaas_notificar`} /></div>}
+      <button data-testid="lb-billing-save" className={btnMain} onClick={() => save({ ...s, billing: { ...b, tv_mode: mode(on) } })}>Salvar configurações</button>
     </Card>
   );
 }
 
 const NOTICES = [["charge24", "Cobrança 24 h antes do vencimento"], ["paid", "Pagamento recebido"], ["new_reseller", "Nova revenda"], ["credits", "Alteração de créditos"]];
+
+function WhatsAppTab({ s, set, save, owner }) {
+  const { client } = useLb();
+  const [wa, setWa] = useState(null);
+  const [calls, setCalls] = useState(null);
+  useEffect(() => { client.get("/whatsapp").then((r) => { setWa(r.data); setCalls(r.data.calls); }).catch(() => {}); }, [client]);
+  const saveCalls = async () => { try { setCalls((await client.put("/whatsapp/calls", calls)).data); toast.success("Chamadas salvas"); } catch (e) { toast.error(errMsg(e)); } };
+  const ok = wa?.status === "connected";
+  return (
+    <div className="space-y-4">
+      <Card data-testid="lb-wa-status" className="flex flex-wrap items-center gap-3">
+        <span className={`h-3 w-3 rounded-full ${ok ? "bg-emerald-400" : "bg-rose-400"}`} />
+        <div className="flex-1"><p className="font-bold">{ok ? "Conectado" : "Desativado"}</p>
+          <p className="text-xs text-[var(--lb-muted)]">{ok ? `Número conectado: ${wa.phone || "—"}` : "Conecte o WhatsApp escaneando o QR Code em Aparelhos conectados no celular."}</p></div>
+        {owner && <a data-testid="lb-wa-connect" href="/conexao" className={btnMain}>{ok ? "Ver conexão" : "Conectar WhatsApp"}</a>}
+      </Card>
+      {owner && calls && <Card data-testid="lb-wa-calls" className="space-y-3">
+        <h3 className="text-lg font-bold">Rejeitar chamadas</h3>
+        <Field f={{ k: "wa-calls-block", label: "Rejeitar chamadas automaticamente enviando um texto", t: "switch" }} v={calls.block} set={(v) => setCalls({ ...calls, block: v })} />
+        <Field f={{ k: "wa-calls-message", label: "Texto enviado para quem liga (mínimo 16 caracteres)", t: "textarea" }} v={calls.message} set={(v) => setCalls({ ...calls, message: v })} />
+        <p className="text-[11px] text-amber-500">Em alguns telefones a rejeição de chamadas pode falhar.</p>
+        <button data-testid="lb-wa-calls-save" className={btnMain} onClick={saveCalls}>Salvar chamadas</button>
+      </Card>}
+      <SectionTab testId="lb-set-whatsapp" title="Avisos automáticos" sub="Cada aviso liga/desliga. Só recebem cobrança os clientes com telefone e plano cadastrados." sec="notices" s={s} set={set} save={save}
+        fields={[...NOTICES.map(([k, l]) => [k, l, "switch"]), ["admin_phone", "Seu WhatsApp para receber os avisos"]]} />
+    </div>
+  );
+}
 
 function SectionTab({ title, sub, sec, fields, s, set, save, testId }) {
   return (
@@ -91,14 +132,14 @@ function SectionTab({ title, sub, sec, fields, s, set, save, testId }) {
   );
 }
 
-export function SettingsPage({ me, initialTab = "profile" }) {
+export function SettingsPage({ me, initialTab = "profile", onSaved }) {
   const { client } = useLb();
   const [s, setS] = useState(null);
   const [tab, setTab] = useState(initialTab);
   useEffect(() => { client.get("/settings").then((r) => setS(r.data)).catch(() => {}); }, [client]);
   useEffect(() => setTab(initialTab), [initialTab]);
   const save = async (body, newPassword) => {
-    try { setS((await client.put("/settings", { ...body, ...(newPassword ? { new_password: newPassword } : {}) })).data); toast.success("Configurações salvas"); return true; }
+    try { setS((await client.put("/settings", { ...body, ...(newPassword ? { new_password: newPassword } : {}) })).data); toast.success("Configurações salvas"); onSaved?.(); return true; }
     catch (e) { toast.error(errMsg(e)); return false; }
   };
   const admin = me.kind === "root" && me.is_admin;
@@ -115,8 +156,7 @@ export function SettingsPage({ me, initialTab = "profile" }) {
         {!s && tab !== "admin" ? <p className="text-sm text-[var(--lb-muted)]">Carregando…</p> : <>
           {tab === "profile" && <ProfileTab s={s} save={save} reseller={me.kind !== "root"} />}
           {tab === "billing" && <BillingTab s={s} set={setS} save={save} />}
-          {tab === "whatsapp" && <SectionTab testId="lb-set-whatsapp" title="API do WhatsApp" sub="Os avisos saem pela conexão de WhatsApp do Pulse Zoom (menu Conexão)." sec="notices" s={s} set={setS} save={save}
-            fields={[...NOTICES.map(([k, l]) => [k, l, "switch"]), ["admin_phone", "Seu WhatsApp para receber os avisos"]]} />}
+          {tab === "whatsapp" && <WhatsAppTab s={s} set={setS} save={save} owner={me.kind === "root"} />}
           {tab === "brand" && <SectionTab testId="lb-set-brand" title="Personalizar sistema" sub="Nome, logomarca e cor que aparecem no painel e na TV." sec="branding" s={s} set={setS} save={save}
             fields={[["name", "Nome do sistema"], ["logo_file_id", "Logomarca", "image"], ["color", "Cor principal", "color"]]} />}
         </>}

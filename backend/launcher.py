@@ -25,11 +25,11 @@ log = logging.getLogger("launcher")
 PLAN_DAYS = {"annual": 365, "two_years": 730}
 PLAN_LABEL = {"annual": "anual", "two_years": "2 anos"}
 ROOT = "root"
-ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "buy_enabled": False, "buy_asaas": False,
+ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "branding_until": "", "buy_enabled": False, "buy_asaas": False,
                   "launcher": {"apk_file_id": None, "version": "", "version_code": 0, "notes": "", "updated_at": None},
                   "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": []}
 SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "email": "", "pix": "", "pix_type": "", "hours": "", "city": ""},
-                     "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "asaas_key": "", "tv_mode": "auto"},
+                     "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "mp_public": "", "asaas_key": "", "tv_mode": "auto"},
                      "notices": {"charge24": True, "paid": True, "new_reseller": True, "credits": True, "admin_phone": ""},
                      "branding": {"name": "", "logo_file_id": None, "color": "#10B981"}}
 
@@ -482,7 +482,28 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         cfg = await admin_cfg()
         return {"kind": a["kind"], "id": a["id"], "name": a["name"], "is_admin": a["is_admin"], "company_id": CURRENT_COMPANY.get(),
                 "balance": await balance(a["id"]), "limits": cfg["limits"], "prices": cfg["prices"], "buy_enabled": cfg["buy_enabled"],
-                "buy_providers": await buy_providers(cfg), "branding": (await owner_settings(a["id"]))["branding"]}
+                "buy_providers": await buy_providers(cfg), "branding": (await owner_settings(a["id"]))["branding"], "branding_until": cfg["branding_until"]}
+
+    @r.get("/whatsapp")
+    async def wa_info(a=Depends(A)):
+        """The Pulse Zoom WhatsApp connection the notices go out from, plus call rejection (owner only)."""
+        from automation import get_settings as auto_settings
+        st = await db.wa_connection.find_one({"_id": "singleton"}, {"status": 1, "phone": 1}) or {}
+        calls = (await auto_settings())["calls"] if a["kind"] == ROOT else None
+        return {"status": st.get("status") or "disconnected", "phone": st.get("phone") if a["kind"] == ROOT else None, "calls": calls}
+
+    @r.put("/whatsapp/calls")
+    async def wa_calls(body: dict, a=Depends(A)):
+        from automation import get_settings as auto_settings, save_settings as auto_save
+        if a["kind"] != ROOT:
+            raise HTTPException(403, "Só o dono do painel altera as chamadas")
+        msg = str(body.get("message") or "").strip()
+        if body.get("block") and len(msg) < 16:
+            raise HTTPException(400, "O texto para quem liga precisa ter pelo menos 16 caracteres")
+        calls = {**(await auto_settings())["calls"], "block": bool(body.get("block")), **({"message": msg[:500]} if msg else {})}
+        await auto_save({"calls": calls})
+        await _log(a, "Configurações", f"{'Ligou' if calls['block'] else 'Desligou'} rejeitar chamadas no WhatsApp")
+        return calls
 
     @r.post("/files")
     async def upload(file: UploadFile = File(...), a=Depends(A)):
@@ -660,6 +681,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         f = await _q(a)
         if expiring:
             f["expires_at"] = {"$gte": _today(), "$lte": _plus(_today(), 5)}
+            f["blocked"] = {"$ne": True}
         if q.strip():
             rx = {"$regex": re.escape(q.strip()), "$options": "i"}
             f["$or"] = [{"code": {"$regex": re.escape(_norm(q) or q.strip()), "$options": "i"}}, {"name": rx}, {"whatsapp": rx}]
@@ -1067,7 +1089,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         cur = await admin_cfg()
         new = {"limits": {k: max(1, min(500, _int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
                "prices": {k: max(0, _int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
-               "credit_days": max(1, min(3650, _int(body.get("credit_days", cur["credit_days"])))), "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
+               "credit_days": max(1, min(3650, _int(body.get("credit_days", cur["credit_days"])))),
+               "branding_until": str(body.get("branding_until", cur["branding_until"]) or "")[:10] if re.fullmatch(r"(\d{4}-\d{2}-\d{2})?", str(body.get("branding_until", cur["branding_until"]) or "")[:10]) else cur["branding_until"], "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
                "buy_asaas": bool(body.get("buy_asaas", cur["buy_asaas"])), "launcher": await _launcher_cfg(body.get("launcher"), cur["launcher"]),
                "download": {k: str((body.get("download") or {}).get(k, cur["download"][k]))[:500] for k in ADMIN_DEFAULTS["download"]},
                "tutorials": [{"title": str(t.get("title", ""))[:100], "url": str(t.get("url", ""))[:500], "topic": str(t.get("topic", ""))[:60]}
@@ -1290,6 +1313,38 @@ def router(approved_user) -> APIRouter:
         await db.lb_payments.insert_one({"_id": pid, "device_id": d["_id"], "owner": d.get("owner", ROOT), "provider": prov, "ext_id": ext,
                                          "amount": plan["price_cents"], "plan_id": plan["_id"], "status": "pending", "created_at": now_iso()})
         return {"payment_id": pid, "qr_code": qr, "qr_base64": qr64, "amount_cents": plan["price_cents"], "provider": prov}
+
+    async def _webhook_payment(company: str, pid: str):
+        p = await db.lb_payments.find_one({"_id": pid}, {"device_id": 1})
+        d = p and await db.lb_devices.find_one({"_id": p["device_id"]}, {"code": 1})
+        if d:  # the provider is asked again: the webhook body itself is never trusted
+            try:
+                await device_pay_status(company, d["code"], pid)
+            except Exception:
+                log.warning("launcher webhook check failed", exc_info=True)
+
+    @main.post("/{company}/pixasaas_notificar")
+    async def asaas_webhook(company: str, body: dict):
+        """Asaas webhook (API v3): confirms TV payments right away instead of waiting for RECARREGAR."""
+        await _public(company)
+        ref = str(((body or {}).get("payment") or {}).get("externalReference") or "")
+        if ref.startswith("lbd:"):
+            await _webhook_payment(company, ref[4:])
+        return {"ok": True}
+
+    @main.post("/{company}/mp_notificar")
+    async def mp_webhook(company: str, request: Request):
+        """Mercado Pago webhook: payment id from the query or the body, then checked with Mercado Pago."""
+        await _public(company)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        ext = str(request.query_params.get("data.id") or request.query_params.get("id") or ((body or {}).get("data") or {}).get("id") or "")
+        p = ext and await db.lb_payments.find_one({"ext_id": {"$in": [ext, int(ext) if ext.isdigit() else ext]}, "provider": "mp"}, {"_id": 1})
+        if p:
+            await _webhook_payment(company, p["_id"])
+        return {"ok": True}
 
     @main.get("/{company}/device/{code}/pay/{pid}")
     async def device_pay_status(company: str, code: str, pid: str):

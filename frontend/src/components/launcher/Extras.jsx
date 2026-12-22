@@ -100,6 +100,8 @@ export function AdminPanel({ me }) {
             <Field f={{ k: "adm-price-annual", label: "Preço do crédito ANUAL (R$)", t: "money" }} v={adm.prices.annual} set={(v) => setA("prices", "annual", v)} />
             <Field f={{ k: "adm-price-2y", label: "Preço do crédito 2 ANOS (R$)", t: "money" }} v={adm.prices.two_years} set={(v) => setA("prices", "two_years", v)} />
             <Field f={{ k: "adm-credit-days", label: "Validade dos créditos (dias)", t: "number" }} v={adm.credit_days} set={(v) => setA("credit_days", null, v)} />
+            <label className="block text-xs text-slate-400">Validade do branding (opcional)
+              <input data-testid="lb-f-adm-branding-until" type="date" value={adm.branding_until || ""} onChange={(e) => setA("branding_until", null, e.target.value)} className={`${inputCls} mt-1`} /></label>
             <Field f={{ k: "adm-buy", label: "Revendas compram créditos pelo Mercado Pago", t: "switch" }} v={adm.buy_enabled} set={(v) => setA("buy_enabled", null, v)} />
             <Field f={{ k: "adm-buy-asaas", label: "Revendas compram créditos pelo Asaas (Pix ou boleto, com a sua chave Asaas)", t: "switch" }} v={adm.buy_asaas} set={(v) => setA("buy_asaas", null, v)} />
           </div>

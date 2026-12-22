@@ -23,7 +23,7 @@ export function HomePage({ me, s, setPage, reseller }) {
       <div><h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Bem-vindo(a), {me.name?.split(" ")[0]}</h1><p className="text-sm text-[var(--lb-muted)] mt-1">Resumo da sua conta</p></div>
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <Big icon={Coins} label="Créditos ANUAL" value={s.balance?.annual} testId="lb-credits-annual" tone="text-[var(--lb-accent)]" foot={`Validade: ${s.balance?.credits_until ? fmtD(s.balance.credits_until) : "sem validade"}`} />
-        <Big icon={Coins} label="Créditos 2 ANOS" value={s.balance?.two_years} testId="lb-credits-2y" tone="text-[var(--lb-accent)]" foot="Valem 2 anos por ativação" />
+        <Big icon={Coins} label="Créditos 2 ANOS" value={s.balance?.two_years} testId="lb-credits-2y" tone="text-[var(--lb-accent)]" foot={`Validade branding: ${me.branding_until ? fmtD(me.branding_until) : "sem validade"}`} />
         <Big icon={LayoutGrid} label="Limite de layouts" value={<>{s.layouts}<span className="text-lg text-[var(--lb-muted)]"> / {s.limits?.layouts}</span></>} testId="lb-stat-layouts"
           onEdit={me.kind === "root" && me.is_admin ? () => setPage("settings:admin") : null} />
         <Big icon={AppWindow} label="Limite de aplicativos" value={<>{s.apps}<span className="text-lg text-[var(--lb-muted)]"> / {s.limits?.apps}</span></>} testId="lb-stat-apps"

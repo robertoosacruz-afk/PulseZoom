@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the full-page Launcher panel redesign on backend and frontend. New pytest file test_iteration46_launcher_redesign.py: 14 of 14 pass. It covers profile email/pix_type save and read-back, invalid pix_type ignored, partial profile save, owner new_password -> 400, /me branding, static Pix key in the payload per pix_type (phone -> +5511..., cpf -> digits only, random kept as typed), devices?expiring (today..+5 only, past and far dates excluded), reseller new_password (short -> 400, change works, old password then gets 401, set back to 12345). Regression suites iteration45+43: 35 of 41 pass. The 6 failures are the known UTC vs America/Sao_Paulo date assumption in the iteration43 tests (seen before in iteration 45) and failures that follow from it. They are not product bugs. UI checks with Playwright: nav-launcher-box -> /launcher without AppShell; /launcher-box redirects to /launcher; lb-back goes to /; all 13 lb-nav-* items show the right title and highlight; home cards, stats and shortcuts work; pencil opens the Admin tab; all 8 lb-cat-* sections; the apps section keeps ADD APK AUTOMÁTICO/MANUAL/PACOTE and Trocar APK, and the wizard opens; logs pages have no inner tabs and lb-logs-find filters; download, password and videos pages each show only their own part (consult with TST + sum returns the password); theme switch sets lb-light and the localStorage value, survives reload, switches back, and dialogs are readable in light theme; TV view iframe /tv/company_1?code=TST123X shows the launcher, and Painel brings the sidebar back; Profile 'Dados atuais', placeholders, ATENÇÃO notes, the 6 pix options, 'Nada para alterar' on an empty save, and a partial save that updates current data and clears the inputs; the billing cards set tv_mode/mp_on/asaas_on as checked via GET, and the mp/asaas fields appear; WhatsApp switches + phone save; brand save shows in lb-brand after reload; admin save. Reseller /revenda-tv: same shell, no admin tab, lb-profile-new_password works from the UI (short password gives an error toast, change works, set back to 12345), logout works. Regression: device search, row menu (reload action), edit dialog, notification create and delete. All test data was cleaned up and the owner settings were restored from a snapshot.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/launcher/devices?expiring=true", "issue": "Blocked devices with expires_at in today..+5 are included, and Home labels them 'Expirando'. /summary 'expiring' counts only active devices, so the card number and the list can differ. Filter on state == active (or drop blocked)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Home pencil -> Configurações > Administração", "issue": "setPage('settings:admin') leaves page === 'settings:admin', so the sidebar item lb-nav-settings is not highlighted (Sidebar compares page === k). Compare page.split(':')[0].", "selector": "[data-testid='lb-nav-settings']", "priority": "LOW"},
+      {"component": "BillingTab", "issue": "tv_mode is only recalculated when a card is toggled. With stored tv_mode='both' and mp_on/asaas_on false (the current preview data), the UI shows 'pix only', but Salvar keeps 'both' instead of 'pix_key'. Recalculate tv_mode from the cards inside save.", "selector": "[data-testid='lb-billing-save']", "priority": "LOW"},
+      {"component": "Personalizar sistema", "issue": "After lb-set-brand-save the header lb-brand keeps the old name until a page reload, because SettingsPage does not call the panel's load() or refresh me.", "selector": "[data-testid='lb-brand']", "priority": "LOW"},
+      {"component": "LauncherShell unread badge", "issue": "LauncherShell takes an 'unread' prop, but LauncherPanel never passes it, so the notifications badge on lb-nav-notifications never shows.", "selector": "[data-testid='lb-nav-notifications']", "priority": "LOW"},
+      {"component": "TvPreview", "issue": "The iframe has key={src} and src changes on every keystroke. The TV page reloads on each character and each partial code calls /device/{code}. Debounce the input or add an 'Abrir' button.", "selector": "[data-testid='lb-tv-preview-code']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/launcher on mobile (390px)", "issues": ["The whole 13-item sidebar is stacked above the content (main starts at y≈750), so after tapping a nav item the content is below the fold. Use a collapsible drawer or menu button on small screens.", "The lb-view-tv toggle is hidden below sm, so Tela da TV Box cannot be reached on mobile."]},
+      {"screen": "/launcher global", "issues": ["The Pulse Zoom global toast ('N clientes esperando há mais de 5 min / Abrir') still appears over the full-page Launcher panel.", "The Home h1 has no data-testid='lb-page-title', unlike every other page.", "lb-fade is set on both <main> and the inner page div (double animation)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration46_launcher_redesign.py", "/app/test_reports/pytest/pytest_iter46.xml"],
+  "action_items": [
+    "Highlight the sidebar item for sub-pages ('settings:admin'): compare page.split(':')[0] === k",
+    "Recalculate billing tv_mode from the selected cards when saving, so pix-only saves pix_key",
+    "Refresh me/branding after the brand settings save so the header updates right away",
+    "Pass the unread notifications count to LauncherShell or remove the dead prop",
+    "Debounce the TvPreview code input",
+    "Exclude blocked devices from devices?expiring (or show their state) so the list matches the summary count",
+    "Mobile: collapsible sidebar and a way to open the TV view"
+  ],
+  "critical_code_review_comments": [
+    "Devices date fields use the native <input type=date> (Field 'date') instead of the shadcn calendar",
+    "launcher.py is 1375 lines; consider splitting it (public/TV routes, settings, devices)",
+    "save_settings changes the reseller password before the settings upsert; this is fine, but the log entry 'Alterou as configurações' is also written for password-only changes"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration46_launcher_redesign.py"],
+  "success_rate": {"backend": "100% (14/14 new); regression 35/41, all 6 failures are the known UTC-date test assumption", "frontend": "~95% (all requested flows work; 5 low-priority UI bugs)"},
+  "seed_data_creation": "None kept. Temporary devices TSOON/TFAR/TPAST+tag (deleted, credits restored), TEST_aviso redesign notifications (deleted by id), profile/brand/notice changes (restored from a snapshot; tv_mode back to 'both'). Reseller revteste1 password restored to 12345 (verified login 200).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: bash seed script -> export ADMIN_TOKEN; pytest tests/test_iteration46_launcher_redesign.py -n 0 (it restores settings and the reseller password). Clerk tickets are single-use: regenerate with seed_test_session.py before each browser session. In Playwright use page.request for API checks (python urllib gets 403 from the ingress). The iteration43 suite fails 6 tests after 21:00 BRT because it uses UTC date.today(), while the backend uses the America/Sao_Paulo date. Not checked: real MP/Asaas payments, the logo upload in the brand tab, and an actual APK upload in the new shell (only that the wizard opens)."
+}

@@ -39,7 +39,7 @@ function Page({ page, me, s, data, load, setPage, reseller }) {
     <Resellers me={me} onChanged={load} /></>;
   if (base === "notifications") return <><PageHead title="Notificações" sub="Mensagens que aparecem na tela da TV dos seus clientes" /><Notifications data={data} onChanged={load} /></>;
   if (LOGS[base]) { const [k, t, d] = LOGS[base]; return <><PageHead title={t} sub={d} /><Logs fixed={k} /></>; }
-  if (base === "settings") return <SettingsPage me={me} initialTab={sub || "profile"} />;
+  if (base === "settings") return <SettingsPage me={me} initialTab={sub || "profile"} onSaved={load} />;
   if (base === "download") return <><PageHead title="Baixar Launcher" sub="Link, código do Downloader e guia de instalação na TV Box" /><DownloadGuide company={me.company_id} part="download" /></>;
   if (base === "password") return <><PageHead title="Senha padrão" sub="Consulta rápida da senha completa do dispositivo" /><DownloadGuide company={me.company_id} part="password" /></>;
   if (base === "videos") return <><PageHead title="Vídeos tutoriais" sub="Aprenda a usar a launcher e o painel" /><DownloadGuide company={me.company_id} part="videos" /></>;
