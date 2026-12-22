@@ -37,10 +37,19 @@ class MainActivity : Activity() {
         bridge.checkSelfUpdate()
     }
 
+    private var lastCheck = System.currentTimeMillis()
+
     override fun onResume() {
         super.onResume()
         hideBars()
         web.evaluateJavascript("window.dispatchEvent(new Event('focus'))", null)
+        // procura versão nova da launcher a cada 6 horas (e sempre que a TV volta para a tela inicial depois disso)
+        if (System.currentTimeMillis() - lastCheck > 6 * 3600 * 1000L) { lastCheck = System.currentTimeMillis(); bridge.checkSelfUpdate() }
+    }
+
+    override fun onDestroy() {
+        bridge.release()
+        super.onDestroy()
     }
 
     private fun hideBars() {

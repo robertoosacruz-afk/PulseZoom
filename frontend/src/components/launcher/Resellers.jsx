@@ -13,6 +13,9 @@ function BuyCredits({ me, onDone }) {
   const [qty, setQty] = useState(1);
   const [order, setOrder] = useState(null);
   const [busy, setBusy] = useState(false);
+  const provs = me.buy_providers || (me.buy_enabled ? ["mp"] : []);
+  const [prov, setProv] = useState(provs[0] || "mp");
+  const [cpf, setCpf] = useState("");
   useEffect(() => {
     if (!order) return;
     const t = setInterval(async () => {
@@ -21,26 +24,30 @@ function BuyCredits({ me, onDone }) {
     }, 5000);
     return () => clearInterval(t);
   }, [order, client, onDone]);
-  if (!me.buy_enabled || me.kind === "root") return null;
+  if (!provs.length || me.kind === "root") return null;
   const buy = async () => {
     setBusy(true);
-    try { setOrder((await client.post("/credits/buy", { plan, qty })).data); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    try { setOrder((await client.post("/credits/buy", { plan, qty, provider: prov, cpf })).data); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
   return (
     <div data-testid="lb-buy-credits" className="rounded-xl border border-sky-400/30 bg-sky-400/[0.04] p-3 space-y-2">
-      <p className="text-sm font-semibold text-sky-200">Comprar créditos (Pix pelo Mercado Pago)</p>
+      <p className="text-sm font-semibold text-sky-200">Comprar créditos</p>
       <div className="flex flex-wrap gap-2 items-center">
         <select data-testid="lb-buy-plan" value={plan} onChange={(e) => setPlan(e.target.value)} className={`${inputCls} w-40`}>
           {Object.entries(PL).map(([k, l]) => <option key={k} value={k}>{l} · {brl(me.prices[k])}</option>)}</select>
+        {provs.length > 1 && <select data-testid="lb-buy-provider" value={prov} onChange={(e) => setProv(e.target.value)} className={`${inputCls} w-44`}>
+          <option value="mp">Pix (Mercado Pago)</option><option value="asaas">Pix ou boleto (Asaas)</option></select>}
+        {prov === "asaas" && <input data-testid="lb-buy-cpf" value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF ou CNPJ" className={`${inputCls} w-40`} />}
         <input data-testid="lb-buy-qty" type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value)))} className={`${inputCls} w-20`} />
-        <button data-testid="lb-buy-btn" disabled={busy || !me.prices[plan]} onClick={buy} className={btnMain}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Gerar Pix {brl(me.prices[plan] * qty)}</button>
+        <button data-testid="lb-buy-btn" disabled={busy || !me.prices[plan]} onClick={buy} className={btnMain}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} {prov === "asaas" ? "Gerar cobrança" : "Gerar Pix"} {brl(me.prices[plan] * qty)}</button>
       </div>
       <Dialog open={!!order} onOpenChange={(o) => !o && setOrder(null)}>
         <DialogContent data-testid="lb-buy-qr" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-sm">
           <DialogHeader><DialogTitle>Pague o Pix · {order && brl(order.amount)}</DialogTitle></DialogHeader>
           {order?.qr_base64 && <img alt="QR Code Pix" className="mx-auto w-56 bg-white p-2 rounded" src={`data:image/png;base64,${order.qr_base64}`} />}
           <textarea readOnly value={order?.qr_code || ""} className={`${inputCls} h-20 py-2 text-[10px]`} />
-          <button className={btnGhost} onClick={() => { navigator.clipboard.writeText(order.qr_code); toast.success("Copiado"); }}>Copiar código Pix</button>
+          {order?.qr_code && <button data-testid="lb-buy-copy" className={btnGhost} onClick={() => { navigator.clipboard.writeText(order.qr_code); toast.success("Copiado"); }}>Copiar código Pix</button>}
+          {order?.invoice_url && <a data-testid="lb-buy-invoice" href={order.invoice_url} target="_blank" rel="noreferrer" className={btnMain}>Abrir fatura (Pix ou boleto)</a>}
           <p className="text-xs text-slate-400">Os créditos entram sozinhos assim que o pagamento for aprovado.</p>
         </DialogContent>
       </Dialog>

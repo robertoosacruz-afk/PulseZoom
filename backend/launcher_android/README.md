@@ -13,13 +13,20 @@ Guarde a chave: as atualizações precisam ser assinadas com a mesma chave.
 
 ## 3. Publicar
 Suba o APK num link público e cole em **Launcher Box > Configurações > Administração > Link para baixar a launcher**.
-Para a TV se atualizar sozinha, coloque a versão no nome do arquivo, ex.: `pulsezoom-launcher-v1.0.1.apk`
-(e aumente `versionCode`/`versionName` no `build.gradle.kts`).
+
+## 4. Atualização automática da launcher
+1. Aumente `versionCode` (ex.: 2 → 3) e `versionName` no `app/build.gradle.kts`.
+2. Gere o APK assinado com **a mesma chave** de antes.
+3. Em **Launcher Box > Configurações > Administração > Atualização da launcher**, envie o APK e salve.
+As TV Boxes procuram versão nova ao ligar e a cada 6 horas; quando o código da versão é maior, baixam e instalam
+(no Android 12+ a atualização pode pedir uma confirmação na tela na primeira vez).
 
 ## O que o app faz
 - Abre como **tela inicial** (botão Home) e carrega a tela da TV do painel.
 - Gera o **ID do dispositivo** (10 caracteres, sem a letra O) que você cadastra em Clientes.
-- Baixa e instala apps com progresso; avisa para desinstalar a versão antiga quando o app está marcado assim.
+- Baixa e instala apps com progresso pelo instalador oficial do Android (Android 5 a 14) e avisa a tela quando termina.
+- Mostra **Atualizar** nos apps com versão mais nova no painel e o botão **Instalar/atualizar todos**.
+- Envia ao painel a versão da launcher, o Android, o modelo e os apps instalados.
 - Lista **Todos os apps** (nome, versão, pacote) com abrir, forçar parada (abre a tela do app) e desinstalar.
 - Limpa a memória, abre Wi-Fi, configurações e data/hora (protegidos pela senha do painel).
 

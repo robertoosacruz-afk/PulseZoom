@@ -25,10 +25,11 @@ log = logging.getLogger("launcher")
 PLAN_DAYS = {"annual": 365, "two_years": 730}
 PLAN_LABEL = {"annual": "anual", "two_years": "2 anos"}
 ROOT = "root"
-ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "buy_enabled": False,
+ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "buy_enabled": False, "buy_asaas": False,
+                  "launcher": {"apk_file_id": None, "version": "", "version_code": 0, "notes": "", "updated_at": None},
                   "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": []}
-SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "pix": "", "hours": ""},
-                     "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "asaas_key": ""},
+SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "pix": "", "hours": "", "city": ""},
+                     "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "asaas_key": "", "tv_mode": "auto"},
                      "notices": {"charge24": True, "paid": True, "new_reseller": True, "credits": True, "admin_phone": ""},
                      "branding": {"name": "", "logo_file_id": None, "color": "#10B981"}}
 
@@ -61,6 +62,30 @@ def _ip(request) -> str:
     return xff[-1] if xff else (request.client.host if request.client else "")  # right-most: added by our ingress, not by the client
 
 
+def _ascii(v: str, n: int) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", v or "") if ord(c) < 128).upper().strip()[:n]
+
+
+def pix_payload(key: str, name: str, city: str, cents: int, txid: str) -> str:
+    """Static Pix "copia e cola" (BR Code / EMV) for the seller's own Pix key."""
+    f = lambda i, v: f"{i}{len(v):02d}{v}"  # noqa: E731
+    body = (f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("01", key.strip())) + f("52", "0000") + f("53", "986")
+            + (f("54", f"{cents / 100:.2f}") if cents else "") + f("58", "BR") + f("59", _ascii(name, 25) or "RECEBEDOR")
+            + f("60", _ascii(city, 15) or "BRASIL") + f("62", f("05", re.sub(r"[^A-Za-z0-9]", "", txid)[:25] or "***")) + "6304")
+    crc = 0xFFFF
+    for ch in body.encode():
+        crc ^= ch << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
+            crc &= 0xFFFF
+    return body + f"{crc:04X}"
+
+
+def asaas_url(key: str) -> str:
+    return "https://api-sandbox.asaas.com/v3" if key.startswith("$aact_hmlg") else "https://api.asaas.com/v3"
+
+
 def _mask(v: str) -> str:
     return f"{v[:6]}••••{v[-4:]}" if v and len(v) > 12 else ("••••" if v else "")
 
@@ -82,6 +107,7 @@ class ItemIn(BaseModel):
     link: str = Field("", max_length=500)
     package: str = Field("", max_length=200)
     version: str = Field("", max_length=40)
+    version_code: int = Field(0, ge=0)
     apk_file_id: Optional[str] = None
     source: Literal["apk", "manual", "package", ""] = ""
     active: bool = True
@@ -165,6 +191,8 @@ class ResellerEdit(BaseModel):
 class CreditsIn(BaseModel):
     plan: Literal["annual", "two_years"]
     qty: int = Field(ge=-100000, le=100000)
+    provider: Literal["mp", "asaas"] = "mp"
+    cpf: str = Field("", max_length=20)
 
 
 class NotifyIn(BaseModel):
@@ -304,6 +332,39 @@ async def extend_paid(d: dict, plan: dict) -> str:
     return exp
 
 
+async def buy_providers(cfg: dict) -> list[str]:
+    """How resellers may buy credits: the platform Mercado Pago and/or the panel owner's own Asaas."""
+    out = ["mp"] if cfg["buy_enabled"] else []
+    if cfg["buy_asaas"] and (await owner_settings(ROOT))["billing"]["asaas_key"]:
+        out.append("asaas")
+    return out
+
+
+async def confirm_payment(d: dict, plan: dict, owner: str, provider: str, amount: int, by: str) -> str:
+    """Client paid (automatic or manual): due date moves forward, the TV is told and the client gets a WhatsApp."""
+    exp = await extend_paid(d, plan)
+    if provider == "manual":  # automatic payments already have their own record
+        await db.lb_payments.insert_one({"_id": new_id(), "device_id": d["_id"], "owner": owner, "provider": provider, "amount": amount, "plan_id": plan["_id"],
+                                         "status": "paid", "paid_at": now_iso(), "created_at": now_iso(), "by": by})
+    await db.lb_notifications.insert_one({"_id": new_id(), "subject": "Pagamento recebido", "text": f"Obrigado! Seu plano vale até {exp[8:10]}/{exp[5:7]}/{exp[:4]}.",
+                                          "target": "device", "target_id": d["_id"], "owner": owner, "by": "Sistema", "at": now_iso()})
+    if (await owner_settings(owner))["notices"]["paid"] and d.get("whatsapp"):
+        asyncio.create_task(whatsapp(d["whatsapp"], d.get("name") or d["code"], f"✅ Pagamento recebido! Sua TV ({d['code']}) está liberada até {exp[8:10]}/{exp[5:7]}/{exp[:4]}."))
+    return exp
+
+
+async def _launcher_cfg(new, cur: dict) -> dict:
+    if not isinstance(new, dict):
+        return cur
+    out = {"apk_file_id": new.get("apk_file_id") or None, "version": str(new.get("version") or "")[:40],
+           "version_code": max(0, int(new.get("version_code") or 0)), "notes": str(new.get("notes") or "")[:500], "updated_at": cur.get("updated_at")}
+    if out["apk_file_id"] and not await db.files.find_one({"_id": out["apk_file_id"], "purpose": "launcher"}, {"_id": 1}):
+        raise HTTPException(400, "APK da launcher não encontrado")
+    if (out["apk_file_id"], out["version_code"]) != (cur.get("apk_file_id"), cur.get("version_code")):
+        out["updated_at"] = now_iso()
+    return out
+
+
 def _parse_apk(path: str) -> dict:
     from pyaxmlparser import APK
     apk = APK(path)
@@ -314,7 +375,11 @@ def _parse_apk(path: str) -> dict:
             icon = apk.get_file(icon_path)
     except Exception:
         icon = None
-    return {"name": apk.application or apk.package, "package": apk.package, "version": apk.version_name or "", "icon": icon}
+    try:
+        code = int(apk.version_code or 0)
+    except (TypeError, ValueError):
+        code = 0
+    return {"name": apk.application or apk.package, "package": apk.package, "version": apk.version_name or "", "version_code": code, "icon": icon}
 
 
 # ---------------- panel endpoints (owner and resellers) ----------------
@@ -323,7 +388,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     async def me(a=Depends(A)):
         cfg = await admin_cfg()
         return {"kind": a["kind"], "id": a["id"], "name": a["name"], "is_admin": a["is_admin"], "company_id": CURRENT_COMPANY.get(),
-                "balance": await balance(a["id"]), "limits": cfg["limits"], "prices": cfg["prices"], "buy_enabled": cfg["buy_enabled"]}
+                "balance": await balance(a["id"]), "limits": cfg["limits"], "prices": cfg["prices"], "buy_enabled": cfg["buy_enabled"],
+                "buy_providers": await buy_providers(cfg)}
 
     @r.post("/files")
     async def upload(file: UploadFile = File(...), a=Depends(A)):
@@ -370,7 +436,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
             await db.files.update_one({"_id": ic["file_id"]}, {"$set": {"purpose": "launcher"}})
             icon_id = ic["file_id"]
         return {"apk_file_id": att["file_id"], "name": info.get("name") or "", "package": info.get("package") or "",
-                "version": info.get("version") or "", "icon_file_id": icon_id, "size": len(raw)}
+                "version": info.get("version") or "", "version_code": info.get("version_code") or 0, "icon_file_id": icon_id, "size": len(raw)}
 
     # items
     @r.get("/items")
@@ -591,6 +657,13 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
             patch = {"expires_at": exp, "reload_at": now_iso()}
         elif act == "swap":
             patch = {"code": await _check_code(str(body.get("code") or ""), did), "reload_at": now_iso()}
+        elif act == "paid":
+            plan = await db.lb_plans.find_one({"_id": d.get("plan_id")}) if d.get("plan_id") else None
+            if not plan:
+                raise HTTPException(400, "Escolha um plano para o cliente antes de dar baixa")
+            exp = await confirm_payment(d, plan, a["id"], "manual", plan["price_cents"], a["name"])
+            await _log(a, "Pagamento", f"Baixa manual de {d['code']} ({plan['name']}) · vence {exp[8:10]}/{exp[5:7]}/{exp[:4]}", device=d["code"], device_id=did)
+            return {"ok": True, "expires_at": exp}
         elif act in patches:
             patch = patches[act]
         else:
@@ -707,12 +780,34 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         import saas
         cfg = await admin_cfg()
         price = cfg["prices"].get(body.plan) or 0
-        if a["kind"] == ROOT or not cfg["buy_enabled"] or price <= 0 or body.qty < 1:
+        if a["kind"] == ROOT or body.provider not in await buy_providers(cfg) or price <= 0 or body.qty < 1:
             raise HTTPException(400, "Compra de créditos indisponível")
         oid = new_id()
+        desc = f"{body.qty} crédito(s) {PLAN_LABEL[body.plan]} Launcher Box"
+        if body.provider == "asaas":
+            key = (await owner_settings(ROOT))["billing"]["asaas_key"]
+            doc = "".join(x for x in body.cpf if x.isdigit())
+            if len(doc) not in (11, 14):
+                raise HTTPException(400, "Informe o CPF ou CNPJ para pagar pelo Asaas")
+            h = {"access_token": key, "Content-Type": "application/json"}
+            async with httpx.AsyncClient(timeout=20) as c:
+                cus = await c.post(f"{asaas_url(key)}/customers", headers=h, json={"name": a["name"], "cpfCnpj": doc, "externalReference": f"lbr:{a['id']}"})
+                if cus.is_error:
+                    raise HTTPException(400, "O Asaas recusou o CPF/CNPJ informado")
+                pay = await c.post(f"{asaas_url(key)}/payments", headers=h, json={"customer": cus.json()["id"], "billingType": "UNDEFINED", "value": round(price * body.qty / 100, 2),
+                                                                                  "dueDate": _plus(_today(), 3), "description": desc, "externalReference": f"lbc:{oid}"})
+                if pay.is_error:
+                    raise HTTPException(400, "O Asaas recusou a cobrança")
+                pj = pay.json()
+                qrr = await c.get(f"{asaas_url(key)}/payments/{pj['id']}/pixQrCode", headers=h)
+                qr = qrr.json() if not qrr.is_error else {}
+            await db.lb_orders.insert_one({"_id": oid, "owner": a["id"], "plan": body.plan, "qty": body.qty, "amount": price * body.qty, "provider": "asaas",
+                                           "ext_id": pj["id"], "status": "pending", "created_at": now_iso()})
+            return {"order_id": oid, "qr_code": qr.get("payload"), "qr_base64": qr.get("encodedImage"), "amount": price * body.qty,
+                    "invoice_url": pj.get("invoiceUrl"), "provider": "asaas"}
         saas.MP_ACCOUNT.set(None)
         p = await saas.mp_request("POST", "/v1/payments", idem=oid, json={
-            "transaction_amount": round(price * body.qty / 100, 2), "payment_method_id": "pix", "description": f"{body.qty} crédito(s) {PLAN_LABEL[body.plan]} Launcher Box",
+            "transaction_amount": round(price * body.qty / 100, 2), "payment_method_id": "pix", "description": desc,
             "payer": {"email": f"revenda-{a['id'][:8]}@pulsezoom.online"}, "external_reference": f"lbc:{oid}"})
         tx = (p.get("point_of_interaction") or {}).get("transaction_data") or {}
         await db.lb_orders.insert_one({"_id": oid, "owner": a["id"], "plan": body.plan, "qty": body.qty, "amount": price * body.qty, "mp_id": str(p["id"]),
@@ -726,11 +821,17 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         if not o:
             raise HTTPException(404, "Pedido não encontrado")
         if o["status"] == "pending":
-            saas.MP_ACCOUNT.set(None)
-            p = await saas.mp_request("GET", f"/v1/payments/{o['mp_id']}")
-            if p.get("status") == "approved" and (await db.lb_orders.update_one({"_id": oid, "status": "pending"}, {"$set": {"status": "paid", "paid_at": now_iso()}})).modified_count:
+            if o.get("provider") == "asaas":
+                key = (await owner_settings(ROOT))["billing"]["asaas_key"]
+                async with httpx.AsyncClient(timeout=20) as c:
+                    st = (await c.get(f"{asaas_url(key)}/payments/{o['ext_id']}", headers={"access_token": key})).json().get("status")
+                approved = st in ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH")
+            else:
+                saas.MP_ACCOUNT.set(None)
+                approved = (await saas.mp_request("GET", f"/v1/payments/{o['mp_id']}")).get("status") == "approved"
+            if approved and (await db.lb_orders.update_one({"_id": oid, "status": "pending"}, {"$set": {"status": "paid", "paid_at": now_iso()}})).modified_count:
                 await give(a["id"], o["plan"], o["qty"])
-                await _log(a, "Créditos recebidos", f"Compra de {o['qty']} crédito(s) {PLAN_LABEL[o['plan']]} pelo Mercado Pago", kind="credit_in", plan=o["plan"], credits=o["qty"])
+                await _log(a, "Créditos recebidos", f"Compra de {o['qty']} crédito(s) {PLAN_LABEL[o['plan']]} pelo {'Asaas' if o.get('provider') == 'asaas' else 'Mercado Pago'}", kind="credit_in", plan=o["plan"], credits=o["qty"])
                 o["status"] = "paid"
         return {"status": o["status"]}
 
@@ -813,6 +914,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         for sec, defaults in SETTINGS_DEFAULTS.items():
             vals = body.get(sec) or {}
             new[sec] = {k: (vals[k] if k in vals and isinstance(vals[k], type(dv)) or (dv is None and k in vals) else cur[sec][k]) for k, dv in defaults.items()}
+        if new["billing"]["tv_mode"] not in ("auto", "pix_key", "both"):
+            new["billing"]["tv_mode"] = cur["billing"]["tv_mode"]
         for k in ("mp_token", "asaas_key"):  # masked values come back unchanged
             v = (body.get("billing") or {}).get(k)
             new["billing"][k] = cur["billing"][k] if not isinstance(v, str) or "••••" in v else v.strip()[:300]
@@ -849,6 +952,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         new = {"limits": {k: max(1, min(500, int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
                "prices": {k: max(0, int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
                "credit_days": max(1, min(3650, int(body.get("credit_days", cur["credit_days"])))), "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
+               "buy_asaas": bool(body.get("buy_asaas", cur["buy_asaas"])), "launcher": await _launcher_cfg(body.get("launcher"), cur["launcher"]),
                "download": {k: str((body.get("download") or {}).get(k, cur["download"][k]))[:500] for k in ADMIN_DEFAULTS["download"]},
                "tutorials": [{"title": str(t.get("title", ""))[:100], "url": str(t.get("url", ""))[:500], "topic": str(t.get("topic", ""))[:60]}
                              for t in (body.get("tutorials") or cur["tutorials"])[:100] if isinstance(t, dict) and t.get("url")]}
@@ -948,7 +1052,10 @@ def router(approved_user) -> APIRouter:
                "plan": plan and {"name": plan["name"], "price_cents": plan["price_cents"], "days": plan["days"]},
                "seller": {"name": st["profile"]["store"] or (rv or {}).get("name") or st["branding"]["name"], "phone": st["profile"]["phone"] or (rv or {}).get("phone", ""),
                           "pix": st["profile"]["pix"], "hours": st["profile"]["hours"]},
-               "can_pay": bool(plan and plan["price_cents"] > 0 and ((bill["mp_on"] and bill["mp_token"]) or (bill["asaas_on"] and bill["asaas_key"]))),
+               "can_pay": bool(plan and plan["price_cents"] > 0 and bill["tv_mode"] != "pix_key" and ((bill["mp_on"] and bill["mp_token"]) or (bill["asaas_on"] and bill["asaas_key"]))),
+               "pix_static": ({"key": st["profile"]["pix"], "amount_cents": plan["price_cents"],
+                               "payload": pix_payload(st["profile"]["pix"], st["profile"]["store"] or st["branding"]["name"], st["profile"]["city"], plan["price_cents"], d["code"])}
+                              if plan and plan["price_cents"] > 0 and bill["tv_mode"] in ("pix_key", "both") and st["profile"]["pix"] else None),
                "brand": {"name": st["branding"]["name"], "logo": img(st["branding"]["logo_file_id"]), "color": st["branding"]["color"]}}
         lay = await db.lb_layouts.find_one({"_id": d.get("layout_id")}) or {}
         ids = [*lay.get("banner_ids", []), *lay.get("app_ids", []), *lay.get("main_ids", []), lay.get("background_id")]
@@ -960,7 +1067,7 @@ def router(approved_user) -> APIRouter:
 
         def one(i: dict) -> dict:
             return {"id": i["_id"], "kind": i["kind"], "name": i["name"], "icon": img(i.get("file_id")), "package": i.get("package", ""),
-                    "version": i.get("version", ""), "apk": img(i.get("apk_file_id")), "link": i.get("link", ""), "uninstall_old": i.get("uninstall_old", False),
+                    "version": i.get("version", ""), "version_code": i.get("version_code", 0), "apk": img(i.get("apk_file_id")), "link": i.get("link", ""), "uninstall_old": i.get("uninstall_old", False),
                     "released": i["_id"] in released, "items": [one(items[x]) for x in i.get("item_ids", []) if x in items and items[x].get("active", True)] if i["kind"] == "drawer" else None}
         pick = lambda xs: [one(items[x]) for x in xs if x in items and items[x].get("active", True)]  # noqa: E731
         theme = await db.lb_themes.find_one({"_id": lay.get("theme_id")}) if lay.get("theme_id") else None
@@ -985,6 +1092,31 @@ def router(approved_user) -> APIRouter:
         out["notifications"] = notes
         return out
 
+    @main.get("/{company}/launcher-update")
+    async def launcher_update(company: str, request: Request):
+        """The TV Box app asks for the newest launcher APK published in the panel."""
+        await _public(company)
+        lc = (await admin_cfg())["launcher"]
+        if not lc.get("apk_file_id"):
+            return {"version_code": 0, "version": "", "url": None, "notes": ""}
+        host = request.headers.get("x-forwarded-host") or request.url.netloc
+        return {"version_code": lc["version_code"], "version": lc["version"], "notes": lc["notes"], "updated_at": lc.get("updated_at"),
+                "url": f"https://{host}/api/launcher/{company}/img/{lc['apk_file_id']}"}
+
+    @main.post("/{company}/device/{code}/report")
+    async def device_report(company: str, code: str, body: dict):
+        """What the box runs: launcher version, Android and the installed apps (shown in the panel)."""
+        await _public(company)
+        apps = [{"package": str(x.get("package") or "")[:200], "version": str(x.get("version") or "")[:40], "code": int(x.get("code") or 0)}
+                for x in (body.get("apps") or [])[:400] if isinstance(x, dict) and x.get("package")]
+        box = {"launcher_version": str(body.get("launcher_version") or "")[:40], "launcher_code": int(body.get("launcher_code") or 0),
+               "android": str(body.get("android") or "")[:20], "sdk": int(body.get("sdk") or 0), "model": str(body.get("model") or "")[:80],
+               "apps": apps, "at": now_iso()}
+        r = await db.lb_devices.update_one({"code": _norm(code)}, {"$set": {"box": box}})
+        if not r.matched_count:
+            raise HTTPException(404, "Dispositivo não registrado")
+        return {"ok": True}
+
     @main.post("/{company}/device/{code}/unlock")
     async def unlock(company: str, code: str, body: dict):
         await _public(company)
@@ -996,6 +1128,8 @@ def router(approved_user) -> APIRouter:
 
     async def _pay_provider(owner: str) -> tuple[str, dict]:
         b = (await owner_settings(owner))["billing"]
+        if b["tv_mode"] == "pix_key":
+            raise HTTPException(400, "Pague pela chave Pix e envie o comprovante ao seu revendedor.")
         if b["mp_on"] and b["mp_token"]:
             return "mp", b
         if b["asaas_on"] and b["asaas_key"]:
@@ -1022,7 +1156,7 @@ def router(approved_user) -> APIRouter:
             ext, qr, qr64 = str(p["id"]), tx.get("qr_code"), tx.get("qr_code_base64")
         else:
             h = {"access_token": b["asaas_key"], "Content-Type": "application/json"}
-            api_url = "https://api-sandbox.asaas.com/v3" if b["asaas_key"].startswith("$aact_hmlg") else "https://api.asaas.com/v3"
+            api_url = asaas_url(b["asaas_key"])
             async with httpx.AsyncClient(timeout=20) as c:
                 cus = await c.post(f"{api_url}/customers", headers=h, json={"name": d.get("name") or d["code"], "cpfCnpj": "".join(x for x in d.get("cpf", "") if x.isdigit()) or None})
                 if cus.is_error:
@@ -1053,19 +1187,15 @@ def router(approved_user) -> APIRouter:
                 saas.MP_ACCOUNT.set({"token": b["mp_token"], "secret": ""})
                 paid = (await saas.mp_request("GET", f"/v1/payments/{p['ext_id']}")).get("status") == "approved"
             else:
-                api_url = "https://api-sandbox.asaas.com/v3" if b["asaas_key"].startswith("$aact_hmlg") else "https://api.asaas.com/v3"
+                api_url = asaas_url(b["asaas_key"])
                 async with httpx.AsyncClient(timeout=20) as c:
                     paid = (await c.get(f"{api_url}/payments/{p['ext_id']}", headers={"access_token": b["asaas_key"]})).json().get("status") in ("RECEIVED", "CONFIRMED")
             if paid and (await db.lb_payments.update_one({"_id": pid, "status": "pending"}, {"$set": {"status": "paid", "paid_at": now_iso()}})).modified_count:
-                plan = await db.lb_plans.find_one({"_id": p["plan_id"]}) or {"days": 30}
-                exp = await extend_paid(d, plan)
+                plan = await db.lb_plans.find_one({"_id": p["plan_id"]}) or {"_id": p["plan_id"], "days": 30}
+                exp = await confirm_payment(d, plan, p["owner"], p["provider"], p["amount"], "Pagamento automático")
                 who = {"id": p["owner"], "name": "Pagamento automático"}
                 await _log(who, "Pagamento", f"{d['code']} pagou R$ {p['amount'] / 100:.2f} ({'Mercado Pago' if p['provider'] == 'mp' else 'Asaas'}) · vence {exp[8:10]}/{exp[5:7]}/{exp[:4]}".replace(".", ","),
                            device=d["code"])
-                await db.lb_notifications.insert_one({"_id": new_id(), "subject": "Pagamento recebido", "text": f"Obrigado! Seu plano vale até {exp[8:10]}/{exp[5:7]}/{exp[:4]}.",
-                                                      "target": "device", "target_id": d["_id"], "owner": p["owner"], "by": "Sistema", "at": now_iso()})
-                if (await owner_settings(p["owner"]))["notices"]["paid"] and d.get("whatsapp"):
-                    asyncio.create_task(whatsapp(d["whatsapp"], d.get("name") or d["code"], f"✅ Pagamento recebido! Sua TV ({d['code']}) está liberada até {exp[8:10]}/{exp[5:7]}/{exp[:4]}."))
                 p["status"] = "paid"
         return {"status": p["status"]}
 

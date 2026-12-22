@@ -3,7 +3,8 @@ import { toast } from "sonner";
 import { ChevronLeft, ChevronRight, Copy, Download, Loader2 } from "lucide-react";
 import { API } from "@/lib/api";
 import axios from "axios";
-import { Card, CrudSection, Field, useLb, errMsg, btnMain, btnGhost, inputCls } from "@/components/launcher/shared";
+import { Card, CrudSection, Field, useLb, errMsg, btnMain, btnGhost, inputCls, fmtD } from "@/components/launcher/shared";
+import { ApkUpload } from "@/components/launcher/Catalog";
 
 export function Notifications({ data, onChanged }) {
   const [rows, setRows] = useState([]);
@@ -53,12 +54,30 @@ export function Logs() {
 }
 
 const SET_FIELDS = {
-  profile: ["Perfil da empresa (aparece nas telas de cobrança da TV)", [["store", "Nome da loja"], ["phone", "Telefone / WhatsApp"], ["pix", "Chave Pix"], ["hours", "Horário de atendimento"]]],
-  billing: ["Cobranças automáticas na TV", [["mp_on", "Mercado Pago ligado", "switch"], ["mp_token", "Access Token do Mercado Pago", "password"], ["asaas_on", "Asaas ligado", "switch"], ["asaas_key", "Chave de API do Asaas", "password"]]],
+  profile: ["Perfil da empresa (aparece nas telas de cobrança da TV)", [["store", "Nome da loja (aparece no Pix)"], ["phone", "Telefone / WhatsApp"], ["pix", "Chave Pix"], ["city", "Cidade (aparece no Pix)"], ["hours", "Horário de atendimento"]]],
+  billing: ["Cobranças na TV", [["tv_mode", "Como o cliente paga na TV", "select", [["auto", "Pix automático (Mercado Pago/Asaas, libera na hora)"], ["pix_key", "Pix pela minha chave (eu dou baixa manual)"], ["both", "Os dois: o cliente escolhe"]]], ["mp_on", "Mercado Pago ligado", "switch"], ["mp_token", "Access Token do Mercado Pago", "password"], ["asaas_on", "Asaas ligado", "switch"], ["asaas_key", "Chave de API do Asaas", "password"]]],
   notices: ["Avisos no WhatsApp (pela conexão do Pulse Zoom)", [["charge24", "Cobrança 24 h antes do vencimento", "switch"], ["paid", "Pagamento recebido", "switch"], ["new_reseller", "Nova revenda", "switch"],
     ["credits", "Alteração de créditos", "switch"], ["admin_phone", "Seu WhatsApp para avisos"]]],
   branding: ["Branding", [["name", "Nome"], ["logo_file_id", "Logomarca", "image"], ["color", "Cor principal", "color"]]],
 };
+
+// The launcher APK the TV Boxes update themselves to (newer version code than the installed one).
+function LauncherUpdate({ value, set }) {
+  return (
+    <div data-testid="lb-launcher-update" className="rounded-xl border border-sky-400/20 bg-sky-400/[0.03] p-3 space-y-2">
+      <p className="text-sm font-semibold text-sky-200">Atualização automática da launcher</p>
+      <p className="text-[11px] text-slate-400">Envie o APK novo da launcher (mesma chave de assinatura e código de versão maior). As TV Boxes atualizam sozinhas ao ligar e a cada 6 horas.</p>
+      <ApkUpload testId="lb-launcher-apk" label="Enviar APK da launcher" v={value} setMany={(p) => set({ ...value, apk_file_id: p.apk_file_id, version: p.version || value.version, version_code: p.version_code || value.version_code })} />
+      {value.apk_file_id ? <p data-testid="lb-launcher-version" className="text-xs">Versão publicada: <b className="text-emerald-300">{value.version || "?"}</b> (código {value.version_code || 0}){value.updated_at && ` · desde ${fmtD(value.updated_at)}`}</p>
+        : <p className="text-xs text-slate-500">Nenhuma versão publicada.</p>}
+      <div className="grid grid-cols-2 gap-3">
+        <Field f={{ k: "adm-launcher-code", label: "Código da versão (versionCode)", t: "number" }} v={value.version_code} set={(v) => set({ ...value, version_code: v })} />
+        <Field f={{ k: "adm-launcher-notes", label: "O que mudou" }} v={value.notes} set={(v) => set({ ...value, notes: v })} />
+      </div>
+      <p className="text-[11px] text-amber-300/80">Clique em "Salvar administração" para publicar.</p>
+    </div>
+  );
+}
 
 export function Settings({ me }) {
   const { client } = useLb();
@@ -74,7 +93,7 @@ export function Settings({ me }) {
       {Object.entries(SET_FIELDS).map(([sec, [title, fs]]) => (
         <Card key={sec} data-testid={`lb-settings-${sec}`} className="space-y-3">
           <h3 className="font-semibold">{title}</h3>
-          {fs.map(([k, label, t]) => <Field key={k} f={{ k: `${sec}-${k}`, label, t }} v={s[sec][k]} set={(v) => setS((o) => ({ ...o, [sec]: { ...o[sec], [k]: v } }))} />)}
+          {fs.map(([k, label, t, opts]) => <Field key={k} f={{ k: `${sec}-${k}`, label, t, opts }} v={s[sec][k]} set={(v) => setS((o) => ({ ...o, [sec]: { ...o[sec], [k]: v } }))} />)}
         </Card>
       ))}
       <button data-testid="lb-settings-save" className={btnMain} onClick={save}>Salvar configurações</button>
@@ -88,7 +107,9 @@ export function Settings({ me }) {
             <Field f={{ k: "adm-price-2y", label: "Preço do crédito 2 ANOS (R$)", t: "money" }} v={adm.prices.two_years} set={(v) => setA("prices", "two_years", v)} />
             <Field f={{ k: "adm-credit-days", label: "Validade dos créditos (dias)", t: "number" }} v={adm.credit_days} set={(v) => setA("credit_days", null, v)} />
             <Field f={{ k: "adm-buy", label: "Revendas compram créditos pelo Mercado Pago", t: "switch" }} v={adm.buy_enabled} set={(v) => setA("buy_enabled", null, v)} />
+            <Field f={{ k: "adm-buy-asaas", label: "Revendas compram créditos pelo Asaas (Pix ou boleto, na chave Asaas acima)", t: "switch" }} v={adm.buy_asaas} set={(v) => setA("buy_asaas", null, v)} />
           </div>
+          <LauncherUpdate value={adm.launcher} set={(v) => setA("launcher", null, v)} />
           <Field f={{ k: "adm-dl-url", label: "Link para baixar a launcher (APK)" }} v={adm.download.url} set={(v) => setA("download", "url", v)} />
           <Field f={{ k: "adm-dl-code", label: "Código do Downloader" }} v={adm.download.downloader_code} set={(v) => setA("download", "downloader_code", v)} />
           <Field f={{ k: "adm-tutorials", label: "Vídeos tutoriais (um por linha: tema | título | link)", t: "textarea" }}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import axios from "axios";
 import { QRCodeSVG } from "qrcode.react";
-import { Wifi, Settings, Bell, Grid3x3, Trash2, RefreshCw, X, Folder } from "lucide-react";
+import { Wifi, Settings, Bell, Grid3x3, Trash2, RefreshCw, X, Folder, Download, ShieldCheck } from "lucide-react";
 import { API } from "@/lib/api";
 
 const bridge = () => window.PulseBox; // set by the Android app; absent in a normal browser
@@ -54,10 +54,18 @@ function Clock({ size, allow }) {
   return allow ? <button data-tv data-testid="tv-clock" onClick={() => bridge()?.openDateSettings?.()} className="text-right outline-none focus:ring-4 rounded-lg px-2">{body}</button> : <div data-testid="tv-clock" className="text-right">{body}</div>;
 }
 
+// "missing" = not on the box yet, "update" = the panel has a newer APK, "ok" = ready to open.
+function appStatus(app) {
+  const b = bridge();
+  if (!b || app.kind === "drawer" || app.kind === "link" || !app.package) return "ok";
+  if (!b.isInstalled?.(app.package)) return app.apk || app.link ? "missing" : "ok";
+  return app.apk && b.needsUpdate?.(app.package, app.version || "", app.version_code || 0) ? "update" : "ok";
+}
+
 function launch(app, setMsg) {
   const b = bridge();
   if (b) {
-    if (app.package && b.isInstalled?.(app.package) && !(app.apk && b.needsUpdate?.(app.package, app.version || ""))) return b.openApp(app.package);
+    if (app.package && appStatus(app) === "ok" && b.isInstalled?.(app.package)) return b.openApp(app.package);
     if (app.apk || app.link) return b.installApk(app.apk || app.link, app.package || "", !!app.uninstall_old);
     if (app.package) return b.openApp(app.package);
   }
@@ -78,11 +86,18 @@ function PayBox({ cfg, company, onPaid }) {
     const r = await axios.get(`${API}/launcher/${company}/device/${cfg.code}/pay/${pay.payment_id}`).catch(() => null);
     if (r?.data.status === "paid") { setState("Pagamento confirmado!"); onPaid(); } else setState("Pagamento ainda não confirmado. Tente de novo em alguns segundos.");
   };
+  const px = cfg.pix_static;
   return (
     <div data-testid="tv-pay" className="flex flex-col items-center gap-3">
+      {px && !pay && (
+        <div data-testid="tv-pix-static" className="flex flex-col items-center gap-2 text-center">
+          <div className="bg-white p-3 rounded-xl"><QRCodeSVG value={px.payload} size={cfg.can_pay ? 150 : 208} /></div>
+          <p className="text-lg">Pix {brl(px.amount_cents)} · chave <b>{px.key}</b></p>
+          <p className="text-sm opacity-75 max-w-xs">Depois de pagar, envie o comprovante{cfg.seller?.phone ? ` para ${cfg.seller.phone}` : " ao seu revendedor"}. A TV libera quando ele confirmar.</p>
+        </div>)}
       {pay ? (pay.qr_base64 ? <img alt="QR Code Pix" src={`data:image/png;base64,${pay.qr_base64}`} className="w-56 h-56 bg-white p-2 rounded-xl" />
         : <div className="bg-white p-3 rounded-xl"><QRCodeSVG value={pay.qr_code || ""} size={208} /></div>)
-        : cfg.can_pay && <Tile testId="tv-pay-generate" autoFocus sel="#10B981" onClick={gen} className="px-8 py-4 bg-emerald-500 text-emerald-950 font-bold text-xl">Pagar {cfg.plan && brl(cfg.plan.price_cents)} com Pix</Tile>}
+        : cfg.can_pay && <Tile testId="tv-pay-generate" autoFocus sel="#10B981" onClick={gen} className="px-8 py-4 bg-emerald-500 text-emerald-950 font-bold text-xl">{px ? "Pix automático (libera na hora)" : `Pagar ${cfg.plan ? brl(cfg.plan.price_cents) : ""} com Pix`}</Tile>}
       <Tile testId="tv-reload" sel="#38BDF8" onClick={check} className="px-10 py-4 bg-sky-500 text-sky-950 font-extrabold text-2xl inline-flex items-center gap-2"><RefreshCw className="h-6 w-6" /> RECARREGAR</Tile>
       {state && <p data-testid="tv-pay-state" className="text-lg opacity-80">{state}</p>}
     </div>
@@ -125,6 +140,9 @@ export default function TvScreen() {
   const [msg, setMsg] = useState("");
   const [bi, setBi] = useState(0);
   const lastReload = useRef(null);
+  const [, setTick] = useState(0);
+  const queue = useRef([]);
+  const reported = useRef(0);
   const load = useCallback(async () => {
     if (!code) return;
     const r = await axios.get(`${API}/launcher/${company}/device/${code}`).catch(() => null);
@@ -135,6 +153,23 @@ export default function TvScreen() {
   useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
   useEffect(() => { const t = setInterval(() => setBi((x) => x + 1), 8000); return () => clearInterval(t); }, []);
   useEffect(() => { window.__pzToast = setMsg; }, []);
+  useEffect(() => {
+    window.__pzInstallDone = (pkg, ok, why) => {
+      setTick((x) => x + 1);
+      if (!ok) { queue.current = []; return setMsg(why || "Instalação não concluída"); }
+      const next = queue.current.shift();
+      if (next) bridge()?.installApk(next.apk || next.link, next.package || "", !!next.uninstall_old); else setMsg("Apps prontos");
+    };
+    const f = () => setTick((x) => x + 1);
+    window.addEventListener("focus", f);
+    return () => window.removeEventListener("focus", f);
+  }, []);
+  useEffect(() => {  // tells the panel which launcher, Android and apps this box has (every 30 min)
+    const b = bridge();
+    if (!b?.getInfo || !cfg || cfg.status === "unknown" || Date.now() - reported.current < 1800000) return;
+    reported.current = Date.now();
+    try { axios.post(`${API}/launcher/${company}/device/${cfg.code}/report`, { ...JSON.parse(b.getInfo()), apps: JSON.parse(b.listApps?.() || "[]") }).catch(() => {}); } catch { /* old app version */ }
+  }, [cfg, company]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
   useSpatialNav(useCallback(() => setOverlay(null), []));
 
@@ -167,6 +202,15 @@ export default function TvScreen() {
     r?.data.ok ? fn() : setMsg("Senha incorreta");
   };
   const open = (a) => (a.kind === "drawer" ? setOverlay({ drawer: a }) : launch(a, setMsg));
+  const allApps = [...(L.main || []), ...(L.apps || []), ...[...(L.main || []), ...(L.apps || [])].flatMap((a) => a.items || [])];
+  const pending = bridge() ? allApps.filter((a, i) => allApps.findIndex((x) => x.id === a.id) === i && appStatus(a) !== "ok") : [];
+  const canInstall = (() => { try { return JSON.parse(bridge()?.getInfo?.() || "{}").can_install !== false; } catch { return true; } })();
+  const installAll = () => {
+    if (!canInstall) return bridge()?.openInstallPermission?.();
+    const [first, ...rest] = pending.filter((a) => !a.uninstall_old);
+    if (!first) return setMsg("Os apps marcados para desinstalar a versão antiga precisam ser abertos um por um.");
+    queue.current = rest; bridge().installApk(first.apk || first.link, first.package || "", false);
+  };
   const banner = L.banners?.length ? L.banners[bi % L.banners.length] : null;
   const Banner = banner && L.banner_pos !== "hidden" && (
     <Tile testId="tv-banner" sel={sel} onClick={() => banner.link && launch({ ...banner, kind: "link" }, setMsg)} className="w-full h-56 overflow-hidden"><img src={banner.icon} alt={banner.name} className="w-full h-full object-cover rounded-2xl" /></Tile>);
@@ -174,6 +218,7 @@ export default function TvScreen() {
     <Tile key={a.id} testId={`tv-app-${a.name}`} sel={sel} autoFocus={big && i === 0} onClick={() => open(a)}
       className={`relative isolate ${big ? MAIN[L.icon_size || "md"] : SZ[T.card_size || L.icon_size || "md"]} flex flex-col items-center justify-center gap-2 p-3`}>
       <div style={{ background: cardBg() }} className="absolute inset-0 rounded-2xl -z-10" />
+      {(() => { const st = appStatus(a); return st !== "ok" && <span data-testid={`tv-app-badge-${a.name}`} className={`absolute top-2 right-2 rounded-full px-2 py-0.5 text-[11px] font-bold ${st === "update" ? "bg-amber-400 text-amber-950" : "bg-sky-400 text-sky-950"}`}>{st === "update" ? "Atualizar" : "Baixar"}</span>; })()}
       {a.icon ? <img src={a.icon} alt="" className={`${big ? "h-20" : "h-14"} object-contain`} /> : a.kind === "drawer" ? <Folder className="h-12 w-12" style={{ color: T.icon }} /> : <div className="h-14 w-14 rounded-xl bg-white/10" />}
       <span className={`${big ? "text-xl" : "text-sm"} font-semibold truncate max-w-full`} style={{ color: T.text }}>{a.name}</span>
     </Tile>);
@@ -197,6 +242,10 @@ export default function TvScreen() {
             className={`w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white ${cfg.days_left === 0 ? "bg-rose-600 animate-pulse" : "bg-amber-500 text-amber-950"}`}>
             {cfg.days_left === 0 ? "URGENTE: seu plano vence hoje! Toque para pagar." : `Seu plano vence em ${cfg.days_left} dia(s). Toque para renovar.`}</button>)}
         {L.message && <p className="text-lg opacity-90">{L.message}</p>}
+        {pending.length > 0 && (
+          <button data-tv data-testid="tv-install-all" onClick={installAll} className="w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white bg-sky-500/90 text-sky-950 inline-flex items-center gap-3">
+            {canInstall ? <Download className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
+            {canInstall ? `Instalar/atualizar todos (${pending.length} app${pending.length > 1 ? "s" : ""})` : "Permitir que a launcher instale apps"}</button>)}
         {L.banner_pos === "top" && Banner}
         <div className="flex flex-wrap gap-6">{(L.main || []).map((a, i) => icon(a, true, i))}</div>
         {L.banner_pos === "middle" && Banner}

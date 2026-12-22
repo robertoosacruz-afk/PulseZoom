@@ -8,7 +8,7 @@ const SIZES = [["sm", "Pequeno"], ["md", "Médio"], ["lg", "Grande"]];
 const Thumb = ({ src }) => <div className="h-10 w-10 shrink-0 rounded-md bg-white/5 overflow-hidden">{src && <img src={src} alt="" className="h-full w-full object-cover" />}</div>;
 
 // APK sent in 1 MB pieces; the server reads name, package, version and icon from the file.
-function ApkUpload({ setMany, v }) {
+export function ApkUpload({ setMany, v, testId = "lb-apk-upload", label = "Anexar APK (nome, ícone e versão automáticos)" }) {
   const { client } = useLb();
   const [pct, setPct] = useState(null);
   const pick = async (e) => {
@@ -25,16 +25,16 @@ function ApkUpload({ setMany, v }) {
       toast.info("Lendo o APK (pode levar até 10 minutos em arquivos grandes)…");
       const form = new FormData(); form.append("upload_id", data.upload_id);
       const r = (await client.post("/apk", form, { timeout: 660000 })).data;
-      setMany({ apk_file_id: r.apk_file_id, name: v.name || r.name, package: r.package || v.package, version: r.version || v.version,
+      setMany({ apk_file_id: r.apk_file_id, name: v.name || r.name, package: r.package || v.package, version: r.version || v.version, version_code: r.version_code || 0,
         file_id: v.file_id || r.icon_file_id, source: v.source || "apk" });
       toast.success(r.package ? `APK lido: ${r.name} ${r.version}` : "APK enviado (não consegui ler os dados, preencha à mão)");
     } catch (err) { toast.error(errMsg(err, "Não foi possível enviar o APK")); } finally { setPct(null); }
   };
   return (
-    <label data-testid="lb-apk-upload" className="flex items-center gap-2 rounded-md border border-dashed border-sky-400/40 bg-sky-400/[0.04] px-3 py-2 text-xs text-sky-200 cursor-pointer">
+    <label data-testid={testId} className="flex items-center gap-2 rounded-md border border-dashed border-sky-400/40 bg-sky-400/[0.04] px-3 py-2 text-xs text-sky-200 cursor-pointer">
       {pct !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-      {pct !== null ? `Enviando ${pct}%` : v.apk_file_id ? "APK anexado · toque para atualizar o APK" : "Anexar APK (nome, ícone e versão automáticos)"}
-      <input type="file" accept=".apk,application/vnd.android.package-archive" hidden onChange={pick} data-testid="lb-apk-input" />
+      {pct !== null ? `Enviando ${pct}%` : v.apk_file_id ? "APK anexado · toque para atualizar o APK" : label}
+      <input type="file" accept=".apk,application/vnd.android.package-archive" hidden onChange={pick} data-testid={`${testId}-input`} />
     </label>
   );
 }

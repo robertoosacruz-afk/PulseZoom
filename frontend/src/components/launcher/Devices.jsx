@@ -65,7 +65,7 @@ export function Devices({ layouts, plans, onChanged }) {
     if (subject) try { await client.post("/notifications", { subject, text: window.prompt("Texto:") || "", target: "device", target_id: d.id }); toast.success("Notificação enviada"); } catch (e) { toast.error(errMsg(e)); }
   };
   const save = async (v) => {
-    const { id, state, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, ...body } = v;
+    const { id, state, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, box, ...body } = v;
     if (edit.id) await client.put(`/devices/${edit.id}`, body); else await client.post("/devices", body);
     toast.success(edit.id ? "Dispositivo salvo" : "Dispositivo cadastrado (1 crédito usado)"); done();
   };
@@ -87,6 +87,7 @@ export function Devices({ layouts, plans, onChanged }) {
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium truncate">{d.code} {d.name && <span className="text-slate-400 font-normal">· {d.name}</span>}</p>
               <p className="text-[11px] text-slate-500 truncate">vence {fmtD(d.expires_at)} · licença {fmtD(d.license_until)} · {d.owner_name}</p>
+              {d.box && <p data-testid={`lb-device-box-${d.code}`} className="text-[11px] text-sky-300/80 truncate">Launcher v{d.box.launcher_version} · Android {d.box.android} · {d.box.model} · {d.box.apps?.length || 0} app(s) · visto {new Date(d.box.at).toLocaleString("pt-BR")}</p>}
             </div>
             <span data-testid={`lb-device-state-${d.code}`} className={`text-[10px] rounded-full border px-2 py-0.5 ${cls}`}>{label}</span>
             {d.whatsapp && <a data-testid={`lb-device-wa-${d.code}`} href={`https://wa.me/${d.whatsapp.replace(/\D/g, "").replace(/^(?!55)/, "55")}`} target="_blank" rel="noreferrer" className="p-1.5 text-emerald-300"><MessageCircle className="h-4 w-4" /></a>}
@@ -95,6 +96,11 @@ export function Devices({ layouts, plans, onChanged }) {
               <DropdownMenuTrigger data-testid={`lb-device-menu-${d.code}`} className="p-1.5 text-slate-400"><MoreVertical className="h-4 w-4" /></DropdownMenuTrigger>
               <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-200">
                 <DropdownMenuItem data-testid="lb-act-renew" onClick={() => renew(d)}>Recarregar (1 crédito anual)</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-paid" onClick={async () => {
+                  if (!d.plan_id) return toast.error("Escolha um plano para o cliente antes de dar baixa");
+                  if (!window.confirm(`Confirmar o pagamento do plano de ${d.code}? Soma os dias do plano e libera a TV (não gasta crédito).`)) return;
+                  try { const r = await client.post(`/devices/${d.id}/action`, { action: "paid" }); toast.success(`Pago · vence ${fmtD(r.data.expires_at)}`); done(); } catch (e) { toast.error(errMsg(e)); }
+                }}>Confirmar pagamento (baixa manual)</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-reload" onClick={() => act(d, "reload", {}, "A TV recarrega a launcher")}>Recarregar a launcher</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-expiry" onClick={() => setExpiry({ d, v: d.expires_at || "" })}>Alterar vencimento</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-block" onClick={() => act(d, d.state === "blocked" ? "unblock" : "block", {}, d.state === "blocked" ? "Desbloqueado" : "Bloqueado")}>{d.state === "blocked" ? "Desbloquear" : "Bloquear"}</DropdownMenuItem>
