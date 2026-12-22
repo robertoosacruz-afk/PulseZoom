@@ -40,7 +40,8 @@ export function ApkUpload({ setMany, v, testId = "lb-apk-upload", label = "Anexa
   );
 }
 
-export function Catalog({ data, onChanged }) {
+export function Catalog({ data, onChanged, section }) {
+  const show = (k) => !section || section === k;
   const { company, client } = useLb();
   const by = (k) => data.items.filter((i) => i.kind === k);
   const opt = (ks) => data.items.filter((i) => ks.includes(i.kind)).map((i) => ({ id: i.id, name: `${i.name}${i.kind !== "app" ? ` (${i.kind === "drawer" ? "gaveta" : "link"})` : ""}` }));
@@ -56,7 +57,7 @@ export function Catalog({ data, onChanged }) {
   const itemBase = (kind) => ({ kind, active: true, item_ids: [], link: "", package: "", version: "", source: "", uninstall_old: false, order: 0 });
   return (
     <div className="space-y-4">
-      <CrudSection testId="lb-layouts" title="Layouts" path="/layouts" rows={data.layouts} onChanged={onChanged}
+      {show("layouts") && <CrudSection testId="lb-layouts" title="Layouts" path="/layouts" rows={data.layouts} onChanged={onChanged}
         defaults={{ logo_pos: "left", icon_size: "md", clock_size: "md", banner_pos: "top", main_ids: [], app_ids: [], banner_ids: [], release_ids: [], required_ids: [] }}
         steps={[{ title: "Dados", keys: ["name", "message", "theme_id", "logo_pos", "icon_size", "clock_size", "banner_pos"] }, { title: "Logomarca", keys: ["logo_file_id"] },
           { title: "Fundo", keys: ["background_id"] }, { title: "Apps", keys: ["main_ids", "app_ids", "banner_ids", "release_ids", "required_ids"] }]}
@@ -74,10 +75,10 @@ export function Catalog({ data, onChanged }) {
         render={(l) => <><p className="text-sm font-medium truncate">{l.name}</p><p className="text-[11px] text-slate-500">{l.main_ids?.length || 0} principais · {l.app_ids?.length || 0} secundários · {l.devices} cliente(s)</p></>}
         extra={(l) => <>
           <button data-testid={`lb-layout-copy-${l.id}`} title="Copiar" onClick={() => copy(l)} className="p-1.5 text-slate-400 hover:text-sky-300"><Copy className="h-4 w-4" /></button>
-          <button data-testid={`lb-layout-notify-${l.id}`} title="Notificar clientes do layout" onClick={() => notifyLayout(l)} className="p-1.5 text-slate-400 hover:text-amber-300"><Bell className="h-4 w-4" /></button></>} />
+          <button data-testid={`lb-layout-notify-${l.id}`} title="Notificar clientes do layout" onClick={() => notifyLayout(l)} className="p-1.5 text-slate-400 hover:text-amber-300"><Bell className="h-4 w-4" /></button></>} />}
 
       {wizard && <ApkWizard item={wizard === true ? null : wizard} onClose={() => setWizard(false)} onSaved={onChanged} />}
-      <CrudSection testId="lb-apps" title="Aplicativos" path="/items" rows={by("app")} onChanged={onChanged} defaults={itemBase("app")}
+      {show("apps") && <CrudSection testId="lb-apps" title="Aplicativos" path="/items" rows={by("app")} onChanged={onChanged} defaults={itemBase("app")}
         actions={(open) => <>
           <button data-testid="lb-apps-add-auto" className={btnMain} onClick={() => setWizard(true)}>ADD APK AUTOMÁTICO</button>
           <button data-testid="lb-apps-add-manual" className={btnGhost} onClick={() => open({ source: "manual" })}>ADD APK MANUAL</button>
@@ -92,26 +93,26 @@ export function Catalog({ data, onChanged }) {
         extra={(a) => <button data-testid={`lb-app-replace-${a.id}`} title="Trocar APK (versão nova)" onClick={() => setWizard(a)} className="p-1.5 text-slate-400 hover:text-sky-300 inline-flex items-center gap-1 text-[11px]"><RefreshCw className="h-4 w-4" /> Trocar APK</button>}
         render={(a) => <div className="flex items-center gap-3"><Thumb src={img(a)} /><div className="min-w-0"><p className="text-sm font-medium truncate">{a.name}
           {a.active ? <span data-testid={`lb-app-active-${a.id}`} className="ml-2 text-[10px] rounded bg-emerald-500/15 text-emerald-300 px-1.5">ATIVO</span> : <span className="ml-2 text-[10px] rounded bg-white/10 text-slate-400 px-1.5">INATIVO</span>}</p>
-          <p className="text-[11px] text-slate-500 truncate">{a.package || "sem pacote"} {a.version && `· v${a.version}`} · {a.layouts} layout(s){a.apk_file_id ? " · APK" : ""}</p></div></div>} />
+          <p className="text-[11px] text-slate-500 truncate">{a.package || "sem pacote"} {a.version && `· v${a.version}`} · {a.layouts} layout(s){a.apk_file_id ? " · APK" : ""}</p></div></div>} />}
 
-      <CrudSection testId="lb-drawers" title="Gavetas (pastas)" path="/items" rows={by("drawer")} onChanged={onChanged} defaults={itemBase("drawer")}
+      {show("drawers") && <CrudSection testId="lb-drawers" title="Gavetas (pastas)" path="/items" rows={by("drawer")} onChanged={onChanged} defaults={itemBase("drawer")}
         fields={[{ k: "name", label: "Nome da gaveta" }, { k: "file_id", label: "Ícone", t: "image" }, { k: "item_ids", label: "Apps e links dentro", t: "multi", opts: opt(["app", "link"]) }]}
         toBody={({ layouts, id, owner, created_at, ...b }) => b}
-        render={(g) => <div className="flex items-center gap-3"><Thumb src={img(g)} /><div><p className="text-sm font-medium">{g.name}</p><p className="text-[11px] text-slate-500">{g.item_ids?.length || 0} item(ns)</p></div></div>} />
+        render={(g) => <div className="flex items-center gap-3"><Thumb src={img(g)} /><div><p className="text-sm font-medium">{g.name}</p><p className="text-[11px] text-slate-500">{g.item_ids?.length || 0} item(ns)</p></div></div>} />}
 
-      <CrudSection testId="lb-links" title="Links" path="/items" rows={by("link")} onChanged={onChanged} defaults={itemBase("link")}
+      {show("links") && <CrudSection testId="lb-links" title="Links" path="/items" rows={by("link")} onChanged={onChanged} defaults={itemBase("link")}
         fields={[{ k: "name", label: "Nome" }, { k: "link", label: "Endereço (https://...)" }, { k: "file_id", label: "Ícone", t: "image" }]}
         toBody={({ layouts, id, owner, created_at, ...b }) => b}
-        render={(g) => <div className="flex items-center gap-3"><Thumb src={img(g)} /><div className="min-w-0"><p className="text-sm font-medium">{g.name}</p><p className="text-[11px] text-slate-500 truncate">{g.link}</p></div></div>} />
+        render={(g) => <div className="flex items-center gap-3"><Thumb src={img(g)} /><div className="min-w-0"><p className="text-sm font-medium">{g.name}</p><p className="text-[11px] text-slate-500 truncate">{g.link}</p></div></div>} />}
 
-      {[["banner", "Banners", "lb-banners"], ["background", "Planos de fundo", "lb-backgrounds"]].map(([k, t, tid]) => (
+      {[["banner", "Banners", "lb-banners"], ["background", "Planos de fundo", "lb-backgrounds"]].filter(([k]) => show(k)).map(([k, t, tid]) => (
         <CrudSection key={k} testId={tid} title={t} path="/items" rows={by(k)} onChanged={onChanged} defaults={itemBase(k)}
           fields={[{ k: "name", label: "Nome" }, { k: "file_id", label: "Imagem (1920×1080 recomendado)", t: "image", wide: true }, ...(k === "banner" ? [{ k: "active", label: "Ativo", t: "switch" }] : [])]}
           toBody={({ layouts, id, owner, created_at, ...b }) => b}
           render={(g) => <div className="flex items-center gap-3"><div className="h-10 w-20 rounded bg-white/5 overflow-hidden">{img(g) && <img src={img(g)} alt="" className="h-full w-full object-cover" />}</div><p className="text-sm">{g.name}</p></div>} />
       ))}
 
-      <CrudSection testId="lb-themes" title="Temas" path="/themes" rows={data.themes} onChanged={onChanged}
+      {show("themes") && <CrudSection testId="lb-themes" title="Temas" path="/themes" rows={data.themes} onChanged={onChanged}
         defaults={{ text: "#FFFFFF", card: "#1F2937", select: "#10B981", icon: "#FFFFFF", opacity: 80, card_size: "md", extra_card: false, default: false }}
         fields={[{ k: "name", label: "Nome" }, { k: "text", label: "Cor dos textos", t: "color" }, { k: "card", label: "Cor dos cards", t: "color" }, { k: "select", label: "Cor da seleção", t: "color" },
           { k: "icon", label: "Cor dos ícones", t: "color" }, { k: "opacity", label: "Transparência dos cards (0-100)", t: "number" }, { k: "card_size", label: "Tamanho dos cards", t: "select", opts: SIZES },
@@ -120,16 +121,16 @@ export function Catalog({ data, onChanged }) {
         render={(t) => <div className="flex items-center gap-3">
           <div data-testid={`lb-theme-preview-${t.id}`} className="h-10 w-24 rounded-md grid grid-cols-3 gap-1 p-1" style={{ background: "#05070b" }}>
             {[0, 1, 2].map((i) => <div key={i} className="rounded-sm" style={{ background: t.card, opacity: t.opacity / 100, outline: i === 1 ? `2px solid ${t.select}` : "none" }} />)}</div>
-          <p className="text-sm">{t.name}{t.default && <span className="ml-2 text-[10px] text-emerald-300">PADRÃO</span>}</p></div>} />
+          <p className="text-sm">{t.name}{t.default && <span className="ml-2 text-[10px] text-emerald-300">PADRÃO</span>}</p></div>} />}
 
-      <CrudSection testId="lb-plans" title="Planos de cliente" path="/plans" rows={data.plans} onChanged={onChanged}
+      {show("plans") && <CrudSection testId="lb-plans" title="Planos de cliente" path="/plans" rows={data.plans} onChanged={onChanged}
         defaults={{ price_cents: 0, days: 30, period: "monthly", charge_mode: "add_current", devices: 1 }}
         fields={[{ k: "name", label: "Nome" }, { k: "price_cents", label: "Valor (R$)", t: "money" }, { k: "days", label: "Dias", t: "number" },
           { k: "period", label: "Tipo", t: "select", opts: [["monthly", "Mensal"], ["bimonthly", "Bimestral"], ["quarterly", "Trimestral"], ["semiannual", "Semestral"], ["annual", "Anual"]] },
           { k: "charge_mode", label: "Tipo de cobrança", t: "select", opts: [["add_current", "Somar na validade atual"], ["add_payment", "Somar na data do pagamento"]] },
           { k: "devices", label: "Dispositivos por plano", t: "number" }]}
         toBody={({ id, owner, created_at, ...b }) => b}
-        render={(p) => <><p className="text-sm font-medium">{p.name} · {brl(p.price_cents)}</p><p className="text-[11px] text-slate-500">{p.days} dias · {p.charge_mode === "add_current" ? "soma na validade" : "soma na data do pagamento"} · {p.devices} disp.</p></>} />
+        render={(p) => <><p className="text-sm font-medium">{p.name} · {brl(p.price_cents)}</p><p className="text-[11px] text-slate-500">{p.days} dias · {p.charge_mode === "add_current" ? "soma na validade" : "soma na data do pagamento"} · {p.devices} disp.</p></>} />}
     </div>
   );
 }

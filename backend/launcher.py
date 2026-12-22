@@ -28,7 +28,7 @@ ROOT = "root"
 ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "buy_enabled": False, "buy_asaas": False,
                   "launcher": {"apk_file_id": None, "version": "", "version_code": 0, "notes": "", "updated_at": None},
                   "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": []}
-SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "pix": "", "hours": "", "city": ""},
+SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "email": "", "pix": "", "pix_type": "", "hours": "", "city": ""},
                      "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "asaas_key": "", "tv_mode": "auto"},
                      "notices": {"charge24": True, "paid": True, "new_reseller": True, "credits": True, "admin_phone": ""},
                      "branding": {"name": "", "logo_file_id": None, "color": "#10B981"}}
@@ -69,9 +69,16 @@ def _int(v, default: int = 0) -> int:
         raise HTTPException(400, "Número inválido")
 
 
-def pix_key(k: str) -> str:
+def pix_key(k: str, kind: str = "") -> str:
     """Pix keys as the banks expect: e-mail and random keys as typed, CPF/CNPJ digits only, phone as +55..."""
     k = (k or "").strip()
+    if kind in ("email", "random"):
+        return k
+    if kind in ("cpf", "cnpj"):
+        return re.sub(r"\D", "", k)
+    if kind == "phone":
+        d = re.sub(r"\D", "", k)
+        return "+" + d if d.startswith("55") and len(d) >= 12 else "+55" + d
     if "@" in k or re.fullmatch(r"[0-9a-fA-F-]{36}", k):
         return k
     digits = re.sub(r"\D", "", k)
@@ -89,10 +96,10 @@ def _ascii(v: str, n: int) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", v or "") if ord(c) < 128).upper().strip()[:n]
 
 
-def pix_payload(key: str, name: str, city: str, cents: int, txid: str) -> str:
+def pix_payload(key: str, name: str, city: str, cents: int, txid: str, kind: str = "") -> str:
     """Static Pix "copia e cola" (BR Code / EMV) for the seller's own Pix key."""
     f = lambda i, v: f"{i}{len(v):02d}{v}"  # noqa: E731
-    body = (f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("01", pix_key(key))) + f("52", "0000") + f("53", "986")
+    body = (f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("01", pix_key(key, kind))) + f("52", "0000") + f("53", "986")
             + (f("54", f"{cents / 100:.2f}") if cents else "") + f("58", "BR") + f("59", _ascii(name, 25) or "RECEBEDOR")
             + f("60", _ascii(city, 15) or "BRASIL") + f("62", f("05", re.sub(r"[^A-Za-z0-9]", "", txid)[:25] or "***")) + "6304")
     crc = 0xFFFF
@@ -475,7 +482,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         cfg = await admin_cfg()
         return {"kind": a["kind"], "id": a["id"], "name": a["name"], "is_admin": a["is_admin"], "company_id": CURRENT_COMPANY.get(),
                 "balance": await balance(a["id"]), "limits": cfg["limits"], "prices": cfg["prices"], "buy_enabled": cfg["buy_enabled"],
-                "buy_providers": await buy_providers(cfg)}
+                "buy_providers": await buy_providers(cfg), "branding": (await owner_settings(a["id"]))["branding"]}
 
     @r.post("/files")
     async def upload(file: UploadFile = File(...), a=Depends(A)):
@@ -649,8 +656,10 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
 
     # devices
     @r.get("/devices")
-    async def list_devices(q: str = "", page: int = 1, a=Depends(A)):
+    async def list_devices(q: str = "", page: int = 1, expiring: bool = False, a=Depends(A)):
         f = await _q(a)
+        if expiring:
+            f["expires_at"] = {"$gte": _today(), "$lte": _plus(_today(), 5)}
         if q.strip():
             rx = {"$regex": re.escape(q.strip()), "$options": "i"}
             f["$or"] = [{"code": {"$regex": re.escape(_norm(q) or q.strip()), "$options": "i"}}, {"name": rx}, {"whatsapp": rx}]
@@ -1011,6 +1020,16 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         for sec, defaults in SETTINGS_DEFAULTS.items():
             vals = body.get(sec) or {}
             new[sec] = {k: (vals[k] if k in vals and isinstance(vals[k], type(dv)) or (dv is None and k in vals) else cur[sec][k]) for k, dv in defaults.items()}
+        if new["profile"]["pix_type"] not in ("", "cpf", "cnpj", "email", "random", "phone"):
+            new["profile"]["pix_type"] = cur["profile"]["pix_type"]
+        pw = str(body.get("new_password") or "")
+        if pw:  # resellers change their own login password here
+            if a["kind"] == ROOT:
+                raise HTTPException(400, "A senha do painel principal é a do Pulse Zoom")
+            if not 5 <= len(pw) <= 80:
+                raise HTTPException(400, "A nova senha precisa ter de 5 a 80 caracteres")
+            await db.lb_resellers.update_one({"_id": a["id"]}, {"$set": {"pw_hash": bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()}})
+            await _log(a, "Configurações", "Alterou a própria senha")
         if new["billing"]["tv_mode"] not in ("auto", "pix_key", "both"):
             new["billing"]["tv_mode"] = cur["billing"]["tv_mode"]
         for k in ("mp_token", "asaas_key"):  # masked values come back unchanged
@@ -1151,7 +1170,7 @@ def router(approved_user) -> APIRouter:
                           "pix": st["profile"]["pix"], "hours": st["profile"]["hours"]},
                "can_pay": bool(plan and plan["price_cents"] > 0 and bill["tv_mode"] != "pix_key" and ((bill["mp_on"] and bill["mp_token"]) or (bill["asaas_on"] and bill["asaas_key"]))),
                "pix_static": ({"key": st["profile"]["pix"], "amount_cents": plan["price_cents"],
-                               "payload": pix_payload(st["profile"]["pix"], st["profile"]["store"] or st["branding"]["name"], st["profile"]["city"], plan["price_cents"], d["code"])}
+                               "payload": pix_payload(st["profile"]["pix"], st["profile"]["store"] or st["branding"]["name"], st["profile"]["city"], plan["price_cents"], d["code"], st["profile"].get("pix_type", ""))}
                               if plan and plan["price_cents"] > 0 and bill["tv_mode"] in ("pix_key", "both") and st["profile"]["pix"] else None),
                "brand": {"name": st["branding"]["name"], "logo": img(st["branding"]["logo_file_id"]), "color": st["branding"]["color"]}}
         lay = await db.lb_layouts.find_one({"_id": d.get("layout_id")}) or {}

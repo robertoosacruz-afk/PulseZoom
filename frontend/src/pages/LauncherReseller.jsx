@@ -16,7 +16,7 @@ export default function LauncherReseller() {
   const [err, setErr] = useState("");
   const client = useMemo(() => sess && resellerClient(sess.token), [sess]);
   const logout = () => { localStorage.removeItem(KEY); setSess(null); };
-  if (client) return <div className="h-screen bg-[#07090D] text-slate-100"><LauncherPanel client={client} reseller onLogout={logout} /></div>;
+  if (client) return <LauncherPanel client={client} reseller onLogout={logout} />;
   const login = async (e) => {
     e.preventDefault(); setBusy(true); setErr("");
     try {

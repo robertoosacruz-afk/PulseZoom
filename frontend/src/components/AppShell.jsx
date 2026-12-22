@@ -30,7 +30,7 @@ const nav = [
   { to: "/tutorial", label: "Tutorial", icon: BookOpen, testId: "nav-tutorial" },
   { to: "/banners", label: "Banners", icon: ImageIcon, testId: "nav-banners" },
   { to: "/integracao", label: "Integração", icon: Plug, testId: "nav-integracao" },
-  { to: "/launcher-box", label: "Launcher Box", icon: Tv, testId: "nav-launcher-box" },
+  { to: "/launcher", label: "Launcher Box", icon: Tv, testId: "nav-launcher-box" },
 ];
 
 import { WaReconnectBanner } from "@/components/WaReconnectBanner";

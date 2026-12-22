@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import { Home, LayoutGrid, MonitorSmartphone, Users, Bell, ScrollText, Coins, Wallet, RefreshCw, Settings2, Download, KeyRound, ListVideo, Moon, Sun, Tv, LogOut, ArrowLeft } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+
+export const NAV = [
+  [null, [["home", "Página inicial", Home], ["launcher", "Gerenciar launcher", LayoutGrid], ["devices", "Gerenciar clientes/dispositivos", MonitorSmartphone],
+    ["resellers", "Gerenciar revendas", Users], ["notifications", "Notificações", Bell]]],
+  ["Logs", [["logs", "Logs gerais", ScrollText], ["credit_in", "Créditos recebidos", Coins], ["credit_out", "Créditos enviados", Wallet], ["recharge", "Recargas feitas", RefreshCw]]],
+  ["Sistema", [["settings", "Configurações", Settings2], ["download", "Baixar Launcher", Download], ["password", "Senha padrão", KeyRound], ["videos", "Vídeos tutoriais", ListVideo]]],
+];
+
+const THEME_KEY = "pz_lb_theme";
+
+// Theme lives on <html> so dialogs (rendered outside the panel) follow it too.
+export function useLbTheme() {
+  const [light, setLight] = useState(() => localStorage.getItem(THEME_KEY) === "light");
+  useEffect(() => {
+    const el = document.documentElement;
+    el.classList.add("lb-on");
+    el.classList.toggle("lb-light", light);
+    localStorage.setItem(THEME_KEY, light ? "light" : "dark");
+    return () => el.classList.remove("lb-on", "lb-light");
+  }, [light]);
+  return [light, setLight];
+}
+
+export function PageHead({ title, sub, children }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+      <div><h1 data-testid="lb-page-title" className="text-2xl sm:text-3xl font-extrabold tracking-tight">{title}</h1>{sub && <p className="text-sm text-[var(--lb-muted)] mt-1">{sub}</p>}</div>
+      {children && <div className="flex flex-wrap gap-2">{children}</div>}
+    </div>
+  );
+}
+
+function Sidebar({ page, setPage, unread, light, setLight }) {
+  return (
+    <nav data-testid="lb-sidebar" className="lg:w-64 shrink-0 space-y-1 lg:sticky lg:top-24 self-start">
+      {NAV.map(([group, items]) => (
+        <div key={group || "main"} className="space-y-1">
+          {group && <p className="pt-4 pb-1 px-2.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--lb-muted)]">{group}</p>}
+          {items.map(([k, label, Icon]) => (
+            <button key={k} data-testid={`lb-nav-${k}`} onClick={() => setPage(k)}
+              className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-left transition-colors ${page === k ? "bg-[var(--lb-accent)] text-[#05202a] font-semibold" : "text-[var(--lb-muted)] hover:bg-[var(--lb-hover)] hover:text-[var(--lb-text)]"}`}>
+              <Icon className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">{label}</span>
+              {k === "notifications" && unread > 0 && <span className="h-5 min-w-5 px-1 rounded-full bg-rose-500 text-white text-[11px] grid place-items-center">{unread}</span>}
+            </button>))}
+        </div>))}
+      <label data-testid="lb-theme-toggle" className="mt-3 flex items-center gap-2.5 px-2.5 py-2 text-sm text-[var(--lb-muted)] cursor-pointer">
+        {light ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}<span className="flex-1">Tema escuro</span>
+        <Switch data-testid="lb-theme-switch" checked={!light} onCheckedChange={(v) => setLight(!v)} />
+      </label>
+    </nav>
+  );
+}
+
+export function LauncherShell({ me, page, setPage, view, setView, unread, onLogout, onBack, children }) {
+  const [light, setLight] = useLbTheme();
+  return (
+    <div data-testid="lb-shell" className="lb-root min-h-screen bg-[var(--lb-bg)] text-[var(--lb-text)]">
+      <header className="sticky top-0 z-30 border-b border-[var(--lb-line)] bg-[var(--lb-bg)]/90 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-3">
+          {onBack && <button data-testid="lb-back" onClick={onBack} title="Voltar ao Pulse Zoom" className="p-2 rounded-lg text-[var(--lb-muted)] hover:bg-[var(--lb-hover)]"><ArrowLeft className="h-4 w-4" /></button>}
+          <span className="h-9 w-9 rounded-xl bg-[var(--lb-accent)] text-[#05202a] grid place-items-center"><Tv className="h-5 w-5" /></span>
+          <div className="min-w-0"><p data-testid="lb-brand" className="font-extrabold leading-tight truncate">{me.branding?.name || "Minha Launcher"}</p>
+            {me.kind !== "root" && <p className="text-[11px] text-[var(--lb-muted)] truncate">Revenda {me.name}</p>}</div>
+          <div className="flex-1" />
+          <div className="hidden sm:flex rounded-full border border-[var(--lb-line)] bg-[var(--lb-card)] p-1">
+            {[["panel", "Painel", LayoutGrid], ["tv", "Tela da TV Box", Tv]].map(([k, l, I]) => (
+              <button key={k} data-testid={`lb-view-${k}`} onClick={() => setView(k)}
+                className={`rounded-full px-4 py-1.5 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors ${view === k ? "bg-[var(--lb-accent)] text-[#05202a]" : "text-[var(--lb-muted)] hover:text-[var(--lb-text)]"}`}><I className="h-4 w-4" />{l}</button>))}
+          </div>
+          <div className="flex-1" />
+          {onLogout && <button data-testid="lb-logout" onClick={onLogout} title="Sair" className="p-2 rounded-lg text-[var(--lb-muted)] hover:text-rose-400"><LogOut className="h-5 w-5" /></button>}
+        </div>
+      </header>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
+        {view === "panel" && <Sidebar page={page} setPage={setPage} unread={unread} light={light} setLight={setLight} />}
+        <main className="flex-1 min-w-0 lb-fade">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export function TvPreview({ company }) {
+  const [code, setCode] = useState("");
+  const src = `${window.location.origin}/tv/${company}${code ? `?code=${encodeURIComponent(code)}` : ""}`;
+  return (
+    <div data-testid="lb-tv-preview" className="space-y-3">
+      <PageHead title="Tela da TV Box" sub="É assim que a TV mostra a launcher. Digite o ID de um cliente para ver a tela dele." />
+      <input data-testid="lb-tv-preview-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ID do dispositivo (opcional)"
+        className="h-10 w-full max-w-xs rounded-lg bg-[var(--lb-input)] border border-[var(--lb-line)] px-3 text-sm outline-none focus:border-[var(--lb-accent)]" />
+      <div className="aspect-video w-full rounded-2xl overflow-hidden border border-[var(--lb-line)] bg-black"><iframe key={src} title="Tela da TV" src={src} className="w-full h-full" /></div>
+    </div>
+  );
+}

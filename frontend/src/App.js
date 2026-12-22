@@ -40,7 +40,7 @@ import ClerkAuthProvider from "@/components/auth/ClerkAuthProvider";
 import { SessionError } from "@/pages/SessionError";
 import { BrandProvider } from "@/context/BrandContext";
 
-function Protected({ children }) {
+function Protected({ children, bare }) {
   const { user, error } = useAuth();
   if (error) return <SessionError />;
   if (user === undefined)
@@ -52,7 +52,7 @@ function Protected({ children }) {
   if (!user) return <Navigate to="/sign-in" replace />;
   if (user.status === "pending" || user.status === "blocked") return <PendingApproval />;
   if (!user.platform_owner && !["trial", "active"].includes(user.company_status)) return <SubscriptionBlocked />;
-  return <AppShell>{children}</AppShell>;
+  return bare ? children : <AppShell>{children}</AppShell>;
 }
 
 function PublicOnly({ children }) {
@@ -89,7 +89,8 @@ export default function App() {
           <Route path="/servidores" element={<Protected><Servers /></Protected>} />
           <Route path="/links" element={<Protected><Links /></Protected>} />
           <Route path="/integracao" element={<Protected><Integrations /></Protected>} />
-          <Route path="/launcher-box" element={<Protected><LauncherBox /></Protected>} />
+          <Route path="/launcher" element={<Protected bare><LauncherBox /></Protected>} />
+          <Route path="/launcher-box" element={<Navigate to="/launcher" replace />} />
           <Route path="/treinamentos" element={<Protected><Lessons /></Protected>} />
           <Route path="/banners" element={<Protected><Banners /></Protected>} />
           <Route path="/tutorial" element={<Protected><Tutorial /></Protected>} />

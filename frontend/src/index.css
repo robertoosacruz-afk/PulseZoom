@@ -133,3 +133,26 @@ code,
 
 @keyframes pz-spin { from { transform: perspective(400px) rotateY(0deg); } to { transform: perspective(400px) rotateY(360deg); } }
 .pz-loader { animation: pz-spin 1.1s linear infinite; box-shadow: 0 0 28px rgba(56, 189, 248, 0.35); }
+
+/* Launcher Box panel (/launcher, /revenda-tv): dark by default, light with the "Tema escuro" switch off */
+html.lb-on { --lb-bg: #0B1220; --lb-card: #111A2E; --lb-input: #0D1526; --lb-line: #1E2A44; --lb-hover: rgba(148, 163, 184, 0.08); --lb-text: #E2E8F0; --lb-muted: #94A3B8; --lb-accent: #22D3EE; }
+html.lb-on body { background: var(--lb-bg); }
+html.lb-light { --lb-bg: #F1F5F9; --lb-card: #FFFFFF; --lb-input: #F8FAFC; --lb-line: #DCE3EC; --lb-hover: rgba(15, 23, 42, 0.05); --lb-text: #0F172A; --lb-muted: #526077; --lb-accent: #0891B2; }
+html.lb-on [class*="bg-[#0E121B]"], html.lb-on [class*="bg-[#0b1020]"] { background-color: var(--lb-card) !important; }
+html.lb-on [class*="bg-[#0A0D14]"] { background-color: var(--lb-input) !important; }
+html.lb-on [class*="border-white/"] { border-color: var(--lb-line) !important; }
+html.lb-on [class*="divide-white/"] > * + * { border-color: var(--lb-line) !important; }
+html.lb-light [class*="text-slate-100"], html.lb-light [class*="text-slate-200"] { color: #0F172A !important; }
+html.lb-light [class*="text-slate-300"] { color: #334155 !important; }
+html.lb-light [class*="text-slate-400"], html.lb-light [class*="text-slate-500"] { color: #526077 !important; }
+html.lb-light [class*="bg-white/5"], html.lb-light [class*="bg-white/[0.0"], html.lb-light [class*="bg-white/10"] { background-color: rgba(15, 23, 42, 0.05) !important; }
+html.lb-light [class*="bg-black/30"] { background-color: rgba(15, 23, 42, 0.06) !important; }
+html.lb-light [class*="text-emerald-200"], html.lb-light [class*="text-emerald-300"] { color: #047857 !important; }
+html.lb-light [class*="text-sky-100"], html.lb-light [class*="text-sky-200"], html.lb-light [class*="text-sky-300"] { color: #0369A1 !important; }
+html.lb-light [class*="text-amber-100"], html.lb-light [class*="text-amber-200"], html.lb-light [class*="text-amber-300"] { color: #B45309 !important; }
+html.lb-light [class*="text-rose-300"] { color: #BE123C !important; }
+html.lb-light [class*="text-violet-100"] { color: #5B21B6 !important; }
+html.lb-light [role="dialog"] { color: #0F172A; }
+.lb-fade { animation: lbFade 0.28s ease-out both; }
+.lb-rise { animation: lbFade 0.4s ease-out both; }
+@keyframes lbFade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

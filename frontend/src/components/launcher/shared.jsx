@@ -24,11 +24,11 @@ export const STATE = {
   inactive: ["Não ativado", "text-slate-300 border-white/15 bg-white/5"],
 };
 export const errMsg = (e, fallback = "Não foi possível") => (typeof e?.response?.data?.detail === "string" ? e.response.data.detail : fallback);
-export const inputCls = "w-full h-9 rounded-md bg-[#0A0D14] border border-white/[0.08] px-3 text-sm outline-none focus:border-emerald-500/50";
+export const inputCls = "w-full h-9 rounded-md bg-[var(--lb-input,#0A0D14)] border border-[var(--lb-line,#1E2A44)] text-[var(--lb-text,#E2E8F0)] px-3 text-sm outline-none focus:border-[var(--lb-accent,#22D3EE)]";
 export const btn = "h-9 px-3 rounded-md text-sm inline-flex items-center gap-1.5 transition-colors";
-export const btnMain = `${btn} bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold disabled:opacity-50`;
-export const btnGhost = `${btn} border border-white/[0.1] text-slate-300 hover:bg-white/5`;
-export const Card = ({ children, className = "", ...p }) => <section className={`rounded-2xl border border-white/[0.07] bg-[#0E121B] p-4 ${className}`} {...p}>{children}</section>;
+export const btnMain = `${btn} bg-[var(--lb-accent,#22D3EE)] hover:brightness-110 text-[#05202a] font-semibold disabled:opacity-50`;
+export const btnGhost = `${btn} border border-[var(--lb-line,#1E2A44)] text-[var(--lb-text,#CBD5E1)] hover:bg-[var(--lb-hover,rgba(255,255,255,.05))]`;
+export const Card = ({ children, className = "", ...p }) => <section className={`rounded-2xl border border-[var(--lb-line,#1E2A44)] bg-[var(--lb-card,#111A2E)] p-4 ${className}`} {...p}>{children}</section>;
 
 export function FilePick({ value, onChange, testId, label = "Imagem", wide, accept = "image/*" }) {
   const { client, company } = useLb();

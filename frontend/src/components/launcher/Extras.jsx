@@ -24,9 +24,11 @@ export function Notifications({ data, onChanged }) {
 }
 
 const LOG_TABS = [["", "Gerais (90 dias)"], ["credit_in", "Créditos recebidos (1 ano)"], ["credit_out", "Créditos enviados"], ["recharge", "Recargas"]];
-export function Logs() {
+export function Logs({ fixed }) {
   const { client } = useLb();
-  const [kind, setKind] = useState("");
+  const [kind, setKind] = useState(fixed ?? "");
+  const [find, setFind] = useState("");
+  useEffect(() => { if (fixed !== undefined) { setKind(fixed); setPage(1); } }, [fixed]);
   const [by, setBy] = useState("");
   const [plan, setPlan] = useState("");
   const [page, setPage] = useState(1);
@@ -34,15 +36,16 @@ export function Logs() {
   useEffect(() => { client.get("/logs", { params: { kind, by, plan, page } }).then((r) => setRes(r.data)).catch(() => {}); }, [client, kind, by, plan, page]);
   return (
     <Card data-testid="lb-logs">
-      <div className="flex flex-wrap gap-1.5 mb-3">{LOG_TABS.map(([k, l]) => (
+      <input data-testid="lb-logs-find" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Buscar nos logs" className={`${inputCls} !w-full sm:!w-80 mb-3`} />
+      {fixed === undefined && <div className="flex flex-wrap gap-1.5 mb-3">{LOG_TABS.map(([k, l]) => (
         <button key={k} data-testid={`lb-logs-tab-${k || "general"}`} onClick={() => { setKind(k); setPage(1); }}
-          className={`px-3 py-1 rounded-full text-xs border ${kind === k ? "border-emerald-500/50 text-emerald-200 bg-emerald-500/10" : "border-white/[0.08] text-slate-400"}`}>{l}</button>))}</div>
+          className={`px-3 py-1 rounded-full text-xs border ${kind === k ? "border-emerald-500/50 text-emerald-200 bg-emerald-500/10" : "border-white/[0.08] text-slate-400"}`}>{l}</button>))}</div>}
       {kind === "credit_in" && <div className="flex gap-2 mb-3">
         <select data-testid="lb-logs-plan" value={plan} onChange={(e) => setPlan(e.target.value)} className={`${inputCls} w-40`}><option value="">Todos os tipos</option><option value="annual">ANUAL</option><option value="two_years">2 ANOS</option></select>
         <input data-testid="lb-logs-by" value={by} onChange={(e) => setBy(e.target.value)} placeholder="Responsável" className={`${inputCls} w-48`} /></div>}
       <div className="divide-y divide-white/[0.05]">
         {res.items.length === 0 && <p className="text-xs text-slate-500 py-2">Sem registros.</p>}
-        {res.items.map((l) => <p key={l.id} className="py-1.5 text-xs"><span className="text-slate-500">{new Date(l.at).toLocaleString("pt-BR")} · {l.by}</span> · <b className="text-slate-300">{l.action}</b> {l.detail}</p>)}
+        {res.items.filter((l) => !find || `${l.by} ${l.action} ${l.detail}`.toLowerCase().includes(find.toLowerCase())).map((l) => <p key={l.id} className="py-1.5 text-xs"><span className="text-slate-500">{new Date(l.at).toLocaleString("pt-BR")} · {l.by}</span> · <b className="text-slate-300">{l.action}</b> {l.detail}</p>)}
       </div>
       <div className="flex items-center justify-end gap-2 mt-3 text-xs text-slate-400">
         <button data-testid="lb-logs-prev" disabled={page <= 1} onClick={() => setPage(page - 1)} className={btnGhost}><ChevronLeft className="h-4 w-4" /></button>
@@ -80,35 +83,25 @@ function LauncherUpdate({ value, set }) {
   );
 }
 
-export function Settings({ me }) {
+// Owner-only: limits, credit prices, launcher update, download link and tutorials.
+export function AdminPanel({ me }) {
   const { client } = useLb();
-  const [s, setS] = useState(null);
   const [adm, setAdm] = useState(null);
-  useEffect(() => { client.get("/settings").then((r) => setS(r.data)); if (me.kind === "root" && me.is_admin) client.get("/admin").then((r) => setAdm(r.data)); }, [client, me]);
-  if (!s) return null;
-  const save = async () => { try { setS((await client.put("/settings", s)).data); toast.success("Configurações salvas"); } catch (e) { toast.error(errMsg(e)); } };
+  useEffect(() => { if (me.kind === "root" && me.is_admin) client.get("/admin").then((r) => setAdm(r.data)).catch(() => {}); }, [client, me]);
+  if (!adm) return null;
   const saveAdm = async () => { try { setAdm((await client.put("/admin", adm)).data); toast.success("Administração salva"); } catch (e) { toast.error(errMsg(e)); } };
   const setA = (sec, k, v) => setAdm((o) => ({ ...o, [sec]: k ? { ...o[sec], [k]: v } : v }));
   return (
-    <div className="space-y-4">
-      {Object.entries(SET_FIELDS).map(([sec, [title, fs]]) => (
-        <Card key={sec} data-testid={`lb-settings-${sec}`} className="space-y-3">
-          <h3 className="font-semibold">{title}</h3>
-          {fs.map(([k, label, t, opts]) => <Field key={k} f={{ k: `${sec}-${k}`, label, t, opts }} v={s[sec][k]} set={(v) => setS((o) => ({ ...o, [sec]: { ...o[sec], [k]: v } }))} />)}
-        </Card>
-      ))}
-      <button data-testid="lb-settings-save" className={btnMain} onClick={save}>Salvar configurações</button>
-      {adm && (
-        <Card data-testid="lb-admin" className="space-y-3 border-amber-400/20">
-          <h3 className="font-semibold text-amber-200">Administração (só o dono)</h3>
-          <div className="grid grid-cols-2 gap-3">
+        <Card data-testid="lb-admin" className="space-y-3">
+          <h3 className="text-lg font-bold">Administração (só o dono)</h3>
+          <div className="grid sm:grid-cols-2 gap-3">
             <Field f={{ k: "adm-layouts", label: "Limite de layouts por painel", t: "number" }} v={adm.limits.layouts} set={(v) => setA("limits", "layouts", v)} />
             <Field f={{ k: "adm-apps", label: "Limite de apps por painel", t: "number" }} v={adm.limits.apps} set={(v) => setA("limits", "apps", v)} />
             <Field f={{ k: "adm-price-annual", label: "Preço do crédito ANUAL (R$)", t: "money" }} v={adm.prices.annual} set={(v) => setA("prices", "annual", v)} />
             <Field f={{ k: "adm-price-2y", label: "Preço do crédito 2 ANOS (R$)", t: "money" }} v={adm.prices.two_years} set={(v) => setA("prices", "two_years", v)} />
             <Field f={{ k: "adm-credit-days", label: "Validade dos créditos (dias)", t: "number" }} v={adm.credit_days} set={(v) => setA("credit_days", null, v)} />
             <Field f={{ k: "adm-buy", label: "Revendas compram créditos pelo Mercado Pago", t: "switch" }} v={adm.buy_enabled} set={(v) => setA("buy_enabled", null, v)} />
-            <Field f={{ k: "adm-buy-asaas", label: "Revendas compram créditos pelo Asaas (Pix ou boleto, na chave Asaas acima)", t: "switch" }} v={adm.buy_asaas} set={(v) => setA("buy_asaas", null, v)} />
+            <Field f={{ k: "adm-buy-asaas", label: "Revendas compram créditos pelo Asaas (Pix ou boleto, com a sua chave Asaas)", t: "switch" }} v={adm.buy_asaas} set={(v) => setA("buy_asaas", null, v)} />
           </div>
           <LauncherUpdate value={adm.launcher} set={(v) => setA("launcher", null, v)} />
           <Field f={{ k: "adm-dl-url", label: "Link para baixar a launcher (APK)" }} v={adm.download.url} set={(v) => setA("download", "url", v)} />
@@ -124,8 +117,6 @@ export function Settings({ me }) {
             }}><Download className="h-4 w-4" /> Baixar projeto do APK (Android Studio)</button>
           </div>
         </Card>
-      )}
-    </div>
   );
 }
 
@@ -139,7 +130,7 @@ const GUIDE = [
   ["Remapear o controle", "Use um app de remapear botões para que o botão Home do controle abra a launcher."],
 ];
 
-export function DownloadGuide({ company }) {
+export function DownloadGuide({ company, part = "download" }) {
   const [info, setInfo] = useState(null);
   const [prefix, setPrefix] = useState("");
   const [answer, setAnswer] = useState("");
@@ -157,15 +148,15 @@ export function DownloadGuide({ company }) {
   const topics = [...new Set(info.tutorials.map((t) => t.topic || "Geral"))];
   return (
     <div className="space-y-4">
-      <Card data-testid="lb-download" className="space-y-2">
+      {part === "download" && <Card data-testid="lb-download" className="space-y-2">
         <h3 className="font-semibold">Baixar a launcher</h3>
         {info.download.url ? <a data-testid="lb-download-btn" href={info.download.url} className={btnMain}><Download className="h-4 w-4" /> Baixar APK</a> : <p className="text-xs text-slate-500">O link do APK ainda não foi configurado.</p>}
         {info.download.downloader_code && <p className="text-sm">Código Downloader: <b data-testid="lb-downloader-code" className="text-emerald-300">{info.download.downloader_code}</b></p>}
         <div className="flex gap-2 items-center text-xs"><code className="flex-1 truncate rounded bg-black/30 px-2 py-1.5">{tvUrl}</code>
           <button data-testid="lb-tv-url-copy" onClick={() => { navigator.clipboard.writeText(tvUrl); toast.success("Endereço copiado"); }} className="p-1.5 text-slate-400"><Copy className="h-4 w-4" /></button></div>
         <p className="text-[11px] text-slate-500">Esse é o endereço da tela da TV (o app Android abre ele sozinho). Para testar no navegador, abra e digite um ID cadastrado.</p>
-      </Card>
-      <Card data-testid="lb-default-password" className="space-y-2">
+      </Card>}
+      {part === "password" && <Card data-testid="lb-default-password" className="space-y-2 max-w-xl">
         <h3 className="font-semibold">Consultar a senha padrão</h3>
         <p className="text-xs text-slate-400">Digite os 3 primeiros caracteres do ID do dispositivo e resolva a conta.</p>
         <div className="flex flex-wrap gap-2 items-center">
@@ -176,12 +167,13 @@ export function DownloadGuide({ company }) {
           <button data-testid="lb-pw-consult" disabled={busy || prefix.length !== 3 || !answer} className={btnMain} onClick={consult}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Consultar senha</button>
         </div>
         {pw && <p data-testid="lb-pw-result" className="text-lg">Senha padrão: <b className="text-emerald-300 tracking-widest">{pw}</b></p>}
-      </Card>
-      {info.tutorials.length > 0 && <Card data-testid="lb-tutorials" className="space-y-2"><h3 className="font-semibold">Vídeos tutoriais</h3>
+      </Card>}
+      {part === "videos" && info.tutorials.length === 0 && <Card><p className="text-sm text-[var(--lb-muted)]">Nenhum vídeo cadastrado ainda.</p></Card>}
+      {part === "videos" && info.tutorials.length > 0 && <Card data-testid="lb-tutorials" className="space-y-2"><h3 className="font-semibold">Vídeos tutoriais</h3>
         {topics.map((tp) => <div key={tp}><p className="text-xs text-emerald-300 mt-2">{tp}</p>{info.tutorials.filter((t) => (t.topic || "Geral") === tp).map((t) => (
           <a key={t.url} href={t.url} target="_blank" rel="noreferrer" className="block text-sm text-sky-300 hover:underline py-0.5">{t.title || t.url}</a>))}</div>)}</Card>}
-      <Card data-testid="lb-guide" className="space-y-2"><h3 className="font-semibold">Guia de instalação na TV Box</h3>
-        {GUIDE.map(([t, d]) => <details key={t} className="rounded-lg bg-white/[0.03] px-3 py-2"><summary className="text-sm cursor-pointer">{t}</summary><p className="text-xs text-slate-400 mt-1">{d}</p></details>)}</Card>
+      {part === "download" && <Card data-testid="lb-guide" className="space-y-2"><h3 className="font-semibold">Guia de instalação na TV Box</h3>
+        {GUIDE.map(([t, d]) => <details key={t} className="rounded-lg bg-white/[0.03] px-3 py-2"><summary className="text-sm cursor-pointer">{t}</summary><p className="text-xs text-slate-400 mt-1">{d}</p></details>)}</Card>}
     </div>
   );
 }
