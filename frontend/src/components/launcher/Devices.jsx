@@ -36,6 +36,46 @@ function DeviceLogs({ d, onClose }) {
   );
 }
 
+// Moves the activation (license, plan, due date, layout) of a client to another TV Box ID, without spending a credit.
+function SwapDialog({ d, onClose, onDone }) {
+  const { client } = useLb();
+  const [code, setCode] = useState("");
+  const [name, setName] = useState(d.name || "");
+  const [waiting, setWaiting] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { client.get("/waiting-devices").then((r) => setWaiting(r.data)).catch(() => {}); }, [client]);
+  const go = async () => {
+    const c = code.trim().toUpperCase();
+    if (c.length < 3) return toast.error("Informe o ID da TV Box nova");
+    if (!window.confirm(`Passar a ativação de ${d.code} para ${c}? A TV Box antiga deixa de funcionar com esta ativação.`)) return;
+    setBusy(true);
+    try { await client.post(`/devices/${d.id}/action`, { action: "swap", code: c, name }); toast.success(`Ativação passada para ${c} (sem gastar crédito)`); onDone(); onClose(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-testid="lb-swap-dialog" className="max-w-md bg-[var(--lb-card,#111A2E)] border-[var(--lb-line,#1E2A44)] text-[var(--lb-text,#E2E8F0)]">
+        <DialogHeader><DialogTitle>Trocar dispositivo</DialogTitle></DialogHeader>
+        <p className="text-xs text-[var(--lb-muted,#94A3B8)]">A ativação (licença, plano, vencimento e layout) vai para a TV Box nova. Não gasta crédito.</p>
+        <label className="block text-xs text-[var(--lb-muted,#94A3B8)]">ID antigo
+          <input data-testid="lb-swap-old" value={d.code} readOnly className={`${inputCls} mt-1 opacity-70`} /></label>
+        <label className="block text-xs text-[var(--lb-muted,#94A3B8)]">ID novo (aparece na tela da TV Box nova)
+          <input data-testid="lb-swap-new" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Ex.: 6Q3683KYPX" className={`${inputCls} mt-1 font-mono`} /></label>
+        <p className="text-[11px] text-amber-500">Atenção à letra O: o ID usa o número zero (0).</p>
+        {waiting.length > 0 && <div data-testid="lb-swap-waiting" className="space-y-1">
+          <p className="text-xs text-[var(--lb-muted,#94A3B8)]">TV Boxes aguardando ativação (últimas 24 h) — toque para usar:</p>
+          <div className="flex flex-wrap gap-1.5">{waiting.map((w) => (
+            <button key={w.code} data-testid={`lb-swap-pick-${w.code}`} onClick={() => setCode(w.code)}
+              className={`rounded-full border px-2.5 py-1 text-xs font-mono transition-colors ${code === w.code ? "border-[var(--lb-accent,#22D3EE)] text-[var(--lb-accent,#22D3EE)]" : "border-[var(--lb-line,#1E2A44)]"}`}>{w.code}</button>))}</div></div>}
+        <label className="block text-xs text-[var(--lb-muted,#94A3B8)]">Nome do cliente
+          <input data-testid="lb-swap-name" value={name} onChange={(e) => setName(e.target.value)} className={`${inputCls} mt-1`} /></label>
+        {d.swaps?.length > 0 && <p className="text-[11px] text-[var(--lb-muted,#94A3B8)]">Trocas anteriores: {d.swaps.map((x) => `${x.from} → ${x.to} (${fmtD(x.at)})`).join(" · ")}</p>}
+        <button data-testid="lb-swap-submit" disabled={busy} onClick={go} className={btnMain}>Trocar dispositivo</button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function Devices({ layouts, plans, onChanged }) {
   const { client } = useLb();
   const [q, setQ] = useState("");
@@ -45,6 +85,7 @@ export function Devices({ layouts, plans, onChanged }) {
   const [logs, setLogs] = useState(null);
   const [sel, setSel] = useState([]);
   const [expiry, setExpiry] = useState(null);
+  const [swap, setSwap] = useState(null);
   const load = useCallback(() => client.get("/devices", { params: { q, page } }).then((r) => setRes(r.data)).catch((e) => toast.error(errMsg(e, "Não foi possível buscar"))), [client, q, page]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const done = () => { load(); onChanged(); };
@@ -65,7 +106,7 @@ export function Devices({ layouts, plans, onChanged }) {
     if (subject) try { await client.post("/notifications", { subject, text: window.prompt("Texto:") || "", target: "device", target_id: d.id }); toast.success("Notificação enviada"); } catch (e) { toast.error(errMsg(e)); }
   };
   const save = async (v) => {
-    const { id, state, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, box, ...body } = v;
+    const { id, state, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, box, swaps, ...body } = v;
     if (edit.id) await client.put(`/devices/${edit.id}`, body); else await client.post("/devices", body);
     toast.success(edit.id ? "Dispositivo salvo" : "Dispositivo cadastrado (1 crédito usado)"); done();
   };
@@ -106,7 +147,7 @@ export function Devices({ layouts, plans, onChanged }) {
                 <DropdownMenuItem data-testid="lb-act-block" onClick={() => act(d, d.state === "blocked" ? "unblock" : "block", {}, d.state === "blocked" ? "Desbloqueado" : "Bloqueado")}>{d.state === "blocked" ? "Desbloquear" : "Bloquear"}</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-pw-off" onClick={() => act(d, "passwords_off", {}, "Senhas desativadas por 15 minutos")}>Desativar senhas (15 min)</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-no-cache" onClick={() => act(d, "no_cache", {}, "Cache desativado por 15 minutos")}>Desabilitar cache temporário</DropdownMenuItem>
-                <DropdownMenuItem data-testid="lb-act-swap" onClick={() => { const c = window.prompt("ID do novo dispositivo:"); c && act(d, "swap", { code: c }, "Ativação migrada para o novo ID"); }}>Trocar dispositivo</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-swap" onClick={() => setSwap(d)}>Trocar dispositivo</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-notify" onClick={() => notify(d)}>Enviar notificação</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-logs" onClick={() => setLogs(d)}>Ver logs</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-delete" className="text-rose-300" onClick={async () => { if (window.confirm(`Excluir ${d.code}?`)) try { await client.delete(`/devices/${d.id}`); toast.success("Excluído"); done(); } catch (e) { toast.error(errMsg(e)); } }}>Excluir</DropdownMenuItem>
@@ -124,6 +165,7 @@ export function Devices({ layouts, plans, onChanged }) {
       {edit && <FormDialog open testId="lb-device-form" title={edit.id ? `Editar ${edit.code}` : "Cadastrar dispositivo"} fields={fields(layouts, plans, !edit.id)}
         steps={edit.id ? undefined : STEPS} initial={edit} onClose={() => setEdit(null)} onSubmit={save} />}
       {logs && <DeviceLogs d={logs} onClose={() => setLogs(null)} />}
+      {swap && <SwapDialog d={swap} onClose={() => setSwap(null)} onDone={done} />}
       <Dialog open={!!expiry} onOpenChange={(o) => !o && setExpiry(null)}>
         <DialogContent data-testid="lb-expiry-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-xs">
           <DialogHeader><DialogTitle>Alterar vencimento {expiry?.d.code}</DialogTitle></DialogHeader>

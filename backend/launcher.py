@@ -784,7 +784,14 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
                 raise HTTPException(400, "Data inválida")
             patch = {"expires_at": exp, "reload_at": now_iso()}
         elif act == "swap":
-            patch = {"code": await _check_code(str(body.get("code") or ""), did), "reload_at": now_iso()}
+            new = await _check_code(str(body.get("code") or ""), did)
+            if new == d["code"]:
+                raise HTTPException(400, "O ID novo é igual ao atual")
+            patch = {"code": new, "reload_at": now_iso(), "box": None, "last_seen": None,
+                     "swaps": (d.get("swaps") or [])[-19:] + [{"from": d["code"], "to": new, "at": now_iso(), "by": a["name"]}]}
+            if str(body.get("name") or "").strip():
+                patch["name"] = str(body["name"]).strip()[:120]
+            await db.lb_waiting.update_one({"_id": new}, {"$set": {"used_at": now_iso()}})
         elif act == "paid":
             plan = await db.lb_plans.find_one({"_id": d.get("plan_id")}) if d.get("plan_id") else None
             if not plan:
@@ -801,6 +808,14 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
                   "no_cache": "Desativou o cache de", "expiry": f"Alterou o vencimento para {patch.get('expires_at', '')} de", "swap": f"Trocou para o ID {patch.get('code', '')} o"}
         await _log(a, "Dispositivo", f"{labels[act]} {d['code']}", device=d["code"], device_id=did)
         return {"ok": True}
+
+    @r.get("/waiting-devices")
+    async def waiting_devices(a=Depends(A)):
+        """TV Boxes that opened the launcher in the last 24 h with an ID nobody registered yet."""
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        rows = await db.lb_waiting.find({"seen_at": {"$gte": since}, "used_at": None}).sort("seen_at", -1).to_list(20)
+        taken = {x["code"] async for x in db.lb_devices.find({"code": {"$in": [w["_id"] for w in rows]}}, {"code": 1})}
+        return [{"code": w["_id"], "seen_at": w["seen_at"]} for w in rows if w["_id"] not in taken]
 
     @r.get("/devices/{did}/logs")
     async def device_logs(did: str, a=Depends(A)):
@@ -1173,6 +1188,8 @@ def router(approved_user) -> APIRouter:
         c = _norm(code)
         d = await db.lb_devices.find_one({"code": c})
         if not d:
+            if 3 <= len(c) <= 40 and re.fullmatch(r"[A-Z0-9]+", c):  # new boxes waiting to be activated (offered in "Trocar dispositivo")
+                await db.lb_waiting.update_one({"_id": c}, {"$set": {"seen_at": now_iso()}}, upsert=True)
             return {"status": "unknown", "code": c, "message": "Dispositivo não registrado. Informe este código ao seu revendedor."}
         await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"last_seen": now_iso()}})
         state = await device_state(d)
