@@ -38,7 +38,7 @@ function DeviceLogs({ d, onClose }) {
 
 function InfoDialog({ d, onClose }) {
   const rows = [["ID do dispositivo", d.code], ["Cliente", d.name || "—"], ["Ativação", fmtD(d.created_at)], ["Vencimento do plano", fmtD(d.expires_at)], ["Validade da licença", fmtD(d.license_until)],
-    ["Situação", d.trial ? "Em teste" : d.state], ["Último acesso", d.last_seen ? new Date(d.last_seen).toLocaleString("pt-BR") : "—"], ["Revenda", d.owner_name || "—"],
+    ["Situação", d.trial ? "Em teste" : ({ active: "Ativo", expired: "Expirado", blocked: "Bloqueado", inactive: "Inativo" }[d.state] || d.state)], ["Último acesso", d.last_seen ? new Date(d.last_seen).toLocaleString("pt-BR") : "—"], ["Revenda", d.owner_name || "—"],
     ...(d.box ? [["Launcher", `v${d.box.launcher_version}`], ["Android", d.box.android], ["Modelo", d.box.model], ["Apps instalados", String(d.box.apps?.length || 0)]] : [])];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -207,7 +207,7 @@ export function Devices({ layouts, plans, onChanged }) {
             <span data-testid={`lb-device-state-${d.code}`} className={`text-[10px] rounded-full border px-2 py-0.5 ${cls}`}>{label}</span>
             {d.whatsapp && <a data-testid={`lb-device-wa-${d.code}`} href={`https://wa.me/${d.whatsapp.replace(/\D/g, "").replace(/^(?!55)/, "55")}`} target="_blank" rel="noreferrer" className="p-1.5 text-emerald-300"><MessageCircle className="h-4 w-4" /></a>}
             <button data-testid={`lb-device-edit-${d.code}`} onClick={() => setEdit(d)} className="p-1.5 text-slate-400 hover:text-slate-100"><Pencil className="h-4 w-4" /></button>
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger data-testid={`lb-device-menu-${d.code}`} className="p-1.5 text-slate-400"><MoreVertical className="h-4 w-4" /></DropdownMenuTrigger>
               <DropdownMenuContent className="bg-[#111622] border-white/[0.08] text-slate-200">
                 <DropdownMenuItem data-testid="lb-act-renew" onClick={() => renew(d)}>Recarregar (1 crédito anual)</DropdownMenuItem>

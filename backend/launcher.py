@@ -599,6 +599,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
 
     @r.post("/items")
     async def add_item(body: ItemIn, a=Depends(A)):
+        await _check_children(body, a)
         if body.kind == "app":
             lim = (await admin_cfg())["limits"]["apps"]
             if await db.lb_items.count_documents({"kind": "app", "owner": a["id"]}) >= lim:
@@ -608,9 +609,21 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         await _log(a, "Launcher", f"Adicionou {body.kind} {body.name}")
         return _out(d)
 
+    async def _check_children(body: ItemIn, a: dict) -> None:
+        """Drawers and background packs may only hold this panel's own items; a pack needs at least 2 backgrounds."""
+        if body.kind not in ("drawer", "bgpack"):
+            return
+        want = {"bgpack": ["background"], "drawer": ["app", "link"]}[body.kind]
+        ok = await db.lb_items.count_documents({"_id": {"$in": body.item_ids}, "owner": a["id"], "kind": {"$in": want}})
+        if ok != len(set(body.item_ids)):
+            raise HTTPException(400, "Escolha apenas itens do seu painel")
+        if body.kind == "bgpack" and len(set(body.item_ids)) < 2:
+            raise HTTPException(400, "O pacote precisa de pelo menos 2 planos de fundo")
+
     @r.put("/items/{iid}")
     async def edit_item(iid: str, body: ItemIn, a=Depends(A)):
         old = await _own(db.lb_items, a, iid)
+        await _check_children(body, a)
         patch = body.model_dump()
         if old.get("apk_file_id") and patch["apk_file_id"] != old["apk_file_id"]:
             patch["apk_updated_at"] = now_iso()
@@ -622,7 +635,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     async def del_item(iid: str, a=Depends(A)):
         d = await _own(db.lb_items, a, iid)
         await db.lb_layouts.update_many({}, {"$pull": {"banner_ids": iid, "app_ids": iid, "main_ids": iid, "release_ids": iid, "required_ids": iid}})
-        await db.lb_items.update_many({"kind": "drawer"}, {"$pull": {"item_ids": iid}})
+        await db.lb_items.update_many({"kind": {"$in": ["drawer", "bgpack"]}}, {"$pull": {"item_ids": iid}})
         await db.lb_layouts.update_many({"background_id": iid}, {"$set": {"background_id": None}})
         await db.lb_items.delete_one({"_id": iid})
         await _log(a, "Launcher", f"Excluiu {d['kind']} {d['name']}")
@@ -926,7 +939,9 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     @r.delete("/devices/{did}/notes/{nid}")
     async def del_note(did: str, nid: str, a=Depends(A)):
         await _own(db.lb_devices, a, did)
-        await db.lb_notes.update_one({"_id": nid, "device_id": did}, {"$set": {"deleted": True, "deleted_by": a["name"], "deleted_at": now_iso()}})
+        r = await db.lb_notes.update_one({"_id": nid, "device_id": did, "deleted": {"$ne": True}}, {"$set": {"deleted": True, "deleted_by": a["name"], "deleted_at": now_iso()}})
+        if not r.matched_count:
+            raise HTTPException(404, "Anotação não encontrada")
         return {"ok": True}
 
     # external API key (owner only; only the hash is stored, shown once)
@@ -1340,7 +1355,7 @@ def router(approved_user) -> APIRouter:
         return StreamingResponse(resp.iter_content(chunk_size=256 * 1024), media_type=rec["content_type"], headers=headers)
 
     @main.get("/{company}/device/{code}")
-    async def device_config(company: str, code: str, request: Request):
+    async def device_config(company: str, code: str, request: Request, portal: bool = False):
         await _public(company)
         c = _norm(code)
         d = await db.lb_devices.find_one({"code": c})
@@ -1353,7 +1368,8 @@ def router(approved_user) -> APIRouter:
             return {"status": "unknown", "code": c, "message": "Dispositivo não registrado. Informe este código ao seu revendedor.",
                     "brand": {"name": br["name"], "logo": f"https://{host}/api/launcher/{company}/img/{br['logo_file_id']}" if br["logo_file_id"] else None},
                     "trial": {"available": cfg["trial_enabled"] and not await db.lb_trials.find_one({"_id": c}), "hours": cfg["trial_hours"]}}
-        await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"last_seen": now_iso()}})
+        if not portal:  # the client portal reads the same data without marking the TV online
+            await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"last_seen": now_iso()}})
         state = await device_state(d)
         host = request.headers.get("x-forwarded-host") or request.url.netloc
         base = f"https://{host}/api/launcher/{company}/img/"
@@ -1417,6 +1433,11 @@ def router(approved_user) -> APIRouter:
     async def _ext(company: str, key: str):
         import hashlib
         await _public(company)
+        now = time.time()
+        hits = [t for t in CLIENT_TRIES.get(f"ext:{company}", []) if t > now - 60]
+        if len(hits) >= 120:
+            raise HTTPException(429, "Limite de 120 chamadas por minuto")
+        CLIENT_TRIES[f"ext:{company}"] = hits + [now]
         if not key or not await db.lb_api_keys.find_one({"hash": hashlib.sha256(key.encode()).hexdigest(), "revoked": {"$ne": True}}, {"_id": 1}):
             raise HTTPException(401, "Chave da API inválida ou revogada")
 
@@ -1456,11 +1477,12 @@ def router(approved_user) -> APIRouter:
         hits = [t for t in CLIENT_TRIES.get(k, []) if t > time.time() - 600]
         if len(hits) >= 8:
             raise HTTPException(429, "Muitas tentativas. Aguarde 10 minutos.")
-        CLIENT_TRIES[k] = hits + [time.time()]
         d = await db.lb_devices.find_one({"code": _norm(str(body.get("code") or ""))})
         pw = str(body.get("password") or "")
         if not d or not d.get("client_pw_hash") or not bcrypt.checkpw(pw.encode(), d["client_pw_hash"].encode()):
+            CLIENT_TRIES[k] = hits + [time.time()]
             raise HTTPException(401, "Código ou senha incorretos")
+        CLIENT_TRIES.pop(k, None)
         return {"token": jwt.encode({"dev": d["_id"], "cid": company, "exp": int(time.time()) + 7 * 86400}, await _secret(), algorithm="HS256"), "code": d["code"]}
 
     @main.get("/{company}/client/me")

@@ -22,7 +22,7 @@ export default function LauncherClient() {
     if (!tok) return;
     try {
       const m = (await axios.get(`${API}/launcher/${company}/client/me`, { headers: { "X-LB-Client": tok } })).data;
-      setMe(m); setCfg((await axios.get(`${API}/launcher/${company}/device/${m.code}`)).data);
+      setMe(m); setCfg((await axios.get(`${API}/launcher/${company}/device/${m.code}`, { params: { portal: true } })).data);
     } catch { out(); }
   }, [tok, company]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);

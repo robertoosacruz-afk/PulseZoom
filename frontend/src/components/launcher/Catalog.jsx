@@ -139,7 +139,7 @@ export function Catalog({ data, onChanged, section }) {
           <p className="text-sm">{t.name}{t.default && <span className="ml-2 text-[10px] text-emerald-300">PADRÃO</span>}</p></div>} />}
 
       {show("bgpack") && <CrudSection testId="lb-bgpacks" title="Pacotes de planos de fundo" path="/items" rows={by("bgpack")} onChanged={onChanged}
-        defaults={itemBase("bgpack")} fields={[{ k: "name", label: "Nome do pacote" }, { k: "item_ids", label: "Planos de fundo (trocam a cada 30 s na TV)", t: "multi", opts: by("background").map((b) => [b.id, b.name]) }]}
+        defaults={itemBase("bgpack")} fields={[{ k: "name", label: "Nome do pacote" }, { k: "item_ids", label: "Planos de fundo (trocam a cada 30 s na TV)", t: "multi", opts: by("background").map((b) => ({ id: b.id, name: b.name })) }]}
         toBody={({ apk, layouts, id, owner, created_at, apk_updated_at, ...b }) => b}
         render={(g) => <p className="text-sm">{g.name} <span className="text-[11px] text-slate-500">· {g.item_ids?.length || 0} fundo(s)</span></p>} />}
       {show("plans") && <CrudSection testId="lb-plans"
