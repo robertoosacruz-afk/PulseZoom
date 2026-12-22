@@ -151,6 +151,7 @@ class LayoutIn(BaseModel):
     app_ids: list[str] = Field(default_factory=list, max_length=10)
     banner_ids: list[str] = Field(default_factory=list, max_length=20)
     release_ids: list[str] = Field(default_factory=list, max_length=13)
+    required_ids: list[str] = Field(default_factory=list, max_length=13)
     message: str = Field("", max_length=300)
 
 
@@ -494,7 +495,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     @r.delete("/items/{iid}")
     async def del_item(iid: str, a=Depends(A)):
         d = await _own(db.lb_items, a, iid)
-        await db.lb_layouts.update_many({}, {"$pull": {"banner_ids": iid, "app_ids": iid, "main_ids": iid, "release_ids": iid}})
+        await db.lb_layouts.update_many({}, {"$pull": {"banner_ids": iid, "app_ids": iid, "main_ids": iid, "release_ids": iid, "required_ids": iid}})
         await db.lb_items.update_many({"kind": "drawer"}, {"$pull": {"item_ids": iid}})
         await db.lb_layouts.update_many({"background_id": iid}, {"$set": {"background_id": None}})
         await db.lb_items.delete_one({"_id": iid})
@@ -1086,11 +1087,12 @@ def router(approved_user) -> APIRouter:
         if sub:
             items.update({i["_id"]: i for i in await db.lb_items.find({"_id": {"$in": sub}}).to_list(300)})
         released = set(lay.get("release_ids", []))
+        required = set(lay.get("required_ids", []))
 
         def one(i: dict) -> dict:
             return {"id": i["_id"], "kind": i["kind"], "name": i["name"], "icon": img(i.get("file_id")), "package": i.get("package", ""),
                     "version": i.get("version", ""), "version_code": i.get("version_code", 0), "apk": img(i.get("apk_file_id")), "link": i.get("link", ""), "uninstall_old": i.get("uninstall_old", False),
-                    "released": i["_id"] in released, "items": [one(items[x]) for x in i.get("item_ids", []) if x in items and items[x].get("active", True)] if i["kind"] == "drawer" else None}
+                    "released": i["_id"] in released, "required": i["_id"] in required, "items": [one(items[x]) for x in i.get("item_ids", []) if x in items and items[x].get("active", True)] if i["kind"] == "drawer" else None}
         pick = lambda xs: [one(items[x]) for x in xs if x in items and items[x].get("active", True)]  # noqa: E731
         theme = await db.lb_themes.find_one({"_id": lay.get("theme_id")}) if lay.get("theme_id") else None
         theme = theme or await db.lb_themes.find_one({"owner": owner, "default": True}) or {}

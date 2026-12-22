@@ -143,6 +143,7 @@ export default function TvScreen() {
   const [, setTick] = useState(0);
   const queue = useRef([]);
   const reported = useRef(0);
+  const tried = useRef({});
   const load = useCallback(async () => {
     if (!code) return;
     const r = await axios.get(`${API}/launcher/${company}/device/${code}`).catch(() => null);
@@ -157,6 +158,7 @@ export default function TvScreen() {
     window.__pzInstallDone = (pkg, ok, why) => {
       setTick((x) => x + 1);
       if (!ok) { queue.current = []; return setMsg(why || "Instalação não concluída"); }
+      tried.current[pkg] = 0;
       const next = queue.current.shift();
       if (next) bridge()?.installApk(next.apk || next.link, next.package || "", !!next.uninstall_old); else setMsg("Apps prontos");
     };
@@ -170,6 +172,20 @@ export default function TvScreen() {
     reported.current = Date.now();
     try { axios.post(`${API}/launcher/${company}/device/${cfg.code}/report`, { ...JSON.parse(b.getInfo()), apps: JSON.parse(b.listApps?.() || "[]") }).catch(() => {}); } catch { /* old app version */ }
   }, [cfg, company]);
+  useEffect(() => {  // required apps: installed/updated without a tap (each app retried at most once an hour)
+    const b = bridge();
+    if (!b?.installApk || !cfg?.layout || document.hidden || queue.current.length) return;
+    try { if (JSON.parse(b.getInfo?.() || "{}").can_install === false) return; } catch { /* old app version */ }
+    const top = [...(cfg.layout.main || []), ...(cfg.layout.apps || [])];
+    const all = [...top, ...top.flatMap((a) => a.items || [])];
+    const now = Date.now();
+    const need = all.filter((a, i) => all.findIndex((x) => x.id === a.id) === i && a.required && !a.uninstall_old && appStatus(a) !== "ok" && now - (tried.current[a.package] || 0) > 3600000);
+    if (!need.length) return;
+    need.forEach((a) => { tried.current[a.package] = now; });
+    const [first, ...rest] = need;
+    queue.current = rest; setMsg(`Instalando ${need.length} app(s) obrigatório(s)…`);
+    b.installApk(first.apk || first.link, first.package || "", false);
+  }, [cfg]);
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
   useSpatialNav(useCallback(() => setOverlay(null), []));
 

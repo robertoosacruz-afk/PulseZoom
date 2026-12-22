@@ -55,9 +55,9 @@ export function Catalog({ data, onChanged }) {
   return (
     <div className="space-y-4">
       <CrudSection testId="lb-layouts" title="Layouts" path="/layouts" rows={data.layouts} onChanged={onChanged}
-        defaults={{ logo_pos: "left", icon_size: "md", clock_size: "md", banner_pos: "top", main_ids: [], app_ids: [], banner_ids: [], release_ids: [] }}
+        defaults={{ logo_pos: "left", icon_size: "md", clock_size: "md", banner_pos: "top", main_ids: [], app_ids: [], banner_ids: [], release_ids: [], required_ids: [] }}
         steps={[{ title: "Dados", keys: ["name", "message", "theme_id", "logo_pos", "icon_size", "clock_size", "banner_pos"] }, { title: "Logomarca", keys: ["logo_file_id"] },
-          { title: "Fundo", keys: ["background_id"] }, { title: "Apps", keys: ["main_ids", "app_ids", "banner_ids", "release_ids"] }]}
+          { title: "Fundo", keys: ["background_id"] }, { title: "Apps", keys: ["main_ids", "app_ids", "banner_ids", "release_ids", "required_ids"] }]}
         fields={[{ k: "name", label: "Nome do layout" }, { k: "message", label: "Mensagem na tela (opcional)" },
           { k: "theme_id", label: "Tema", t: "select", opts: [["", "Tema padrão"], ...data.themes.map((t) => [t.id, t.name])] },
           { k: "logo_pos", label: "Posição do logo", t: "select", opts: [["left", "Esquerda"], ["center", "Centro"], ["right", "Direita"]] },
@@ -67,7 +67,8 @@ export function Catalog({ data, onChanged }) {
           { k: "main_ids", label: "Apps principais (até 3, na ordem)", t: "multi", max: 3, opts: opt(["app", "drawer", "link"]) },
           { k: "app_ids", label: "Apps secundários (até 10)", t: "multi", max: 10, opts: opt(["app", "drawer", "link"]) },
           { k: "banner_ids", label: "Banners (rodam sozinhos na TV)", t: "multi", opts: by("banner").map((b) => ({ id: b.id, name: b.name })) },
-          { k: "release_ids", label: "Liberar após vencer", hint: "Estes apps continuam abrindo com a TV vencida", t: "multi", opts: opt(["app", "drawer", "link"]) }]}
+          { k: "release_ids", label: "Liberar após vencer", hint: "Estes apps continuam abrindo com a TV vencida", t: "multi", opts: opt(["app", "drawer", "link"]) },
+          { k: "required_ids", label: "Apps obrigatórios", hint: "A TV instala e atualiza estes apps sozinha, sem precisar tocar", t: "multi", opts: opt(["app"]) }]}
         render={(l) => <><p className="text-sm font-medium truncate">{l.name}</p><p className="text-[11px] text-slate-500">{l.main_ids?.length || 0} principais · {l.app_ids?.length || 0} secundários · {l.devices} cliente(s)</p></>}
         extra={(l) => <>
           <button data-testid={`lb-layout-copy-${l.id}`} title="Copiar" onClick={() => copy(l)} className="p-1.5 text-slate-400 hover:text-sky-300"><Copy className="h-4 w-4" /></button>
