@@ -62,6 +62,28 @@ def _ip(request) -> str:
     return xff[-1] if xff else (request.client.host if request.client else "")  # right-most: added by our ingress, not by the client
 
 
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(v if v not in (None, "") else default)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Número inválido")
+
+
+def pix_key(k: str) -> str:
+    """Pix keys as the banks expect: e-mail and random keys as typed, CPF/CNPJ digits only, phone as +55..."""
+    k = (k or "").strip()
+    if "@" in k or re.fullmatch(r"[0-9a-fA-F-]{36}", k):
+        return k
+    digits = re.sub(r"\D", "", k)
+    if k.startswith("+") or (len(digits) in (12, 13) and digits.startswith("55")):
+        return "+" + digits
+    if len(digits) == 14 or re.fullmatch(r"\d{3}\.?\d{3}\.?\d{3}-\d{2}", k):
+        return digits  # CNPJ / formatted CPF
+    if len(digits) == 10 or (len(digits) == 11 and digits[2] == "9"):
+        return "+55" + digits  # DDD + phone
+    return digits or k
+
+
 def _ascii(v: str, n: int) -> str:
     import unicodedata
     return "".join(c for c in unicodedata.normalize("NFKD", v or "") if ord(c) < 128).upper().strip()[:n]
@@ -70,7 +92,7 @@ def _ascii(v: str, n: int) -> str:
 def pix_payload(key: str, name: str, city: str, cents: int, txid: str) -> str:
     """Static Pix "copia e cola" (BR Code / EMV) for the seller's own Pix key."""
     f = lambda i, v: f"{i}{len(v):02d}{v}"  # noqa: E731
-    body = (f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("01", key.strip())) + f("52", "0000") + f("53", "986")
+    body = (f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("01", pix_key(key))) + f("52", "0000") + f("53", "986")
             + (f("54", f"{cents / 100:.2f}") if cents else "") + f("58", "BR") + f("59", _ascii(name, 25) or "RECEBEDOR")
             + f("60", _ascii(city, 15) or "BRASIL") + f("62", f("05", re.sub(r"[^A-Za-z0-9]", "", txid)[:25] or "***")) + "6304")
     crc = 0xFFFF
@@ -357,7 +379,7 @@ async def _launcher_cfg(new, cur: dict) -> dict:
     if not isinstance(new, dict):
         return cur
     out = {"apk_file_id": new.get("apk_file_id") or None, "version": str(new.get("version") or "")[:40],
-           "version_code": max(0, int(new.get("version_code") or 0)), "notes": str(new.get("notes") or "")[:500], "updated_at": cur.get("updated_at")}
+           "version_code": max(0, _int(new.get("version_code"))), "notes": str(new.get("notes") or "")[:500], "updated_at": cur.get("updated_at")}
     if out["apk_file_id"] and not await db.files.find_one({"_id": out["apk_file_id"], "purpose": "launcher"}, {"_id": 1}):
         raise HTTPException(400, "APK da launcher não encontrado")
     if (out["apk_file_id"], out["version_code"]) != (cur.get("apk_file_id"), cur.get("version_code")):
@@ -661,7 +683,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
             plan = await db.lb_plans.find_one({"_id": d.get("plan_id")}) if d.get("plan_id") else None
             if not plan:
                 raise HTTPException(400, "Escolha um plano para o cliente antes de dar baixa")
-            exp = await confirm_payment(d, plan, a["id"], "manual", plan["price_cents"], a["name"])
+            exp = await confirm_payment(d, plan, d.get("owner", ROOT), "manual", plan["price_cents"], a["name"])
             await _log(a, "Pagamento", f"Baixa manual de {d['code']} ({plan['name']}) · vence {exp[8:10]}/{exp[5:7]}/{exp[:4]}", device=d["code"], device_id=did)
             return {"ok": True, "expires_at": exp}
         elif act in patches:
@@ -949,9 +971,9 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         if a["kind"] != ROOT or not a["is_admin"]:
             raise HTTPException(403, "Só o administrador")
         cur = await admin_cfg()
-        new = {"limits": {k: max(1, min(500, int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
-               "prices": {k: max(0, int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
-               "credit_days": max(1, min(3650, int(body.get("credit_days", cur["credit_days"])))), "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
+        new = {"limits": {k: max(1, min(500, _int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
+               "prices": {k: max(0, _int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
+               "credit_days": max(1, min(3650, _int(body.get("credit_days", cur["credit_days"])))), "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
                "buy_asaas": bool(body.get("buy_asaas", cur["buy_asaas"])), "launcher": await _launcher_cfg(body.get("launcher"), cur["launcher"]),
                "download": {k: str((body.get("download") or {}).get(k, cur["download"][k]))[:500] for k in ADMIN_DEFAULTS["download"]},
                "tutorials": [{"title": str(t.get("title", ""))[:100], "url": str(t.get("url", ""))[:500], "topic": str(t.get("topic", ""))[:60]}
@@ -1107,10 +1129,11 @@ def router(approved_user) -> APIRouter:
     async def device_report(company: str, code: str, body: dict):
         """What the box runs: launcher version, Android and the installed apps (shown in the panel)."""
         await _public(company)
-        apps = [{"package": str(x.get("package") or "")[:200], "version": str(x.get("version") or "")[:40], "code": int(x.get("code") or 0)}
+        num = lambda v: int(v) if isinstance(v, (int, float)) or (isinstance(v, str) and v.isdigit()) else 0  # noqa: E731
+        apps = [{"package": str(x.get("package") or "")[:200], "version": str(x.get("version") or "")[:40], "code": num(x.get("code"))}
                 for x in (body.get("apps") or [])[:400] if isinstance(x, dict) and x.get("package")]
-        box = {"launcher_version": str(body.get("launcher_version") or "")[:40], "launcher_code": int(body.get("launcher_code") or 0),
-               "android": str(body.get("android") or "")[:20], "sdk": int(body.get("sdk") or 0), "model": str(body.get("model") or "")[:80],
+        box = {"launcher_version": str(body.get("launcher_version") or "")[:40], "launcher_code": num(body.get("launcher_code")),
+               "android": str(body.get("android") or "")[:20], "sdk": num(body.get("sdk")), "model": str(body.get("model") or "")[:80],
                "apps": apps, "at": now_iso()}
         r = await db.lb_devices.update_one({"code": _norm(code)}, {"$set": {"box": box}})
         if not r.matched_count:
@@ -1126,9 +1149,9 @@ def router(approved_user) -> APIRouter:
         ok = (d.get("pw_off_until") or "") > now_iso() or str(body.get("password") or "") in {d.get("password") or "", default_password(d["code"])} - {""}
         return {"ok": ok}
 
-    async def _pay_provider(owner: str) -> tuple[str, dict]:
+    async def _pay_provider(owner: str, new_charge: bool = True) -> tuple[str, dict]:
         b = (await owner_settings(owner))["billing"]
-        if b["tv_mode"] == "pix_key":
+        if new_charge and b["tv_mode"] == "pix_key":
             raise HTTPException(400, "Pague pela chave Pix e envie o comprovante ao seu revendedor.")
         if b["mp_on"] and b["mp_token"]:
             return "mp", b
@@ -1141,7 +1164,9 @@ def router(approved_user) -> APIRouter:
         """QR Code Pix for the client's plan, charged on the seller's own Mercado Pago or Asaas."""
         await _public(company)
         d = await db.lb_devices.find_one({"code": _norm(code)})
-        plan = d and d.get("plan_id") and await db.lb_plans.find_one({"_id": d["plan_id"]})
+        if not d:
+            raise HTTPException(404, "Dispositivo não registrado")
+        plan = d.get("plan_id") and await db.lb_plans.find_one({"_id": d["plan_id"]})
         if not plan or not plan["price_cents"]:
             raise HTTPException(400, "Plano sem valor. Fale com seu revendedor.")
         prov, b = await _pay_provider(d.get("owner", ROOT))
@@ -1180,7 +1205,7 @@ def router(approved_user) -> APIRouter:
         if not d:
             raise HTTPException(404, "Pagamento não encontrado")
         if p["status"] == "pending":
-            _prov, b = await _pay_provider(p["owner"])
+            b = (await owner_settings(p["owner"]))["billing"]  # a pending charge is still checked after the seller changes the payment mode
             paid = False
             if p["provider"] == "mp":
                 import saas

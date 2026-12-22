@@ -59,7 +59,7 @@ function appStatus(app) {
   const b = bridge();
   if (!b || app.kind === "drawer" || app.kind === "link" || !app.package) return "ok";
   if (!b.isInstalled?.(app.package)) return app.apk || app.link ? "missing" : "ok";
-  return app.apk && b.needsUpdate?.(app.package, app.version || "", app.version_code || 0) ? "update" : "ok";
+  return (app.apk || app.link) && b.needsUpdate?.(app.package, app.version || "", app.version_code || 0) ? "update" : "ok";
 }
 
 function launch(app, setMsg) {

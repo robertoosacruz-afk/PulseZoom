@@ -791,3 +791,17 @@ Depois de QUALQUER alteração no sistema, rode `bash /app/installer/gerar-pacot
 - Correção: neonize atualizado para 0.13.0 (backend e installer requirements). QR volta a ser gerado no preview.
 - Pacote instalador 2026.12.21-2315 gerado.
 - 2026-12-21: neonize 0.13 tornou client.is_connected assíncrono -> corrigido (await) em _socket_dead/_client_alive. start() só abre socket se for dono do lease (fencing testado). Fila de envio espera 30s após conectar e envia 1 msg/s (evitar bloqueio do WhatsApp após parear). Logs de posse agora mostram pod e empresa. Produção: 401 "logged out from another device" ~50s após parear; RCA do deployer apontou 2 réplicas, mas lease verificado correto no preview.
+
+## 2026-12-22 — Launcher Box Fase 2
+- Instalar/atualizar apps na TV Box: app Android 1.1.0 (versionCode 2) usa PackageInstaller (Android 5–14) com retorno para a tela (window.__pzInstallDone); selos Baixar/Atualizar por versionCode (APK lido pelo painel) ou versionName; botão Instalar/atualizar todos (fila); pedido de permissão de instalar apps. A TV envia ao painel versão da launcher, Android, modelo e apps (POST /{empresa}/device/{codigo}/report → linha no dispositivo).
+- Launcher se atualiza sozinha: Administração > Atualização automática (upload do APK em partes, versionCode, notas); público GET /{empresa}/launcher-update; app checa ao abrir e a cada 6h.
+- Pagamento na TV por revenda (billing.tv_mode auto|pix_key|both): Pix estático BR Code (CRC16 validado, chave normalizada, cidade no perfil) + baixa manual (ação paid → confirm_payment, sem gastar crédito); Pix automático continua MP/Asaas.
+- Compra de créditos pelo Asaas (admin buy_asaas, chave Asaas do painel principal; CPF/CNPJ; fatura Pix/boleto; status por consulta). /me retorna buy_providers.
+- Testes: iteration_45 (backend 16/18 → 2 falhas de 500 corrigidas, frontend 100
+## 2026-12-22 — Launcher Box Fase 2
+- Instalar/atualizar apps na TV Box: app Android 1.1.0 (versionCode 2) usa PackageInstaller (Android 5–14) com retorno para a tela (window.__pzInstallDone); selos Baixar/Atualizar por versionCode ou versionName; botão Instalar/atualizar todos (fila); pedido de permissão. A TV envia ao painel versão da launcher, Android, modelo e apps (POST /{empresa}/device/{codigo}/report).
+- Launcher se atualiza sozinha: Administração > Atualização automática (upload do APK, versionCode, notas); público GET /{empresa}/launcher-update; app checa ao abrir e a cada 6h.
+- Pagamento na TV por revenda (billing.tv_mode auto|pix_key|both): Pix estático BR Code (CRC16 validado, chave normalizada, cidade no perfil) + baixa manual (ação paid, sem gastar crédito).
+- Compra de créditos pelo Asaas (admin buy_asaas, chave Asaas do painel principal; CPF/CNPJ; fatura Pix/boleto). /me retorna buy_providers.
+- Testes: iteration_45 (frontend 100%; 500s de entrada inválida corrigidos e demais apontamentos corrigidos). Pacote 2026.12.22-0019.
+- Pendente: compilar/assinar o APK no Android Studio e testar em TV Android 11–14; pagamentos reais MP/Asaas sem chaves no preview.

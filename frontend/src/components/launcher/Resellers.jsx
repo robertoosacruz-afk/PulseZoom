@@ -33,12 +33,12 @@ function BuyCredits({ me, onDone }) {
     <div data-testid="lb-buy-credits" className="rounded-xl border border-sky-400/30 bg-sky-400/[0.04] p-3 space-y-2">
       <p className="text-sm font-semibold text-sky-200">Comprar créditos</p>
       <div className="flex flex-wrap gap-2 items-center">
-        <select data-testid="lb-buy-plan" value={plan} onChange={(e) => setPlan(e.target.value)} className={`${inputCls} w-40`}>
+        <select data-testid="lb-buy-plan" value={plan} onChange={(e) => setPlan(e.target.value)} className={`${inputCls} !w-40`}>
           {Object.entries(PL).map(([k, l]) => <option key={k} value={k}>{l} · {brl(me.prices[k])}</option>)}</select>
-        {provs.length > 1 && <select data-testid="lb-buy-provider" value={prov} onChange={(e) => setProv(e.target.value)} className={`${inputCls} w-44`}>
+        {provs.length > 1 && <select data-testid="lb-buy-provider" value={prov} onChange={(e) => setProv(e.target.value)} className={`${inputCls} !w-44`}>
           <option value="mp">Pix (Mercado Pago)</option><option value="asaas">Pix ou boleto (Asaas)</option></select>}
-        {prov === "asaas" && <input data-testid="lb-buy-cpf" value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF ou CNPJ" className={`${inputCls} w-40`} />}
-        <input data-testid="lb-buy-qty" type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value)))} className={`${inputCls} w-20`} />
+        {prov === "asaas" && <input data-testid="lb-buy-cpf" value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF ou CNPJ" className={`${inputCls} !w-40`} />}
+        <input data-testid="lb-buy-qty" type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value)))} className={`${inputCls} !w-20`} />
         <button data-testid="lb-buy-btn" disabled={busy || !me.prices[plan]} onClick={buy} className={btnMain}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} {prov === "asaas" ? "Gerar cobrança" : "Gerar Pix"} {brl(me.prices[plan] * qty)}</button>
       </div>
       <Dialog open={!!order} onOpenChange={(o) => !o && setOrder(null)}>

@@ -1,0 +1,45 @@
+{
+  "summary": "Tested Launcher Box Phase 2 on backend and frontend. New backend pytest file: 16 of 18 pass. The 2 failures are 500 errors on input that is not a number. Asaas branching was checked with a fake sandbox key that was put in and then removed: providers list, CPF/CNPJ length check (400) and the Asaas rejection path (clean 400). UI checks all passed: Settings city and tv_mode (saved, still there after reload); TV static Pix QR (active device via Minha assinatura, and expired device); tv-pay-generate shown only when tv_mode is both and a provider is set; fake PulseBox bridge (Baixar badge, install-all calls installApk, an installed app opens); admin launcher APK upload, version code and notes publish to the public launcher-update endpoint; device row box line; lb-act-paid moves an expired device to Ativo and shows a toast; reseller BuyCredits shows the provider select and CPF input only with 2 providers or Asaas. Regression suites iteration43/44: 31 pass, 8 fail. Every failure comes from test assumptions: the UTC date in the tests is 1 day off from the backend's America/Sao_Paulo date after midnight UTC, and the later failures follow from that; the admin-deduct test fails because of a deliberate policy change. None is a confirmed product bug.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/launcher/{company}/device/{code}/report", "issue": "Public, no auth: any non-numeric sdk / launcher_code / apps[].code gives int() ValueError and HTTP 500. Parse safely (try/except, default 0)."},
+      {"endpoint": "PUT /api/launcher/admin", "issue": "launcher.version_code='abc' gives HTTP 500 (int() in _launcher_cfg). The same pattern exists before this phase for limits, prices and credit_days. Return 400 instead."},
+      {"endpoint": "GET /api/launcher/{company}/device/{code}/pay/{pid}", "issue": "The status check calls _pay_provider, which raises 400 when tv_mode is pix_key. If the seller switches to pix_key while an automatic Pix is pending, that payment can never be confirmed, even if the client already paid. Skip the tv_mode guard in the status check."},
+      {"endpoint": "POST /api/launcher/devices/{id}/action paid", "issue": "The lb_payments record and notification use owner=a['id'] (the actor). When the admin confirms payment for a reseller's device, the record goes to root instead of the device owner. Use d.get('owner')."},
+      {"endpoint": "pix_payload", "issue": "The Pix key is used exactly as typed. Phone keys without +55, and CPF/CNPJ keys with dots or dashes, make a BR Code that banks reject. Normalize the key by type (phone to +55..., CPF/CNPJ to digits only)."},
+      {"endpoint": "POST /api/launcher/{company}/device/{code}/pay", "issue": "Unknown device code returns 400 'Plano sem valor' instead of 404."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TvScreen appStatus", "issue": "The 'Atualizar' badge needs app.apk. Catalog items that only have a link (manual source) never show an update even when bridge.needsUpdate() is true, while 'Baixar' does work for link items. Decide whether link items should be updatable.", "selector": "[data-testid^=tv-app-badge-]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Revenda > Revendas e créditos > Comprar créditos", "issues": ["Plan select, provider select, CPF input and qty input all stretch to full width and stack vertically: the w-40/w-44/w-20 classes seem to be overridden by inputCls (w-full). The qty box is a full-width bar with just '1' in it."]},
+      {"screen": "Admin > Atualização automática da launcher", "issues": ["When the APK cannot be parsed, the line reads 'Versão publicada: ? (código 0)'. Maybe warn that the version code must be filled in by hand before saving."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration45_launcher_phase2.py", "/app/test_reports/pytest/iteration45.xml"],
+  "action_items": [
+    "Make device_report and the save_admin launcher/limits/prices int parsing safe (no 500 on bad input)",
+    "Let device_pay_status confirm pending automatic payments even when tv_mode is now pix_key",
+    "Manual 'paid' action: record the payment and notification under the device owner, not the actor",
+    "Normalize the static Pix key (phone +55, CPF/CNPJ digits) before building the BR Code",
+    "Fix the BuyCredits control widths in the reseller panel",
+    "Update test_iteration43_launcher_phase1.py and test_iteration44_launcher_fixes.py: work out expected dates in America/Sao_Paulo, not date.today() in UTC; test_root_deduct_returns_to_wallet now conflicts with the deliberate rule that an admin deduction is not credited back"
+  ],
+  "critical_code_review_comments": [
+    "launcher.py is 1255 lines; split it into models, panel routes and public/TV routes.",
+    "The public /device/{code}/report has no auth and no rate limit, so anyone who knows or guesses a code can overwrite the box info. Consider a device token, or at least a rate limit.",
+    "BuyCredits: the prov state is set once from provs[0] and does not resync if buy_providers changes after mount.",
+    "The Asaas order_status branch does no is_error check: an Asaas error response gives status None (stays pending), which is acceptable, but a network error gives an unhandled 500."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration45_launcher_phase2.py"],
+  "success_rate": {"backend": "89% (16/18 new; Asaas branching checked by script; regression failures are test-date/policy assumptions)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "I temporarily created a TEST plan, devices TT*/TN*/TESTF2UI, layout TEST_F2_layout and items TEST_AppMissing/TEST_AppUpd, then deleted them by id. The root wallet was restored to annual=2. I temporarily set a fake asaas_key, a fake mp_token with mp_on, buy_enabled, annual price 1000, tv_mode pix_key and city Niterói; all are restored (tv_mode both, city Rio de Janeiro, keys empty, buy_enabled false, prices 0, buy_asaas true, launcher apk_file_id null and notes 'teste'; launcher.updated_at changed). 3 fake TEST APK files are still in storage. F2TEST01 was not changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: export ADMIN_TOKEN, MEMBER_TOKEN (seed_test_session.py) and REACT_APP_BACKEND_URL; pytest tests/test_iteration45_launcher_phase2.py -n 0. To test Asaas branching, temporarily PUT settings billing.asaas_key='$aact_hmlg_FAKE...' plus admin buy_asaas/buy_enabled/prices.annual>0, then restore. Asaas sandbox rejects the fake key with a clean 400. To see TV badges, inject window.PulseBox with page.add_init_script (isInstalled, needsUpdate, getInfo, listApps, installApk, openApp). The backend date is America/Sao_Paulo."
+}

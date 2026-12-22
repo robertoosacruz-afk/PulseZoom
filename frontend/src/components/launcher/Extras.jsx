@@ -70,6 +70,7 @@ function LauncherUpdate({ value, set }) {
       <ApkUpload testId="lb-launcher-apk" label="Enviar APK da launcher" v={value} setMany={(p) => set({ ...value, apk_file_id: p.apk_file_id, version: p.version || value.version, version_code: p.version_code || value.version_code })} />
       {value.apk_file_id ? <p data-testid="lb-launcher-version" className="text-xs">Versão publicada: <b className="text-emerald-300">{value.version || "?"}</b> (código {value.version_code || 0}){value.updated_at && ` · desde ${fmtD(value.updated_at)}`}</p>
         : <p className="text-xs text-slate-500">Nenhuma versão publicada.</p>}
+      {value.apk_file_id && !value.version_code && <p data-testid="lb-launcher-code-warn" className="text-xs text-rose-300">Não consegui ler o código da versão do APK: preencha o versionCode abaixo antes de salvar, senão as TVs não atualizam.</p>}
       <div className="grid grid-cols-2 gap-3">
         <Field f={{ k: "adm-launcher-code", label: "Código da versão (versionCode)", t: "number" }} v={value.version_code} set={(v) => set({ ...value, version_code: v })} />
         <Field f={{ k: "adm-launcher-notes", label: "O que mudou" }} v={value.notes} set={(v) => set({ ...value, notes: v })} />
