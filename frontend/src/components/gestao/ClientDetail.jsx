@@ -46,6 +46,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
                 <p className="text-sm font-semibold mb-1">Plano</p>
                 <Row k="Servidor" v={p.server} /><Row k="Plano" v={p.plan} /><Row k="Valor" v={p.value_cents != null && brl(p.value_cents)} />
                 <Row k="Pagamento" v={p.payment_method} /><Row k="Vencimento" v={fmtDate(p.due_date)} /><Row k="Dias do plano" v={p.period_days && `${p.period_days} dias`} /><Row k="Telas" v={p.screens} />
+                {!p.screens && <p data-testid="gclient-screens-warn" className="text-[11px] text-amber-300 rounded-md border border-amber-400/30 bg-amber-400/[0.06] px-2 py-1">Campo "Telas" vazio: edite o cliente e informe as telas para o desconto de indicação sair certo.</p>}
                 <Row k="Custo total" v={p.total_cost_cents != null && brl(p.total_cost_cents)} /><Row k="Créditos" v={p.credits} />
                 <p data-testid="gclient-billing-status" className={`text-[11px] ${p.billing ? "text-emerald-300" : "text-slate-500"}`}>
                   {p.billing ? (c.plan_charge ? `Cobrança em aberto: ${brl(c.plan_charge.amount_cents)} vence ${fmtDate(c.plan_charge.due_date)}` : "Cobrança mensal ligada") : "Sem cobrança automática"}
