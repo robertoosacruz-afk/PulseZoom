@@ -181,6 +181,7 @@ export default function TvScreen() {
   const [code] = useState(() => bridge()?.getDeviceId?.() || qs.get("code")?.toUpperCase() || deviceCode());
   const [cfg, setCfg] = useState(() => { try { return JSON.parse(localStorage.getItem(`pz_tv_cfg_${code}`) || "null"); } catch { return null; } });
   const [offline, setOffline] = useState(false);
+  const [tried1, setTried1] = useState(false);
   const [overlay, setOverlay] = useState(null);
   const [msg, setMsg] = useState("");
   const [bi, setBi] = useState(0);
@@ -192,7 +193,7 @@ export default function TvScreen() {
   const load = useCallback(async () => {
     if (!code) return;
     const r = await axios.get(`${API}/launcher/${company}/device/${code}`, { timeout: 15000 }).catch(() => null);
-    setOffline(!r);
+    setOffline(!r); setTried1(true);
     if (!r) return;
     if (r.data.status !== "unknown") localStorage.setItem(`pz_tv_cfg_${code}`, JSON.stringify(r.data)); else localStorage.removeItem(`pz_tv_cfg_${code}`);
     if (lastReload.current && r.data.reload_at && r.data.reload_at !== lastReload.current) { bridge()?.clearCache?.(); window.location.reload(); return; }
@@ -237,7 +238,7 @@ export default function TvScreen() {
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
   useSpatialNav(useCallback(() => setOverlay(null), []));
 
-  if (!cfg || cfg.status === "unknown") return <BlueScreen code={code} brand={cfg?.brand} trial={cfg?.trial} offline={offline || !cfg} onRetry={load} company={company} />;
+  if (!cfg || cfg.status === "unknown") return <BlueScreen code={code} brand={cfg?.brand} trial={cfg?.trial} offline={tried1 && (offline || !cfg)} onRetry={load} company={company} />;
   const L = cfg.layout || {}; const T = L.theme || {}; const sel = T.select || "#10B981";
   const cardBg = (alpha) => `${T.card || "#1F2937"}${Math.round(((alpha ?? T.opacity ?? 80) / 100) * 255).toString(16).padStart(2, "0")}`;
   const guard = async (what, fn) => {
@@ -292,7 +293,8 @@ export default function TvScreen() {
         {cfg.status === "active" && cfg.days_left !== null && cfg.days_left <= 3 && (
           <button data-tv data-testid="tv-warning" onClick={() => setOverlay({ license: true })}
             className={`w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white ${cfg.days_left === 0 ? "bg-rose-600 animate-pulse" : "bg-amber-500 text-amber-950"}`}>
-            {cfg.days_left === 0 ? "URGENTE: seu plano vence hoje! Toque para pagar." : `Seu plano vence em ${cfg.days_left} dia(s). Toque para renovar.`}</button>)}
+            {cfg.trial_until ? `Teste grátis até ${new Date(cfg.trial_until).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}. Fale com o revendedor para ativar.`
+              : cfg.days_left === 0 ? "URGENTE: seu plano vence hoje! Toque para pagar." : `Seu plano vence em ${cfg.days_left} dia(s). Toque para renovar.`}</button>)}
         {L.message && <p className="text-lg opacity-90">{L.message}</p>}
         {setup.length > 0 && (
           <div data-testid="tv-setup" className="w-full rounded-2xl bg-black/40 p-3 space-y-2">
@@ -307,9 +309,9 @@ export default function TvScreen() {
         {offline && <p data-testid="tv-offline-badge" className="inline-block rounded-lg bg-amber-400 px-3 py-1 text-sm font-bold text-amber-950">Sem conexão com o painel — usando os dados guardados</p>}
         {L.banner_pos === "top" && Banner}
         {L.banner_pos === "right" && Banner && (L.main || []).length > 0 ? (
-          <div data-testid="tv-main-right" className="flex gap-6 items-stretch">
-            <div className="flex flex-col gap-4 shrink-0">{(L.main || []).map((a, i) => icon(a, true, i))}</div>
-            <div className="flex-1 min-w-0 h-80 [&_[data-testid=tv-banner]]:!h-80 [&_img]:!object-contain [&_img]:bg-black/40">{Banner}</div>
+          <div data-testid="tv-main-right" className="flex gap-6 items-stretch h-[26rem]">
+            <div className="w-[36%] shrink-0 flex flex-col gap-4 [&>*]:!w-full [&>*]:!h-auto [&>*]:flex-1">{(L.main || []).map((a, i) => icon(a, true, i))}</div>
+            <div className="flex-1 min-w-0 h-full rounded-2xl bg-white/5 [&_[data-testid=tv-banner]]:!h-full">{Banner}</div>
           </div>
         ) : <div className="flex flex-wrap gap-6">{(L.main || []).map((a, i) => icon(a, true, i))}</div>}
         {L.banner_pos === "middle" && Banner}

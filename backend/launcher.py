@@ -326,6 +326,8 @@ async def device_state(d: dict) -> str:
         return "inactive"
     if d.get("keep_unlocked"):
         return "active"
+    if d.get("trial") and d.get("trial_until") and d["trial_until"] < now_iso():
+        return "expired"
     lic = d.get("license_until")
     if d["expires_at"] < _today() or (lic and lic < _today()):
         return "expired"
@@ -717,8 +719,12 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     @r.post("/devices")
     async def add_device(body: NewDeviceIn, a=Depends(A)):
         """Cadastro gasta 1 crédito: a licença vale 1 ou 2 anos e o vencimento do cliente segue o plano."""
-        trial = await db.lb_devices.find_one({"code": _norm(body.code), "trial": True}, {"_id": 1})
+        if not body.name.strip():
+            raise HTTPException(400, "Informe o nome do cliente")
+        trial = await db.lb_devices.find_one({"code": _norm(body.code), "trial": True}, {"_id": 1, "layout_id": 1})
         code = await _check_code(body.code, trial and trial["_id"])
+        if trial and not body.layout_id:
+            body.layout_id = trial.get("layout_id")
         await _check_refs(body, a)
         await spend(a["id"], body.credit)
         plan = await db.lb_plans.find_one({"_id": body.plan_id}) if body.plan_id else None
@@ -727,7 +733,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
              "license_until": _plus(_today(), PLAN_DAYS[body.credit]),
              "expires_at": body.expires_at or _plus(_today(), plan["days"] if plan else PLAN_DAYS[body.credit])}
         if trial:  # the free test becomes the real activation (same ID, same box)
-            d["_id"], d["trial"] = trial["_id"], False
+            d["_id"], d["trial"], d["layout_id"] = trial["_id"], False, body.layout_id
             await db.lb_devices.replace_one({"_id": trial["_id"]}, d)
         else:
             await db.lb_devices.insert_one(d)
@@ -843,7 +849,12 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         async with httpx.AsyncClient(timeout=60) as c:
             for name, url in SEED_BANNERS:
                 if not await db.lb_items.find_one({"kind": "banner", "name": name, "owner": ROOT}, {"_id": 1}):
-                    raw = (await c.get(url)).content
+                    try:
+                        resp = await c.get(url)
+                        resp.raise_for_status()
+                        raw = resp.content
+                    except httpx.HTTPError:
+                        continue  # banner skipped; the owner can add it later
                     att = await save_file(raw, f"{name}.jpg", "image/jpeg", uploaded_by=a["id"])
                     await db.files.update_one({"_id": att["file_id"]}, {"$set": {"purpose": "launcher"}})
                     banners.append(await item("banner", name, file_id=att["file_id"]))
@@ -858,9 +869,14 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
                            app_ids=[apps[n] for n in ("UNITV", "WPLAY", "BABUTV", "YouTube", "PremiumTube")], banner_ids=banners)
             await db.lb_layouts.insert_one({"_id": new_id(), **lay.model_dump(), "owner": ROOT, "created_at": now_iso()})
             made.append("layout Padrao")
-        await db.lb_admin.update_one({"_id": "cfg"}, {"$set": {"limits": {"layouts": 50, "apps": 50}}}, upsert=True)
+        await db.lb_admin.update_one({"_id": "cfg", "limits": {"$exists": False}}, {"$set": {"limits": {"layouts": 50, "apps": 50}}}, upsert=False)
         await _log(a, "Launcher", f"Instalou os dados padrão ({len(made)} itens novos)")
         return {"created": made}
+
+    @r.post("/waiting-devices/{code}/hide")
+    async def hide_waiting(code: str, a=Depends(A)):
+        await db.lb_waiting.update_one({"_id": _norm(code)}, {"$set": {"used_at": now_iso()}})
+        return {"ok": True}
 
     @r.get("/waiting-devices")
     async def waiting_devices(a=Depends(A)):
@@ -1262,6 +1278,7 @@ def router(approved_user) -> APIRouter:
         bill = st["billing"]
         days_left = (date.fromisoformat(d["expires_at"]) - date.fromisoformat(_today())).days if d.get("expires_at") else None
         out = {"status": state, "code": d["code"], "name": d.get("name", ""), "expires_at": d.get("expires_at"), "days_left": days_left,
+               "trial_until": d.get("trial_until") if d.get("trial") else None,
                "reload_at": d.get("reload_at"), "no_cache": (d.get("no_cache_until") or "") > now_iso(),
                "passwords_off": (d.get("pw_off_until") or "") > now_iso(), "wifi_lock": d.get("wifi_lock", False), "allow_datetime": d.get("allow_datetime", False),
                "plan": plan and {"name": plan["name"], "price_cents": plan["price_cents"], "days": plan["days"]},
@@ -1324,10 +1341,12 @@ def router(approved_user) -> APIRouter:
             await db.lb_trials.insert_one({"_id": c, "at": now_iso()})
         except Exception:
             raise HTTPException(400, "O teste deste dispositivo já foi usado. Fale com o seu revendedor para ativar.")
-        until = (datetime.now(timezone.utc) + timedelta(hours=cfg["trial_hours"])).date().isoformat()
-        lay = await db.lb_layouts.find_one({"name": {"$regex": "^padr[aã]o$", "$options": "i"}}) or await db.lb_layouts.find_one({}, sort=[("created_at", 1)])
+        end = datetime.now(timezone.utc) + timedelta(hours=cfg["trial_hours"])
+        until = (end - timedelta(hours=3)).date().isoformat()  # Brazil date of the exact end; trial_until holds the exact time
+        lay = (await db.lb_layouts.find_one({"owner": ROOT, "name": {"$regex": "^padr[aã]o$", "$options": "i"}})
+               or await db.lb_layouts.find_one({"owner": ROOT}, sort=[("created_at", 1)]))
         d = {"_id": new_id(), "code": c, "name": f"Teste {c}", "whatsapp": "", "cpf": "", "layout_id": lay and lay["_id"], "plan_id": None, "owner": ROOT,
-             "blocked": False, "trial": True, "created_at": now_iso(), "license_until": until, "expires_at": until, "block_apps": True}
+             "blocked": False, "trial": True, "trial_until": end.isoformat(), "created_at": now_iso(), "license_until": until, "expires_at": until, "block_apps": True}
         await db.lb_devices.insert_one(d)
         await db.lb_waiting.update_one({"_id": c}, {"$set": {"used_at": now_iso()}})
         await _log({"id": ROOT, "name": "Tela da TV"}, "Teste", f"Liberou teste de {cfg['trial_hours']} h para {c}", device=c, device_id=d["_id"])

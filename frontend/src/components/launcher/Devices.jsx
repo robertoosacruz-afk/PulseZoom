@@ -49,7 +49,10 @@ function Waiting({ onPick }) {
     <div data-testid="lb-waiting" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3">
       <p className="text-sm font-semibold text-amber-300">Launcher bloqueada esperando ativação — toque no código para ativar (consome 1 crédito)</p>
       <div className="mt-2 flex flex-wrap gap-2">{rows.map((w) => (
-        <button key={w.code} data-testid={`lb-waiting-${w.code}`} onClick={() => onPick(w.code)} className="rounded-lg bg-[var(--lb-accent,#22D3EE)] px-3 py-1.5 font-mono text-sm font-bold text-[#05202a]">{w.code}</button>))}</div>
+        <span key={w.code} className="inline-flex items-center rounded-lg bg-[var(--lb-accent,#22D3EE)] text-[#05202a]">
+          <button data-testid={`lb-waiting-${w.code}`} onClick={() => onPick(w.code)} className="px-3 py-1.5 font-mono text-sm font-bold">{w.code}</button>
+          <button data-testid={`lb-waiting-hide-${w.code}`} title="Ocultar" onClick={async () => { await client.post(`/waiting-devices/${w.code}/hide`).catch(() => {}); setRows((r) => r.filter((x) => x.code !== w.code)); }}
+            className="px-2 py-1.5 text-xs opacity-70 hover:opacity-100">✕</button></span>))}</div>
     </div>
   );
 }

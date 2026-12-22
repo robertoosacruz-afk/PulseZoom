@@ -39,3 +39,8 @@ Na tela da TV aparece "Configure a launcher nesta TV Box" enquanto faltar algo:
 - **Abrir sozinha ao ligar a TV Box**: no Android 10+ é preciso permitir "Sobrepor a outros apps" para a Pulse Zoom.
 - **Botão Home volta para a launcher**: para TVs que não deixam trocar a tela inicial (ex.: Google TV). Ligue "Pulse Zoom - botão Home"
   em Configurações > Acessibilidade; quando a tela inicial original abrir, a Pulse Zoom volta para a frente.
+
+## 6. Tela azul de ativação (versão 1.2.0)
+- O código do dispositivo é gerado uma vez e guardado no aparelho: é o mesmo depois de desligar/religar; só muda se limpar os dados do app ou formatar.
+- Sem internet ou com o painel fora do ar, o app abre a tela azul guardada dentro dele (assets/offline.html) com o código grande, QR Code,
+  "Sem conexão com o painel — verifique o Wi-Fi", Tentar novamente e Wi-Fi; tenta de novo sozinho a cada 30 s.

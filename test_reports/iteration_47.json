@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the TV blue activation screen, Liberar teste (trial), unlock from the panel, admin trial settings, seed-default and the seeded data, on backend and frontend. New pytest file test_iteration47_blue_screen_trial.py: 10 of 10 pass. Regression suites iteration45+46: 32 of 32 pass. UI checks with Playwright, all passing: blue screen (bg rgb(11,61,145), brand at top left, tv-code 96px equal to the code, QR, 'Liberar teste (24 h)' and 'Tentar novamente'); without ?code a 9-char code with no O is generated and kept in pz_tv_code after reload; with /api/launcher/** blocked the blue screen still shows the code plus tv-offline, and tv-trial is hidden; clicking tv-trial switches to tv-home right away; layout Padrao shows tv-main-right (BLADETV/UNIPLAY in a 288px left column, banner on the right) and the 5 secondary apps below; the banner changed from PLANOS to INDIQUE E GANHE after 5.5 s; a cached activated device with the device API blocked shows tv-home plus tv-offline-badge; the panel waiting chip lb-waiting-UIACT5W3Z opens 'Cadastrar dispositivo' with the code filled in; the 4 steps (name, layout Padrao) save, and the TV left the blue screen about 5 s later; the TESTE badge shows for the trial device; turning the admin trial switch off with hours 12 hides tv-trial (API trial.available=false, hours 12), turning it back on to 24 is kept after reload; lb-seed-default shows 'Tudo já estava criado'; Meus aplicativos lists the 6 apps with the right versions; the expired screen shows for a device whose due date was moved to the past.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/launcher/{company}/device/{code}/trial", "issue": "The end date is a date, not a time: until = (UTC now + trial_hours).date(), and device_state compares it with the America/Sao_Paulo date. A '24 h' trial really lasts until the end of the next day, so between 24 and about 48 h, and longer when started after 21:00 BRT because the UTC date is already one day ahead. trial_hours=1 gives the rest of the day. The admin hours setting is therefore not really respected."},
+      {"endpoint": "POST /api/launcher/devices (trial conversion)", "issue": "The trial device is replaced with the request body. If the panel form leaves Layout as 'Sem layout' (the default), the converted device loses the Padrao layout and the TV shows an empty home (seen in pytest: main=[] after converting without layout_id). The form should pre-fill the trial's layout, or the backend should keep the trial's layout_id when none is sent."},
+      {"endpoint": "POST /api/launcher/seed-default", "issue": "It always writes limits {layouts:50, apps:50}, even when nothing is created, so it overwrites any limits the admin set later. It is not fully idempotent for settings. The banner download (httpx get of external URLs) has no error handling: if the CDN fails, the call returns 500."},
+      {"endpoint": "POST /api/launcher/{company}/device/{code}/trial", "issue": "The layout lookup is find_one({name: /^padr[aã]o$/i}) with no owner filter, so it could pick a reseller's layout called 'padrao'. Filter by owner ROOT."},
+      {"endpoint": "POST /api/launcher/devices", "issue": "The brief says the client name is required, but neither NewDeviceIn (name default '') nor the FormDialog checks it. A device can be saved with an empty name."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TvScreen BlueScreen first paint", "issue": "offline={offline || !cfg}: on a first visit, before the first GET returns, the 'Sem conexão com o painel' warning shows for a moment and tv-trial is hidden. Use a separate 'loading' state.", "selector": "[data-testid=tv-offline]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "TV home, banner_pos right", "issues": ["The banner uses object-contain inside a 1512x320 box, so the landscape banner is only about 390 px wide in the middle, with large black areas on both sides. Consider object-cover or a banner box sized to the image ratio.", "Offline with cached data, the banner area is an empty black box. There is no fallback when the image cannot load.", "Trial devices show 'Seu plano vence em 1 dia(s). Toque para renovar.'. A trial-specific text such as 'Teste grátis até …' would be clearer."]},
+      {"screen": "Panel devices", "issues": ["Seeded apps have no icon and no package or APK, so they show blank tiles on the TV and cannot open on a real box (expected for provisional data, but the owner must fill them in).", "lb-waiting stays filled with every unregistered code seen in the last 24 h. Test codes cannot be dismissed (there is no hide or delete for a waiting chip)."]},
+      {"screen": "Configurações > Administração", "issues": ["'Validade do branding' uses the browser's native date input instead of the shadcn calendar (this was already there before)."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration47_blue_screen_trial.py", "/app/backend/tests/iter47_ui_prep.py", "/app/test_reports/pytest/pytest_iter47.xml"],
+  "action_items": [
+    "Trial duration: store the end as a datetime (or compute the date in America/Sao_Paulo) and check it so that trial_hours is respected.",
+    "Converting a trial: keep the trial's layout_id when the body has none, or pre-fill the layout in the panel form.",
+    "seed_default: do not overwrite limits on every call (set them only when not set yet), and handle banner download failures without returning 500.",
+    "device_trial layout lookup: filter by owner ROOT.",
+    "Decide whether the client name is required. If it is, check it in NewDeviceIn and in the form's step 2.",
+    "Optional: loading state on the blue screen, so the offline warning does not flash on first load."
+  ],
+  "critical_code_review_comments": [
+    "launcher.py is 1530 lines; split the public TV endpoints and seed data into their own modules.",
+    "lb_trials uses _id=code as the once-per-device guard (it handles races correctly). It is never cleared, which matches 'once per device'.",
+    "The cache in pz_tv_cfg_<code> is removed when the status is unknown. A device deleted in the panel goes back to the blue screen as expected."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration47_blue_screen_trial.py", "/app/backend/tests/iter47_ui_prep.py"],
+  "success_rate": {"backend": "100% (10/10 new + 32/32 regression)", "frontend": "100% of the requested flows; minor UX notes"},
+  "seed_data_creation": "None kept. Test devices created and then deleted by id: UITRL4M8P, UIACT5W3Z, plus T*-prefixed pytest devices. Annual credits were added and then spent, so the root balance is the same as before. Admin trial_enabled/trial_hours were restored to true/24. These records stay (no delete endpoint): lb_trials rows for the trial codes, and lb_waiting rows for unregistered test codes (5QE35AAFE, UIBLUE7K2, UIZZ8K4QR, T9HDSY8N8, T6J9AYD29, TPZQAVZFX, TGEWTL4WL), which drop off the waiting list after 24 h.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: OUT=$(python /app/scripts/seed_test_session.py); export ADMIN_TOKEN (1st TOKEN), MEMBER_TOKEN (2nd TOKEN), REACT_APP_BACKEND_URL; pytest tests/test_iteration47_blue_screen_trial.py -n 0. It creates random T-prefixed codes and cleans up its devices, credits and admin trial settings. Clerk tickets are single-use. iter47_ui_prep.py prep/clean helps with UI runs. Not checked: the Android Kotlin app or offline.html (cannot be built here), and a real power-cycle of the box (only the browser localStorage persistence was checked)."
+}
