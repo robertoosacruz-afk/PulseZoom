@@ -134,7 +134,7 @@ export function FormDialog({ open, title, fields, initial, onClose, onSubmit, te
 }
 
 // Generic list + create/edit/delete for simple collections.
-export function CrudSection({ title, path, fields, defaults = {}, rows, onChanged, render, testId, steps, toBody = (v) => v, extra, noEdit }) {
+export function CrudSection({ title, path, fields, defaults = {}, rows, onChanged, render, testId, steps, toBody = (v) => v, extra, noEdit, actions }) {
   const { client } = useLb();
   const [edit, setEdit] = useState(null);
   const del = async (r) => {
@@ -145,7 +145,8 @@ export function CrudSection({ title, path, fields, defaults = {}, rows, onChange
     <Card data-testid={testId}>
       <div className="flex items-center justify-between gap-2 mb-3">
         <h3 className="font-semibold">{title} <span className="text-xs text-slate-500">({rows.length})</span></h3>
-        <button data-testid={`${testId}-add`} className={btnMain} onClick={() => setEdit({ ...defaults })}><Plus className="h-4 w-4" /> Novo</button>
+        {actions ? <div className="flex flex-wrap justify-end gap-2">{actions((extra) => setEdit({ ...defaults, ...extra }))}</div>
+          : <button data-testid={`${testId}-add`} className={btnMain} onClick={() => setEdit({ ...defaults })}><Plus className="h-4 w-4" /> Novo</button>}
       </div>
       <div className="divide-y divide-white/[0.05]">
         {rows.length === 0 && <p className="text-xs text-slate-500 py-2">Nada cadastrado ainda.</p>}

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Copy, Bell, Loader2, Upload } from "lucide-react";
 import { api } from "@/lib/api";
-import { CrudSection, useLb, lbImg, brl, errMsg } from "@/components/launcher/shared";
+import { CrudSection, useLb, lbImg, brl, errMsg, btnMain, btnGhost } from "@/components/launcher/shared";
+import { ApkWizard } from "@/components/launcher/ApkWizard";
 
 const SIZES = [["sm", "Pequeno"], ["md", "Médio"], ["lg", "Grande"]];
 const Thumb = ({ src }) => <div className="h-10 w-10 shrink-0 rounded-md bg-white/5 overflow-hidden">{src && <img src={src} alt="" className="h-full w-full object-cover" />}</div>;
@@ -51,6 +52,7 @@ export function Catalog({ data, onChanged }) {
     catch (e) { toast.error(errMsg(e)); }
   };
   const copy = async (l) => { try { await client.post(`/layouts/${l.id}/copy`); toast.success("Layout copiado"); onChanged(); } catch (e) { toast.error(errMsg(e)); } };
+  const [wizard, setWizard] = useState(false);
   const itemBase = (kind) => ({ kind, active: true, item_ids: [], link: "", package: "", version: "", source: "", uninstall_old: false, order: 0 });
   return (
     <div className="space-y-4">
@@ -74,7 +76,12 @@ export function Catalog({ data, onChanged }) {
           <button data-testid={`lb-layout-copy-${l.id}`} title="Copiar" onClick={() => copy(l)} className="p-1.5 text-slate-400 hover:text-sky-300"><Copy className="h-4 w-4" /></button>
           <button data-testid={`lb-layout-notify-${l.id}`} title="Notificar clientes do layout" onClick={() => notifyLayout(l)} className="p-1.5 text-slate-400 hover:text-amber-300"><Bell className="h-4 w-4" /></button></>} />
 
+      {wizard && <ApkWizard onClose={() => setWizard(false)} onSaved={onChanged} />}
       <CrudSection testId="lb-apps" title="Aplicativos" path="/items" rows={by("app")} onChanged={onChanged} defaults={itemBase("app")}
+        actions={(open) => <>
+          <button data-testid="lb-apps-add-auto" className={btnMain} onClick={() => setWizard(true)}>ADD APK AUTOMÁTICO</button>
+          <button data-testid="lb-apps-add-manual" className={btnGhost} onClick={() => open({ source: "manual" })}>ADD APK MANUAL</button>
+          <button data-testid="lb-apps-add-package" className={btnGhost} onClick={() => open({ source: "package" })}>ADD PACOTE</button></>}
         steps={[{ title: "Forma", keys: ["source"] }, { title: "Arquivo", keys: ["apk"] }, { title: "Dados", keys: ["name", "package", "version", "link"] }, { title: "Ícone", keys: ["file_id", "active", "uninstall_old"] }]}
         fields={[{ k: "source", label: "Como cadastrar", t: "select", opts: [["", "Escolha"], ["apk", "Automático pelo APK"], ["manual", "Manual (link de download)"], ["package", "Por pacote (app já instalado)"]] },
           { k: "apk", label: "APK", t: "custom", when: (v) => v.source === "apk" || v.apk_file_id, render: (p) => <ApkUpload setMany={p.setMany} v={p.all} /> },
