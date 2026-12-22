@@ -40,6 +40,20 @@ export function ApkUpload({ setMany, v, testId = "lb-apk-upload", label = "Anexa
   );
 }
 
+const PERIODS = [["monthly", "Mensal"], ["bimonthly", "Bimestral"], ["quarterly", "Trimestral"], ["semiannual", "Semestral"], ["annual", "Anual"], ["two_years", "2 ANOS"], ["three_years", "3 ANOS"], ["test", "TESTE"]];
+
+function ThemePreview({ t }) {
+  return (
+    <div className="rounded-xl p-3 mb-2 bg-[#05070b] space-y-2" style={{ color: t.text }}>
+      <p className="text-[11px] opacity-70">Prévia na TV</p>
+      <div className="flex gap-2">{["BLADETV", "UNIPLAY", "UNITV"].map((n, i) => (
+        <div key={n} className="flex-1 rounded-lg p-2 text-center text-[11px]" style={{ background: t.card, opacity: (t.opacity ?? 80) / 100, outline: i === 0 ? `3px solid ${t.select}` : "none" }}>
+          <div className="mx-auto mb-1 h-6 w-6 rounded" style={{ background: t.icon, opacity: 0.85 }} />{n}</div>))}
+        {t.extra_card && <div className="flex-1 rounded-lg p-2 text-center text-[11px] border border-dashed" style={{ borderColor: t.select }}>Card extra</div>}</div>
+    </div>
+  );
+}
+
 export function Catalog({ data, onChanged, section }) {
   const show = (k) => !section || section === k;
   const { company, client } = useLb();
@@ -66,7 +80,7 @@ export function Catalog({ data, onChanged, section }) {
           { k: "logo_pos", label: "Posição do logo", t: "select", opts: [["left", "Esquerda"], ["center", "Centro"], ["right", "Direita"]] },
           { k: "icon_size", label: "Tamanho dos ícones", t: "select", opts: SIZES }, { k: "clock_size", label: "Tamanho da data/hora", t: "select", opts: SIZES },
           { k: "banner_pos", label: "Posição dos banners", t: "select", opts: [["right", "À direita (ao lado dos apps principais)"], ["top", "Em cima"], ["middle", "No meio"], ["bottom", "Embaixo"], ["hidden", "Sem banners"]] },
-          { k: "logo_file_id", label: "Logomarca", t: "image", wide: true }, { k: "background_id", label: "Plano de fundo", t: "select", opts: [["", "Sem fundo"], ...by("background").map((b) => [b.id, b.name])] },
+          { k: "logo_file_id", label: "Logomarca", t: "image", wide: true }, { k: "background_id", label: "Plano de fundo", t: "select", opts: [["", "Sem fundo"], ...by("background").map((b) => [b.id, b.name]), ...by("bgpack").map((b) => [b.id, `Pacote: ${b.name}`])] },
           { k: "main_ids", label: "Apps principais (até 3, na ordem)", t: "multi", max: 3, opts: opt(["app", "drawer", "link"]) },
           { k: "app_ids", label: "Apps secundários (até 10)", t: "multi", max: 10, opts: opt(["app", "drawer", "link"]) },
           { k: "banner_ids", label: "Banners (rodam sozinhos na TV)", t: "multi", opts: by("banner").map((b) => ({ id: b.id, name: b.name })) },
@@ -118,15 +132,21 @@ export function Catalog({ data, onChanged, section }) {
           { k: "icon", label: "Cor dos ícones", t: "color" }, { k: "opacity", label: "Transparência dos cards (0-100)", t: "number" }, { k: "card_size", label: "Tamanho dos cards", t: "select", opts: SIZES },
           { k: "extra_card", label: "Card extra", t: "switch" }, { k: "default", label: "Tema padrão", t: "switch" }]}
         toBody={({ id, owner, created_at, ...b }) => b}
+        preview={(t) => <ThemePreview t={t} />}
         render={(t) => <div className="flex items-center gap-3">
           <div data-testid={`lb-theme-preview-${t.id}`} className="h-10 w-24 rounded-md grid grid-cols-3 gap-1 p-1" style={{ background: "#05070b" }}>
             {[0, 1, 2].map((i) => <div key={i} className="rounded-sm" style={{ background: t.card, opacity: t.opacity / 100, outline: i === 1 ? `2px solid ${t.select}` : "none" }} />)}</div>
           <p className="text-sm">{t.name}{t.default && <span className="ml-2 text-[10px] text-emerald-300">PADRÃO</span>}</p></div>} />}
 
-      {show("plans") && <CrudSection testId="lb-plans" title="Planos de cliente" path="/plans" rows={data.plans} onChanged={onChanged}
+      {show("bgpack") && <CrudSection testId="lb-bgpacks" title="Pacotes de planos de fundo" path="/items" rows={by("bgpack")} onChanged={onChanged}
+        defaults={itemBase("bgpack")} fields={[{ k: "name", label: "Nome do pacote" }, { k: "item_ids", label: "Planos de fundo (trocam a cada 30 s na TV)", t: "multi", opts: by("background").map((b) => [b.id, b.name]) }]}
+        toBody={({ apk, layouts, id, owner, created_at, apk_updated_at, ...b }) => b}
+        render={(g) => <p className="text-sm">{g.name} <span className="text-[11px] text-slate-500">· {g.item_ids?.length || 0} fundo(s)</span></p>} />}
+      {show("plans") && <CrudSection testId="lb-plans"
+        confirmText={(p) => `Plano: ${p.name || "—"}\nTipo: ${(PERIODS.find((x) => x[0] === p.period) || [])[1] || p.period}\nValor: ${brl(p.price_cents || 0)}\nDias: ${p.days}\nAparelhos: ${p.devices}\nRenovação: ${p.charge_mode === "add_payment" ? "soma na data do pagamento" : "soma na validade atual"}`} title="Planos de cliente" path="/plans" rows={data.plans} onChanged={onChanged}
         defaults={{ price_cents: 0, days: 30, period: "monthly", charge_mode: "add_current", devices: 1 }}
         fields={[{ k: "name", label: "Nome" }, { k: "price_cents", label: "Valor (R$)", t: "money" }, { k: "days", label: "Dias", t: "number" },
-          { k: "period", label: "Tipo", t: "select", opts: [["monthly", "Mensal"], ["bimonthly", "Bimestral"], ["quarterly", "Trimestral"], ["semiannual", "Semestral"], ["annual", "Anual"]] },
+          { k: "period", label: "Tipo", t: "select", opts: PERIODS },
           { k: "charge_mode", label: "Tipo de cobrança", t: "select", opts: [["add_current", "Somar na validade atual"], ["add_payment", "Somar na data do pagamento"]] },
           { k: "devices", label: "Dispositivos por plano", t: "number" }]}
         toBody={({ id, owner, created_at, ...b }) => b}

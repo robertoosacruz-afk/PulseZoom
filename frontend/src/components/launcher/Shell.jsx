@@ -82,7 +82,25 @@ export function LauncherShell({ me, page, setPage, view, setView, onLogout, onBa
         {view === "panel" && <Sidebar page={page} setPage={pick} light={light} setLight={setLight} open={menu} />}
         <main className={`flex-1 min-w-0 ${menu ? "hidden lg:block" : ""}`}>{children}</main>
       </div>
+      <Footer brand={me.branding?.name || "Pulse Zoom Launcher"} company={me.company_id} />
     </div>
+  );
+}
+
+function Footer({ brand, company }) {
+  const [terms, setTerms] = useState(null);
+  const open = () => fetch(`${process.env.REACT_APP_BACKEND_URL}/api/launcher/${company}/terms`).then((r) => r.json()).then((d) => setTerms(d.terms || "Termos de uso ainda não cadastrados.")).catch(() => {});
+  return (
+    <footer data-testid="lb-footer" className="max-w-7xl mx-auto px-4 sm:px-6 py-6 text-xs text-[var(--lb-muted)] flex flex-wrap gap-3 justify-between border-t border-[var(--lb-line)]">
+      <span>© {new Date().getFullYear()} {brand}</span>
+      <button data-testid="lb-terms-open" onClick={open} className="hover:text-[var(--lb-text)] underline">Termos de uso</button>
+      {terms !== null && (
+        <div className="fixed inset-0 z-50 bg-black/60 grid place-items-center p-4" onClick={() => setTerms(null)}>
+          <div data-testid="lb-terms" className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl bg-[var(--lb-card)] border border-[var(--lb-line)] p-5 text-sm text-[var(--lb-text)] whitespace-pre-line" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold mb-2">Termos de uso</h3>{terms}
+            <div className="mt-4 text-right"><button data-testid="lb-terms-close" onClick={() => setTerms(null)} className="rounded-md bg-[var(--lb-accent)] text-[#05202a] px-4 py-1.5 font-semibold">Fechar</button></div></div>
+        </div>)}
+    </footer>
   );
 }
 

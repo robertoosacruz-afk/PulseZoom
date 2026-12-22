@@ -27,7 +27,7 @@ PLAN_LABEL = {"annual": "anual", "two_years": "2 anos"}
 ROOT = "root"
 ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "branding_until": "", "trial_enabled": True, "trial_hours": 24, "buy_enabled": False, "buy_asaas": False,
                   "launcher": {"apk_file_id": None, "version": "", "version_code": 0, "notes": "", "updated_at": None},
-                  "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": []}
+                  "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": [], "terms": "", "keymap": []}
 SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "email": "", "pix": "", "pix_type": "", "hours": "", "city": ""},
                      "billing": {"mp_on": False, "asaas_on": False, "mp_token": "", "mp_public": "", "asaas_key": "", "tv_mode": "auto"},
                      "notices": {"charge24": True, "paid": True, "new_reseller": True, "credits": True, "admin_phone": ""},
@@ -39,7 +39,7 @@ def _norm(code: str) -> str:
 
 
 def _out(d: dict) -> dict:
-    return {**{k: v for k, v in d.items() if k not in ("_id", "pw_hash", "company_id")}, "id": d["_id"]}
+    return {**{k: v for k, v in d.items() if k not in ("_id", "pw_hash", "client_pw_hash", "company_id")}, "id": d["_id"]}
 
 
 def _today() -> str:
@@ -130,7 +130,7 @@ async def _secret() -> str:
 
 # ---------------- models ----------------
 class ItemIn(BaseModel):
-    kind: Literal["app", "banner", "background", "link", "drawer"]
+    kind: Literal["app", "banner", "background", "link", "drawer", "bgpack"]
     name: str = Field(min_length=1, max_length=80)
     file_id: Optional[str] = None
     link: str = Field("", max_length=500)
@@ -178,7 +178,7 @@ class PlanIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     price_cents: int = Field(ge=0, le=10_000_000)
     days: int = Field(ge=1, le=3650)
-    period: Literal["monthly", "bimonthly", "quarterly", "semiannual", "annual"] = "monthly"
+    period: Literal["monthly", "bimonthly", "quarterly", "semiannual", "annual", "two_years", "three_years", "test"] = "monthly"
     charge_mode: Literal["add_current", "add_payment"] = "add_current"
     devices: int = Field(1, ge=1, le=20)
 
@@ -195,6 +195,7 @@ class DeviceIn(BaseModel):
     wifi_lock: bool = False
     allow_datetime: bool = False
     notes: str = Field("", max_length=1000)
+    client_password: str = Field("", max_length=80)
     gestao_client_id: Optional[str] = None
 
 
@@ -342,6 +343,8 @@ async def whatsapp(phone: str, name: str, text: str) -> None:
     """Sent from this company's own WhatsApp (the connection already used by the Pulse Zoom)."""
     if not phone:
         return
+    lid = new_id()
+    await db.lb_wa_log.insert_one({"_id": lid, "to": phone, "name": name, "text": text[:500], "status": "sending", "at": now_iso()})
     try:
         import server
         admin = await db.users.find_one({"role": "admin", "status": {"$nin": ["pending", "blocked"]}})
@@ -350,7 +353,9 @@ async def whatsapp(phone: str, name: str, text: str) -> None:
         chat = await server._open_chat(server.intl_digits(phone), name or phone, admin)
         conv = await server.get_conv_or_404(chat["id"])
         await server._deliver_text(conv, admin, text, {}, {})
+        await db.lb_wa_log.update_one({"_id": lid}, {"$set": {"status": "sent"}})
     except Exception:
+        await db.lb_wa_log.update_one({"_id": lid}, {"$set": {"status": "failed"}})
         log.exception("launcher whatsapp")
 
 
@@ -362,6 +367,19 @@ async def extend_paid(d: dict, plan: dict) -> str:
     exp = _plus(base, plan["days"])
     await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"expires_at": exp, "blocked": False, "reload_at": now_iso()}})
     return exp
+
+
+CLIENT_TRIES: dict = {}
+
+
+def _client_pw(d: dict) -> dict:
+    """The client portal password is stored only as a hash; empty keeps the current one."""
+    pw = d.pop("client_password", "")
+    if pw:
+        if len(pw) < 4:
+            raise HTTPException(400, "A senha do cliente precisa ter pelo menos 4 caracteres")
+        d["client_pw_hash"] = bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+    return d
 
 
 async def buy_providers(cfg: dict) -> list[str]:
@@ -683,8 +701,11 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
 
     # devices
     @r.get("/devices")
-    async def list_devices(q: str = "", page: int = 1, expiring: bool = False, a=Depends(A)):
+    async def list_devices(q: str = "", page: int = 1, expiring: bool = False, state: str = "", sort: str = "recent", a=Depends(A)):
         f = await _q(a)
+        t = _today()
+        f.update({"active": {"expires_at": {"$gte": t}, "blocked": {"$ne": True}}, "expired": {"expires_at": {"$lt": t}, "blocked": {"$ne": True}},
+                  "blocked": {"blocked": True}, "trial": {"trial": True}, "soon": {"expires_at": {"$gte": t, "$lte": _plus(t, 5)}, "blocked": {"$ne": True}}}.get(state, {}))
         if expiring:
             f["expires_at"] = {"$gte": _today(), "$lte": _plus(_today(), 5)}
             f["blocked"] = {"$ne": True}
@@ -692,7 +713,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
             rx = {"$regex": re.escape(q.strip()), "$options": "i"}
             f["$or"] = [{"code": {"$regex": re.escape(_norm(q) or q.strip()), "$options": "i"}}, {"name": rx}, {"whatsapp": rx}]
         total = await db.lb_devices.count_documents(f)
-        docs = await db.lb_devices.find(f).sort("created_at", -1).skip(max(0, page - 1) * 20).limit(20).to_list(20)
+        order = {"name": [("name", 1)], "expires": [("expires_at", 1)], "old": [("created_at", 1)]}.get(sort, [("created_at", -1)])
+        docs = await db.lb_devices.find(f).sort(order).skip(max(0, page - 1) * 20).limit(20).to_list(20)
         rnames = {x["_id"]: x["name"] async for x in db.lb_resellers.find({}, {"name": 1})}
         soon = _plus(_today(), 5)
         items = []
@@ -728,7 +750,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         await _check_refs(body, a)
         await spend(a["id"], body.credit)
         plan = await db.lb_plans.find_one({"_id": body.plan_id}) if body.plan_id else None
-        data = body.model_dump(exclude={"credit"})
+        data = _client_pw(body.model_dump(exclude={"credit"}))
         d = {"_id": new_id(), **data, "code": code, "owner": a["id"], "blocked": False, "created_at": now_iso(),
              "license_until": _plus(_today(), PLAN_DAYS[body.credit]),
              "expires_at": body.expires_at or _plus(_today(), plan["days"] if plan else PLAN_DAYS[body.credit])}
@@ -745,7 +767,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     async def edit_device(did: str, body: DeviceIn, a=Depends(A)):
         old = await _own(db.lb_devices, a, did)
         await _check_refs(body, a)
-        data = {**body.model_dump(), "code": await _check_code(body.code, did), "reload_at": now_iso()}
+        data = {**_client_pw(body.model_dump()), "code": await _check_code(body.code, did), "reload_at": now_iso()}
         if not data.get("expires_at"):
             data["expires_at"] = old.get("expires_at")
         await db.lb_devices.update_one({"_id": did}, {"$set": data})
@@ -872,6 +894,68 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         await db.lb_admin.update_one({"_id": "cfg", "limits": {"$exists": False}}, {"$set": {"limits": {"layouts": 50, "apps": 50}}}, upsert=False)
         await _log(a, "Launcher", f"Instalou os dados padrão ({len(made)} itens novos)")
         return {"created": made}
+
+    @r.get("/whatsapp/queue")
+    async def wa_queue(a=Depends(A)):
+        if a["kind"] != ROOT:
+            raise HTTPException(403, "Só o dono do painel")
+        return [{"id": x.pop("_id"), **x} for x in await db.lb_wa_log.find({}).sort("at", -1).limit(50).to_list(50)]
+
+    # client notes (soft delete)
+    @r.get("/devices/{did}/notes")
+    async def list_notes(did: str, q: str = "", page: int = 1, a=Depends(A)):
+        await _own(db.lb_devices, a, did)
+        f = {"device_id": did, "deleted": {"$ne": True}}
+        if q.strip():
+            rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+            f["$or"] = [{"subject": rx}, {"text": rx}]
+        total = await db.lb_notes.count_documents(f)
+        rows = await db.lb_notes.find(f).sort("at", -1).skip(max(0, page - 1) * 10).limit(10).to_list(10)
+        return {"total": total, "items": [{"id": x.pop("_id"), **x} for x in rows]}
+
+    @r.post("/devices/{did}/notes")
+    async def add_note(did: str, body: dict, a=Depends(A)):
+        await _own(db.lb_devices, a, did)
+        subj, text = str(body.get("subject") or "").strip()[:120], str(body.get("text") or "").strip()[:2000]
+        if not subj or not text:
+            raise HTTPException(400, "Informe o assunto e a anotação")
+        n = {"_id": new_id(), "device_id": did, "subject": subj, "text": text, "by": a["name"], "at": now_iso()}
+        await db.lb_notes.insert_one(n)
+        return {"id": n.pop("_id"), **n}
+
+    @r.delete("/devices/{did}/notes/{nid}")
+    async def del_note(did: str, nid: str, a=Depends(A)):
+        await _own(db.lb_devices, a, did)
+        await db.lb_notes.update_one({"_id": nid, "device_id": did}, {"$set": {"deleted": True, "deleted_by": a["name"], "deleted_at": now_iso()}})
+        return {"ok": True}
+
+    # external API key (owner only; only the hash is stored, shown once)
+    @r.get("/api-key")
+    async def api_key_info(a=Depends(A)):
+        if a["kind"] != ROOT or not a.get("is_admin"):
+            raise HTTPException(403, "Só o administrador")
+        k = await db.lb_api_keys.find_one({"revoked": {"$ne": True}}, sort=[("created_at", -1)])
+        return {"active": bool(k), "hint": k and k["hint"], "created_at": k and k["created_at"]}
+
+    @r.post("/api-key")
+    async def api_key_new(a=Depends(A)):
+        import hashlib
+        import secrets as _s
+        if a["kind"] != ROOT or not a.get("is_admin"):
+            raise HTTPException(403, "Só o administrador")
+        await db.lb_api_keys.update_many({"revoked": {"$ne": True}}, {"$set": {"revoked": True, "revoked_at": now_iso()}})
+        key = "pzl_" + _s.token_urlsafe(32)
+        await db.lb_api_keys.insert_one({"_id": new_id(), "hash": hashlib.sha256(key.encode()).hexdigest(), "hint": key[:8] + "…" + key[-4:], "created_at": now_iso()})
+        await _log(a, "API", "Gerou uma nova chave da API externa")
+        return {"key": key}
+
+    @r.delete("/api-key")
+    async def api_key_revoke(a=Depends(A)):
+        if a["kind"] != ROOT or not a.get("is_admin"):
+            raise HTTPException(403, "Só o administrador")
+        await db.lb_api_keys.update_many({"revoked": {"$ne": True}}, {"$set": {"revoked": True, "revoked_at": now_iso()}})
+        await _log(a, "API", "Revogou a chave da API externa")
+        return {"ok": True}
 
     @r.post("/waiting-devices/{code}/hide")
     async def hide_waiting(code: str, a=Depends(A)):
@@ -1174,6 +1258,9 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         new = {"limits": {k: max(1, min(500, _int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
                "prices": {k: max(0, _int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
                "credit_days": max(1, min(3650, _int(body.get("credit_days", cur["credit_days"])))),
+               "terms": str(body.get("terms", cur["terms"]) or "")[:20000],
+               "keymap": [{"key": str(k.get("key"))[:20], "package": str(k.get("package") or "")[:200], "action": str(k.get("action") or "app")[:20]}
+                          for k in (body.get("keymap") if isinstance(body.get("keymap"), list) else cur["keymap"])[:12] if isinstance(k, dict) and k.get("key")],
                "trial_enabled": bool(body.get("trial_enabled", cur["trial_enabled"])), "trial_hours": max(1, min(720, _int(body.get("trial_hours", cur["trial_hours"])))),
                "branding_until": str(body.get("branding_until", cur["branding_until"]) or "")[:10] if re.fullmatch(r"(\d{4}-\d{2}-\d{2})?", str(body.get("branding_until", cur["branding_until"]) or "")[:10]) else cur["branding_until"], "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
                "buy_asaas": bool(body.get("buy_asaas", cur["buy_asaas"])), "launcher": await _launcher_cfg(body.get("launcher"), cur["launcher"]),
@@ -1292,7 +1379,7 @@ def router(approved_user) -> APIRouter:
         lay = await db.lb_layouts.find_one({"_id": d.get("layout_id")}) or {}
         ids = [*lay.get("banner_ids", []), *lay.get("app_ids", []), *lay.get("main_ids", []), lay.get("background_id")]
         items = {i["_id"]: i for i in await db.lb_items.find({"_id": {"$in": [x for x in ids if x]}}).to_list(300)}
-        sub = [x for i in items.values() if i["kind"] == "drawer" for x in i.get("item_ids", [])]
+        sub = [x for i in items.values() if i["kind"] in ("drawer", "bgpack") for x in i.get("item_ids", [])]
         if sub:
             items.update({i["_id"]: i for i in await db.lb_items.find({"_id": {"$in": sub}}).to_list(300)})
         released = set(lay.get("release_ids", []))
@@ -1306,7 +1393,9 @@ def router(approved_user) -> APIRouter:
         theme = await db.lb_themes.find_one({"_id": lay.get("theme_id")}) if lay.get("theme_id") else None
         theme = theme or await db.lb_themes.find_one({"owner": owner, "default": True}) or {}
         bg = items.get(lay.get("background_id")) or {}
-        out["layout"] = {"name": lay.get("name"), "logo": img(lay.get("logo_file_id")) or out["brand"]["logo"], "background": img(bg.get("file_id")),
+        pack = [img(items[x].get("file_id")) for x in bg.get("item_ids", []) if x in items and items[x].get("file_id")] if bg.get("kind") == "bgpack" else []
+        out["keymap"] = (await admin_cfg())["keymap"]
+        out["layout"] = {"backgrounds": pack,"name": lay.get("name"), "logo": img(lay.get("logo_file_id")) or out["brand"]["logo"], "background": img(bg.get("file_id")),
                          "message": lay.get("message", ""), "logo_pos": lay.get("logo_pos", "left"), "icon_size": lay.get("icon_size", "md"),
                          "clock_size": lay.get("clock_size", "md"), "banner_pos": lay.get("banner_pos", "top"),
                          "banners": pick(lay.get("banner_ids", [])), "main": pick(lay.get("main_ids", [])), "apps": pick(lay.get("app_ids", [])),
@@ -1324,6 +1413,72 @@ def router(approved_user) -> APIRouter:
             notes.insert(0, {"id": "expiring", "subject": "Seu plano está perto de vencer", "text": f"Faltam {days_left} dia(s) para o vencimento.", "at": now_iso()})
         out["notifications"] = notes
         return out
+
+    async def _ext(company: str, key: str):
+        import hashlib
+        await _public(company)
+        if not key or not await db.lb_api_keys.find_one({"hash": hashlib.sha256(key.encode()).hexdigest(), "revoked": {"$ne": True}}, {"_id": 1}):
+            raise HTTPException(401, "Chave da API inválida ou revogada")
+
+    @main.get("/{company}/ext/devices/{code}")
+    async def ext_status(company: str, code: str, x_api_key: str = Header("")):
+        """API externa: situação de um dispositivo."""
+        await _ext(company, x_api_key)
+        d = await db.lb_devices.find_one({"code": _norm(code)})
+        if not d:
+            raise HTTPException(404, "Dispositivo não registrado")
+        return {"code": d["code"], "name": d.get("name", ""), "status": await device_state(d), "expires_at": d.get("expires_at"), "license_until": d.get("license_until")}
+
+    @main.post("/{company}/ext/devices/{code}/renew")
+    async def ext_renew(company: str, code: str, body: dict, x_api_key: str = Header("")):
+        """API externa: renova pelo plano informado (plan_id) ou pelo plano do cliente, somando os dias na validade."""
+        await _ext(company, x_api_key)
+        d = await db.lb_devices.find_one({"code": _norm(code)})
+        if not d:
+            raise HTTPException(404, "Dispositivo não registrado")
+        plan = await db.lb_plans.find_one({"_id": body.get("plan_id") or d.get("plan_id")})
+        if not plan:
+            raise HTTPException(400, "Plano não encontrado")
+        exp = await confirm_payment(d, plan, d.get("owner", ROOT), "manual", plan["price_cents"], "API externa")
+        await _log({"id": ROOT, "name": "API externa"}, "Pagamento", f"Renovou {d['code']} ({plan['name']}) pela API", device=d["code"], device_id=d["_id"])
+        return {"ok": True, "expires_at": exp}
+
+    @main.get("/{company}/terms")
+    async def terms(company: str):
+        await _public(company)
+        return {"terms": (await admin_cfg())["terms"], "brand": (await owner_settings(ROOT))["branding"]["name"]}
+
+    @main.post("/{company}/client/login")
+    async def client_login(company: str, body: dict):
+        """Login do cliente: código do aparelho + senha definida pela revenda no cadastro."""
+        await _public(company)
+        k = f"{company}:{_norm(str(body.get('code') or ''))}"
+        hits = [t for t in CLIENT_TRIES.get(k, []) if t > time.time() - 600]
+        if len(hits) >= 8:
+            raise HTTPException(429, "Muitas tentativas. Aguarde 10 minutos.")
+        CLIENT_TRIES[k] = hits + [time.time()]
+        d = await db.lb_devices.find_one({"code": _norm(str(body.get("code") or ""))})
+        pw = str(body.get("password") or "")
+        if not d or not d.get("client_pw_hash") or not bcrypt.checkpw(pw.encode(), d["client_pw_hash"].encode()):
+            raise HTTPException(401, "Código ou senha incorretos")
+        return {"token": jwt.encode({"dev": d["_id"], "cid": company, "exp": int(time.time()) + 7 * 86400}, await _secret(), algorithm="HS256"), "code": d["code"]}
+
+    @main.get("/{company}/client/me")
+    async def client_me(company: str, x_lb_client: str = Header("")):
+        try:
+            c = jwt.decode(x_lb_client, await _secret(), algorithms=["HS256"])
+        except jwt.PyJWTError:
+            raise HTTPException(401, "Entre novamente")
+        if c.get("cid") != company or not c.get("dev"):
+            raise HTTPException(401, "Entre novamente")
+        d = await db.lb_devices.find_one({"_id": c["dev"]})
+        if not d:
+            raise HTTPException(401, "Entre novamente")
+        plan = await db.lb_plans.find_one({"_id": d.get("plan_id")}) if d.get("plan_id") else None
+        hist = await db.lb_payments.find({"device_id": d["_id"], "status": "paid"}).sort("paid_at", -1).limit(10).to_list(10)
+        return {"code": d["code"], "name": d.get("name", ""), "status": await device_state(d), "expires_at": d.get("expires_at"),
+                "plan": plan and {"name": plan["name"], "price_cents": plan["price_cents"], "days": plan["days"]},
+                "payments": [{"amount": p["amount"], "paid_at": p.get("paid_at"), "provider": p["provider"]} for p in hist]}
 
     @main.post("/{company}/device/{code}/trial")
     async def device_trial(company: str, code: str):

@@ -10,7 +10,7 @@ import { HomePage } from "@/components/launcher/Home";
 import { SettingsPage } from "@/components/launcher/SettingsPage";
 
 const CATALOG = [["layouts", "Meus layouts"], ["apps", "Meus aplicativos"], ["drawers", "Gavetas de aplicativos"], ["links", "Meus links"], ["banner", "Meus banners"],
-  ["background", "Planos de fundo"], ["plans", "Planos valores"], ["themes", "Meus temas"]];
+  ["background", "Planos de fundo"], ["bgpack", "Pacotes de fundos"], ["plans", "Planos valores"], ["themes", "Meus temas"]];
 const LOGS = { logs: ["", "Logs gerais", "Tudo o que foi feito no painel (90 dias)"], credit_in: ["credit_in", "Créditos recebidos", "Créditos recebidos/recarregados (guardados por 1 ano)"],
   credit_out: ["credit_out", "Créditos enviados", "Créditos enviados para revendas"], recharge: ["recharge", "Recargas feitas", "Recargas de dispositivos"] };
 

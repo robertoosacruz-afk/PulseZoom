@@ -103,7 +103,8 @@ export function Field({ f, v, set, setMany, all }) {
   );
 }
 
-export function FormDialog({ open, title, fields, initial, onClose, onSubmit, testId = "lb-form", steps }) {
+export function FormDialog({ open, title, fields, initial, onClose, onSubmit, testId = "lb-form", steps, preview, confirmText }) {
+  const [ask, setAsk] = useState(false);
   const [v, setV] = useState(initial || {});
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
@@ -111,6 +112,7 @@ export function FormDialog({ open, title, fields, initial, onClose, onSubmit, te
   const visible = fields.filter((f) => groups[step].keys.includes(f.k) && (!f.when || f.when(v)));
   const last = step === groups.length - 1;
   const save = async () => {
+    if (confirmText && !ask) return setAsk(true);
     setBusy(true);
     try { await onSubmit(v); onClose(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
@@ -122,10 +124,12 @@ export function FormDialog({ open, title, fields, initial, onClose, onSubmit, te
           <div className="flex gap-1.5 text-[11px]">{groups.map((g, i) => (
             <span key={g.title} className={`flex-1 rounded-full px-2 py-1 text-center border ${i === step ? "border-emerald-500/50 text-emerald-200 bg-emerald-500/10" : "border-white/[0.08] text-slate-500"}`}>{i + 1}. {g.title}</span>))}</div>
         )}
-        <div className="space-y-3">{visible.map((f) => <Field key={f.k} f={f} v={v[f.k]} set={(x) => setV((o) => ({ ...o, [f.k]: x }))} setMany={(x) => setV((o) => ({ ...o, ...x }))} all={v} />)}</div>
+        {preview && <div data-testid={`${testId}-preview`}>{preview(v)}</div>}
+        {ask ? <div data-testid={`${testId}-confirm`} className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm whitespace-pre-line">{confirmText(v)}<p className="mt-2 font-semibold">Os dados estão corretos?</p></div> :
+        <div className="space-y-3">{visible.map((f) => <Field key={f.k} f={f} v={v[f.k]} set={(x) => setV((o) => ({ ...o, [f.k]: x }))} setMany={(x) => setV((o) => ({ ...o, ...x }))} all={v} />)}</div>}
         <div className="flex justify-between gap-2 pt-2">
-          <button type="button" data-testid={`${testId}-back`} className={btnGhost} onClick={() => (step ? setStep(step - 1) : onClose())}>{step ? "Voltar" : "Cancelar"}</button>
-          {last ? <button type="button" data-testid={`${testId}-save`} disabled={busy} className={btnMain} onClick={save}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Salvar</button>
+          <button type="button" data-testid={`${testId}-back`} className={btnGhost} onClick={() => (ask ? setAsk(false) : step ? setStep(step - 1) : onClose())}>{step || ask ? "Voltar" : "Cancelar"}</button>
+          {last ? <button type="button" data-testid={`${testId}-save`} disabled={busy} className={btnMain} onClick={save}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} {ask ? "Confirmar" : "Salvar"}</button>
             : <button type="button" data-testid={`${testId}-next`} className={btnMain} onClick={() => setStep(step + 1)}>Próximo</button>}
         </div>
       </DialogContent>
@@ -134,7 +138,7 @@ export function FormDialog({ open, title, fields, initial, onClose, onSubmit, te
 }
 
 // Generic list + create/edit/delete for simple collections.
-export function CrudSection({ title, path, fields, defaults = {}, rows, onChanged, render, testId, steps, toBody = (v) => v, extra, noEdit, actions }) {
+export function CrudSection({ title, path, fields, defaults = {}, rows, onChanged, render, testId, steps, toBody = (v) => v, extra, noEdit, actions, preview, confirmText }) {
   const { client } = useLb();
   const [edit, setEdit] = useState(null);
   const del = async (r) => {
@@ -159,7 +163,7 @@ export function CrudSection({ title, path, fields, defaults = {}, rows, onChange
           </div>
         ))}
       </div>
-      {edit && <FormDialog open title={edit.id ? `Editar: ${edit.name || ""}` : `Novo: ${title}`} fields={fields} initial={edit} steps={steps} testId={`${testId}-form`}
+      {edit && <FormDialog open title={edit.id ? `Editar: ${edit.name || ""}` : `Novo: ${title}`} fields={fields} initial={edit} steps={steps} testId={`${testId}-form`} preview={preview} confirmText={confirmText}
         onClose={() => setEdit(null)} onSubmit={async (v) => { const body = toBody(v); await (edit.id ? client.put(`${path}/${edit.id}`, body) : client.post(path, body)); toast.success("Salvo"); onChanged(); }} />}
     </Card>
   );

@@ -15,7 +15,7 @@ function fields(layouts, plans, isNew) {
     { k: "plan_id", label: "Plano", t: "select", opts: [["", "Sem plano"], ...plans.map((p) => [p.id, p.name])] },
     ...(isNew ? [{ k: "credit", label: "Crédito usado", t: "select", opts: [["annual", "1 crédito ANUAL (1 ano)"], ["two_years", "1 crédito 2 ANOS"]] }] : [{ k: "expires_at", label: "Vencimento", t: "date" }]),
     { k: "block_apps", label: "Bloquear os apps ao vencer", t: "switch" }, { k: "wifi_lock", label: "Bloquear o Wi-Fi com senha", t: "switch" },
-    { k: "allow_datetime", label: "Permitir abrir data e hora", t: "switch" }, { k: "notes", label: "Anotações", t: "textarea" },
+    { k: "allow_datetime", label: "Permitir abrir data e hora", t: "switch" }, { k: "notes", label: "Observação rápida", t: "textarea" }, { k: "client_password", label: "Senha do cliente para o portal (deixe em branco para manter)", t: "password" },
   ];
 }
 const STEPS = [{ title: "ID", keys: ["code"] }, { title: "Cliente", keys: ["name", "whatsapp", "cpf"] }, { title: "Layout", keys: ["layout_id", "plan_id"] },
@@ -31,6 +31,49 @@ function DeviceLogs({ d, onClose }) {
         <DialogHeader><DialogTitle>Logs de {d.code}</DialogTitle></DialogHeader>
         {rows.length === 0 ? <p className="text-xs text-slate-500">Sem registros.</p> : rows.map((r) => (
           <p key={r.id} className="text-xs border-b border-white/[0.05] py-1.5"><span className="text-slate-500">{new Date(r.at).toLocaleString("pt-BR")} · {r.by}</span><br />{r.action}: {r.detail}</p>))}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InfoDialog({ d, onClose }) {
+  const rows = [["ID do dispositivo", d.code], ["Cliente", d.name || "—"], ["Ativação", fmtD(d.created_at)], ["Vencimento do plano", fmtD(d.expires_at)], ["Validade da licença", fmtD(d.license_until)],
+    ["Situação", d.trial ? "Em teste" : d.state], ["Último acesso", d.last_seen ? new Date(d.last_seen).toLocaleString("pt-BR") : "—"], ["Revenda", d.owner_name || "—"],
+    ...(d.box ? [["Launcher", `v${d.box.launcher_version}`], ["Android", d.box.android], ["Modelo", d.box.model], ["Apps instalados", String(d.box.apps?.length || 0)]] : [])];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-testid="lb-info-dialog" className="max-w-md bg-[var(--lb-card,#111A2E)] border-[var(--lb-line,#1E2A44)] text-[var(--lb-text,#E2E8F0)]">
+        <DialogHeader><DialogTitle>Dados do aparelho</DialogTitle></DialogHeader>
+        <dl className="text-sm divide-y divide-white/10">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3 py-1.5"><dt className="text-[var(--lb-muted,#94A3B8)]">{k}</dt><dd className="font-medium text-right">{v}</dd></div>)}</dl>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NotesDialog({ d, onClose }) {
+  const { client } = useLb();
+  const [res, setRes] = useState({ total: 0, items: [] });
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [n, setN] = useState({ subject: "", text: "" });
+  const load = useCallback(() => client.get(`/devices/${d.id}/notes`, { params: { q, page } }).then((r) => setRes(r.data)).catch(() => {}), [client, d.id, q, page]);
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  const add = async () => { try { await client.post(`/devices/${d.id}/notes`, n); setN({ subject: "", text: "" }); setPage(1); load(); toast.success("Anotação salva"); } catch (e) { toast.error(errMsg(e)); } };
+  const del = async (x) => { if (window.confirm(`Excluir a anotação "${x.subject}"?`)) { await client.delete(`/devices/${d.id}/notes/${x.id}`).catch(() => {}); load(); } };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent data-testid="lb-notes-dialog" className="max-w-lg max-h-[90vh] overflow-y-auto bg-[var(--lb-card,#111A2E)] border-[var(--lb-line,#1E2A44)] text-[var(--lb-text,#E2E8F0)]">
+        <DialogHeader><DialogTitle>Anotações · {d.name || d.code}</DialogTitle></DialogHeader>
+        <input data-testid="lb-note-subject" value={n.subject} onChange={(e) => setN({ ...n, subject: e.target.value })} placeholder="Assunto" className={inputCls} />
+        <textarea data-testid="lb-note-text" value={n.text} onChange={(e) => setN({ ...n, text: e.target.value })} placeholder="Anotação" rows={3} className={`${inputCls} !h-auto py-2`} />
+        <button data-testid="lb-note-add" className={btnMain} onClick={add}>Salvar anotação</button>
+        <input data-testid="lb-note-search" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Buscar nas anotações" className={inputCls} />
+        <div className="space-y-2">{res.items.map((x) => (
+          <div key={x.id} data-testid={`lb-note-${x.id}`} className="rounded-lg bg-white/5 p-2.5 text-sm">
+            <div className="flex justify-between gap-2"><b>{x.subject}</b><button data-testid={`lb-note-del-${x.id}`} onClick={() => del(x)} className="text-xs text-rose-400">Excluir</button></div>
+            <p className="whitespace-pre-line">{x.text}</p><p className="text-[11px] text-[var(--lb-muted,#94A3B8)]">{x.by} · {new Date(x.at).toLocaleString("pt-BR")}</p></div>))}
+          {!res.items.length && <p className="text-xs text-[var(--lb-muted,#94A3B8)]">Nenhuma anotação.</p>}</div>
+        {res.total > 10 && <div className="flex justify-between text-xs"><button disabled={page < 2} onClick={() => setPage(page - 1)}>‹ Anterior</button><span>Página {page} de {Math.ceil(res.total / 10)}</span><button disabled={page * 10 >= res.total} onClick={() => setPage(page + 1)}>Próxima ›</button></div>}
       </DialogContent>
     </Dialog>
   );
@@ -107,7 +150,11 @@ export function Devices({ layouts, plans, onChanged }) {
   const [sel, setSel] = useState([]);
   const [expiry, setExpiry] = useState(null);
   const [swap, setSwap] = useState(null);
-  const load = useCallback(() => client.get("/devices", { params: { q, page } }).then((r) => setRes(r.data)).catch((e) => toast.error(errMsg(e, "Não foi possível buscar"))), [client, q, page]);
+  const [state, setState] = useState("");
+  const [sort, setSort] = useState("recent");
+  const [info, setInfo] = useState(null);
+  const [notes, setNotes] = useState(null);
+  const load = useCallback(() => client.get("/devices", { params: { q, page, state, sort } }).then((r) => setRes(r.data)).catch((e) => toast.error(errMsg(e, "Não foi possível buscar"))), [client, q, page, state, sort]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
   const done = () => { load(); onChanged(); };
   const act = async (d, action, extra = {}, msg = "Feito") => {
@@ -127,7 +174,7 @@ export function Devices({ layouts, plans, onChanged }) {
     if (subject) try { await client.post("/notifications", { subject, text: window.prompt("Texto:") || "", target: "device", target_id: d.id }); toast.success("Notificação enviada"); } catch (e) { toast.error(errMsg(e)); }
   };
   const save = async (v) => {
-    const { id, state, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, box, swaps, ...body } = v;
+    const { id, state: _st, warn, owner, owner_name, created_at, license_until, last_seen, reload_at, blocked, keep_unlocked, pw_off_until, no_cache_until, reminded, box, swaps, ...body } = v;
     if (edit.id) await client.put(`/devices/${edit.id}`, body); else await client.post("/devices", body);
     toast.success(edit.id ? "Dispositivo salvo" : "Dispositivo cadastrado (1 crédito usado)"); done();
   };
@@ -137,6 +184,10 @@ export function Devices({ layouts, plans, onChanged }) {
         <h3 className="font-semibold mr-auto">Clientes e dispositivos <span className="text-xs text-slate-500">({res.total})</span></h3>
         <div className="relative"><Search className="h-4 w-4 absolute left-2.5 top-2.5 text-slate-500" />
           <input data-testid="lb-devices-search" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Buscar ID, nome ou WhatsApp" className={`${inputCls} pl-8 w-56`} /></div>
+        <select data-testid="lb-devices-filter" value={state} onChange={(e) => { setState(e.target.value); setPage(1); }} className={`${inputCls} !w-40`}>
+          {[["", "Todos"], ["active", "Ativos"], ["soon", "Expirando (5 dias)"], ["expired", "Expirados"], ["blocked", "Bloqueados"], ["trial", "Em teste"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <select data-testid="lb-devices-sort" value={sort} onChange={(e) => setSort(e.target.value)} className={`${inputCls} !w-44`}>
+          {[["recent", "Mais recentes"], ["old", "Mais antigos"], ["name", "Nome (A-Z)"], ["expires", "Vencimento"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         {sel.length > 0 && <button data-testid="lb-devices-bulk-renew" className={btnGhost} onClick={bulk}><RefreshCw className="h-4 w-4" /> Renovar {sel.length}</button>}
         <button data-testid="lb-device-add" className={btnMain} onClick={() => setEdit({ ...BASE })}><Plus className="h-4 w-4" /> ADD DISPOSITIVO</button>
       </div>
@@ -170,6 +221,8 @@ export function Devices({ layouts, plans, onChanged }) {
                 <DropdownMenuItem data-testid="lb-act-block" onClick={() => act(d, d.state === "blocked" ? "unblock" : "block", {}, d.state === "blocked" ? "Desbloqueado" : "Bloqueado")}>{d.state === "blocked" ? "Desbloquear" : "Bloquear"}</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-pw-off" onClick={() => act(d, "passwords_off", {}, "Senhas desativadas por 15 minutos")}>Desativar senhas (15 min)</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-no-cache" onClick={() => act(d, "no_cache", {}, "Cache desativado por 15 minutos")}>Desabilitar cache temporário</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-info" onClick={() => setInfo(d)}>Dados do aparelho</DropdownMenuItem>
+                <DropdownMenuItem data-testid="lb-act-notes" onClick={() => setNotes(d)}>Anotações</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-swap" onClick={() => setSwap(d)}>Trocar dispositivo</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-notify" onClick={() => notify(d)}>Enviar notificação</DropdownMenuItem>
                 <DropdownMenuItem data-testid="lb-act-logs" onClick={() => setLogs(d)}>Ver logs</DropdownMenuItem>
@@ -188,6 +241,8 @@ export function Devices({ layouts, plans, onChanged }) {
       {edit && <FormDialog open testId="lb-device-form" title={edit.id ? `Editar ${edit.code}` : "Cadastrar dispositivo"} fields={fields(layouts, plans, !edit.id)}
         steps={edit.id ? undefined : STEPS} initial={edit} onClose={() => setEdit(null)} onSubmit={save} />}
       {logs && <DeviceLogs d={logs} onClose={() => setLogs(null)} />}
+      {info && <InfoDialog d={info} onClose={() => setInfo(null)} />}
+      {notes && <NotesDialog d={notes} onClose={() => setNotes(null)} />}
       {swap && <SwapDialog d={swap} onClose={() => setSwap(null)} onDone={done} />}
       <Dialog open={!!expiry} onOpenChange={(o) => !o && setExpiry(null)}>
         <DialogContent data-testid="lb-expiry-dialog" className="bg-[#0E121B] border-white/[0.08] text-slate-100 max-w-xs">

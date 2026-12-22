@@ -44,3 +44,8 @@ Na tela da TV aparece "Configure a launcher nesta TV Box" enquanto faltar algo:
 - O código do dispositivo é gerado uma vez e guardado no aparelho: é o mesmo depois de desligar/religar; só muda se limpar os dados do app ou formatar.
 - Sem internet ou com o painel fora do ar, o app abre a tela azul guardada dentro dele (assets/offline.html) com o código grande, QR Code,
   "Sem conexão com o painel — verifique o Wi-Fi", Tentar novamente e Wi-Fi; tenta de novo sozinho a cada 30 s.
+
+## 7. Botões do controle (sem root)
+Em Administração > "Botões do controle", uma linha por botão: `VERMELHO | com.app.pacote` abre o app; `APPS` ou `SETUP` sem pacote pede a
+senha da launcher antes de abrir (botões das MXQ). Precisa do serviço "Pulse Zoom - botão Home" ligado em Acessibilidade.
+Congelar apps do sistema e instalar sem nenhuma confirmação só é possível com root.

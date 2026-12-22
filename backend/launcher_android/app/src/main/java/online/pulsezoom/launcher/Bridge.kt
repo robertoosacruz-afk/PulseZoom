@@ -62,6 +62,9 @@ class Bridge(private val ctx: MainActivity, private val web: WebView) {
     }
 
     @JavascriptInterface
+    fun setKeyMap(json: String) { ctx.getSharedPreferences("pulsezoom", Context.MODE_PRIVATE).edit().putString("keymap", json).apply() }
+
+    @JavascriptInterface
     fun retry() { ctx.runOnUiThread { web.loadUrl(ctx.panelUrl()) } }
 
     @JavascriptInterface

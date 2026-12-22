@@ -16,6 +16,7 @@ import Links from "@/pages/Links";
 import Integrations from "@/pages/Integrations";
 import LauncherBox from "@/pages/LauncherBox";
 import LauncherReseller from "@/pages/LauncherReseller";
+import LauncherClient from "@/pages/LauncherClient";
 import TvScreen from "@/pages/TvScreen";
 import Lessons from "@/pages/Lessons";
 import Banners from "@/pages/Banners";
@@ -76,6 +77,7 @@ export default function App() {
           <Route path="/login" element={<Navigate to="/sign-in" replace />} />
           <Route path="/assinar" element={<Signup />} />
           <Route path="/revenda-tv" element={<LauncherReseller />} />
+          <Route path="/cliente" element={<LauncherClient />} />
           <Route path="/tv/:company" element={<TvScreen />} />
           <Route path="/assinar/obrigado" element={<SignupThanks />} />
           <Route path="/assinatura" element={<SignupThanks />} />

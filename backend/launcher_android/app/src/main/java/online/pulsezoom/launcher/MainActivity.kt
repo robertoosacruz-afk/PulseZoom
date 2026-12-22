@@ -47,6 +47,11 @@ class MainActivity : Activity() {
 
     private var lastCheck = System.currentTimeMillis()
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("guard")?.let { g -> web.evaluateJavascript("window.__pzGuard && window.__pzGuard('$g')", null) }
+    }
+
     override fun onResume() {
         super.onResume()
         hideBars()

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Building2, CreditCard, MessageCircle, Sparkles, ShieldCheck, Check, Copy } from "lucide-react";
+import { Building2, CreditCard, MessageCircle, Sparkles, ShieldCheck, Check, Copy, KeyRound } from "lucide-react";
 import { API } from "@/lib/api";
 import { useLb, Card, Field, errMsg, btnMain, inputCls } from "@/components/launcher/shared";
 import { AdminPanel } from "@/components/launcher/Extras";
@@ -116,9 +116,51 @@ function WhatsAppTab({ s, set, save, owner }) {
         <p className="text-[11px] text-amber-500">Em alguns telefones a rejeição de chamadas pode falhar.</p>
         <button data-testid="lb-wa-calls-save" className={btnMain} onClick={saveCalls}>Salvar chamadas</button>
       </Card>}
+      {owner && <WaQueue />}
       <SectionTab testId="lb-set-whatsapp" title="Avisos automáticos" sub="Cada aviso liga/desliga. Só recebem cobrança os clientes com telefone e plano cadastrados." sec="notices" s={s} set={set} save={save}
         fields={[...NOTICES.map(([k, l]) => [k, l, "switch"]), ["admin_phone", "Seu WhatsApp para receber os avisos"]]} />
     </div>
+  );
+}
+
+function WaQueue() {
+  const { client } = useLb();
+  const [rows, setRows] = useState([]);
+  useEffect(() => { client.get("/whatsapp/queue").then((r) => setRows(r.data)).catch(() => {}); }, [client]);
+  const tone = { sent: "text-emerald-400", failed: "text-rose-400", sending: "text-amber-400" };
+  return (
+    <Card data-testid="lb-wa-queue" className="space-y-2">
+      <h3 className="text-lg font-bold">Fila de envios</h3>
+      {!rows.length && <p className="text-sm text-[var(--lb-muted)]">Nenhum aviso enviado ainda.</p>}
+      {rows.map((x) => (
+        <div key={x.id} className="flex gap-3 text-xs border-b border-[var(--lb-line)] pb-1.5">
+          <span className={`w-16 font-bold ${tone[x.status]}`}>{{ sent: "Enviado", failed: "Falhou", sending: "Enviando" }[x.status]}</span>
+          <span className="w-32 truncate">{x.name || x.to}</span><span className="flex-1 truncate text-[var(--lb-muted)]">{x.text}</span>
+          <span className="text-[var(--lb-muted)]">{new Date(x.at).toLocaleString("pt-BR")}</span></div>))}
+    </Card>
+  );
+}
+
+function ApiTab() {
+  const { client, company } = useLb();
+  const [k, setK] = useState(null);
+  const [fresh, setFresh] = useState("");
+  const load = () => client.get("/api-key").then((r) => setK(r.data)).catch(() => {});
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const gen = async () => { if (k?.active && !window.confirm("Gerar uma nova chave? A chave atual deixa de funcionar.")) return; setFresh((await client.post("/api-key")).data.key); load(); };
+  const revoke = async () => { if (window.confirm("Revogar a chave? Os sistemas que usam ela param de funcionar.")) { await client.delete("/api-key"); setFresh(""); load(); toast.success("Chave revogada"); } };
+  const base = `${API}/launcher/${company}/ext`;
+  return (
+    <Card data-testid="lb-set-api" className="space-y-3 text-sm">
+      <h3 className="text-lg font-bold">API Externa</h3>
+      <p className="text-[var(--lb-muted)]">Outros sistemas (bot, loja, painel IPTV) consultam e renovam clientes com esta chave, enviada no cabeçalho <code>X-API-Key</code>.</p>
+      <p data-testid="lb-api-status">{k?.active ? <>Chave ativa: <b className="font-mono">{k.hint}</b> (criada {new Date(k.created_at).toLocaleString("pt-BR")})</> : "Nenhuma chave ativa."}</p>
+      {fresh && <div className="rounded-lg border border-amber-400/40 bg-amber-400/10 p-3"><p className="text-xs text-amber-500 mb-1">Copie agora: a chave completa só aparece uma vez.</p><Hook testId="lb-api-key" url={fresh} /></div>}
+      <div className="flex gap-2"><button data-testid="lb-api-generate" className={btnMain} onClick={gen}>{k?.active ? "Gerar nova chave" : "Gerar chave"}</button>
+        {k?.active && <button data-testid="lb-api-revoke" onClick={revoke} className="rounded-md border border-rose-500/50 px-3 text-rose-400 text-sm">Revogar</button>}</div>
+      <div className="text-xs space-y-1 text-[var(--lb-muted)]"><p><b>GET</b> {base}/devices/&#123;codigo&#125; — situação e vencimento</p>
+        <p><b>POST</b> {base}/devices/&#123;codigo&#125;/renew — corpo opcional {"{"}"plan_id": "..."{"}"}; soma os dias do plano na validade</p></div>
+    </Card>
   );
 }
 
@@ -144,7 +186,7 @@ export function SettingsPage({ me, initialTab = "profile", onSaved }) {
   };
   const admin = me.kind === "root" && me.is_admin;
   const tabs = [["profile", "Perfil da minha empresa", Building2], ["billing", "Cobranças & Pagamentos", CreditCard], ["whatsapp", "API do WhatsApp", MessageCircle],
-    ["brand", "Personalizar sistema", Sparkles], ...(admin ? [["admin", "Administração", ShieldCheck]] : [])];
+    ["brand", "Personalizar sistema", Sparkles], ...(admin ? [["api", "API Externa", KeyRound], ["admin", "Administração", ShieldCheck]] : [])];
   return (
     <div>
       <PageHead title="Configurações" sub="Perfil, cobranças, avisos e personalização" />
@@ -161,6 +203,7 @@ export function SettingsPage({ me, initialTab = "profile", onSaved }) {
             fields={[["name", "Nome do sistema"], ["logo_file_id", "Logomarca", "image"], ["color", "Cor principal", "color"]]} />}
         </>}
         {tab === "admin" && admin && <AdminPanel me={me} />}
+        {tab === "api" && admin && <ApiTab />}
       </div>
     </div>
   );

@@ -108,6 +108,10 @@ export function AdminPanel({ me }) {
             <Field f={{ k: "adm-buy-asaas", label: "Revendas compram créditos pelo Asaas (Pix ou boleto, com a sua chave Asaas)", t: "switch" }} v={adm.buy_asaas} set={(v) => setA("buy_asaas", null, v)} />
           </div>
           <LauncherUpdate value={adm.launcher} set={(v) => setA("launcher", null, v)} />
+          <Field f={{ k: "adm-terms", label: "Termos de uso (aparecem no rodapé do painel)", t: "textarea" }} v={adm.terms} set={(v) => setA("terms", null, v)} />
+          <Field f={{ k: "adm-keymap", label: "Botões do controle (um por linha: TECLA | pacote do app). Teclas: VERMELHO, VERDE, AMARELO, AZUL, APPS, SETUP", t: "textarea" }}
+            v={(adm.keymap || []).map((k) => `${k.key} | ${k.package}`).join("\n")}
+            set={(v) => setA("keymap", null, v.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((p) => p[0]).map(([key, pkg]) => ({ key: key.toUpperCase(), package: pkg || "", action: pkg ? "app" : "guard" })))} />
           <Field f={{ k: "adm-dl-url", label: "Link para baixar a launcher (APK)" }} v={adm.download.url} set={(v) => setA("download", "url", v)} />
           <Field f={{ k: "adm-dl-code", label: "Código do Downloader" }} v={adm.download.downloader_code} set={(v) => setA("download", "downloader_code", v)} />
           <Field f={{ k: "adm-tutorials", label: "Vídeos tutoriais (um por linha: tema | título | link)", t: "textarea" }}

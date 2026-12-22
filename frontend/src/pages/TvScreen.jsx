@@ -73,7 +73,7 @@ function launch(app, setMsg) {
   setMsg(`"${app.name}" abre no aplicativo da TV Box.`);
 }
 
-function PayBox({ cfg, company, onPaid }) {
+export function PayBox({ cfg, company, onPaid }) {
   const [pay, setPay] = useState(null);
   const [state, setState] = useState("");
   const gen = async () => {
@@ -221,6 +221,9 @@ export default function TvScreen() {
     reported.current = Date.now();
     try { axios.post(`${API}/launcher/${company}/device/${cfg.code}/report`, { ...JSON.parse(b.getInfo()), apps: JSON.parse(b.listApps?.() || "[]") }).catch(() => {}); } catch { /* old app version */ }
   }, [cfg, company]);
+  useEffect(() => {  // remote buttons remapped in the panel (used by the Android accessibility service)
+    if (cfg?.keymap && bridge()?.setKeyMap) bridge().setKeyMap(JSON.stringify(cfg.keymap));
+  }, [cfg?.keymap]);
   useEffect(() => {  // required apps: installed/updated without a tap (each app retried at most once an hour)
     const b = bridge();
     if (!b?.installApk || !cfg?.layout || document.hidden || queue.current.length) return;
@@ -248,6 +251,8 @@ export default function TvScreen() {
     const r = await axios.post(`${API}/launcher/${company}/device/${cfg.code}/unlock`, { password: pw }).catch(() => null);
     r?.data.ok ? fn() : setMsg("Senha incorreta");
   };
+  // MXQ "APPS"/"SETUP" buttons caught by the Android accessibility service: password first, then the launcher's own screens
+  window.__pzGuard = (w) => guard("settings", () => (w === "APPS" ? setOverlay({ all: JSON.parse(bridge()?.listApps?.() || "[]") }) : bridge()?.openSettings?.()));
   const open = (a) => (a.kind === "drawer" ? setOverlay({ drawer: a }) : launch(a, setMsg));
   const allApps = [...(L.main || []), ...(L.apps || []), ...[...(L.main || []), ...(L.apps || [])].flatMap((a) => a.items || [])];
   const pending = bridge() ? allApps.filter((a, i) => allApps.findIndex((x) => x.id === a.id) === i && appStatus(a) !== "ok") : [];
@@ -277,7 +282,7 @@ export default function TvScreen() {
     </Tile>);
   const expiredTitle = cfg.status === "expired" ? "Sua ativação expirou" : cfg.status === "blocked" ? "Dispositivo bloqueado" : cfg.status === "inactive" ? "Dispositivo ainda não ativado" : "";
   return (
-    <div data-testid="tv-home" className="h-screen overflow-hidden text-white bg-[#05070B] bg-cover bg-center" style={{ backgroundImage: L.background ? `url(${L.background})` : undefined, color: T.text }}>
+    <div data-testid="tv-home" className="h-screen overflow-hidden text-white bg-[#05070B] bg-cover bg-center" style={{ backgroundImage: (L.backgrounds?.length ? L.backgrounds[Math.floor(bi / 6) % L.backgrounds.length] : L.background) ? `url(${L.backgrounds?.length ? L.backgrounds[Math.floor(bi / 6) % L.backgrounds.length] : L.background})` : undefined, color: T.text, transition: "background-image 1s" }}>
       <div className="h-full overflow-y-auto bg-black/30 px-12 py-8 space-y-6">
         <header className={`flex items-center gap-6 ${L.logo_pos === "center" ? "justify-center" : ""}`}>
           {L.logo_pos !== "right" && L.logo && <img src={L.logo} alt="logo" className="h-16 object-contain" />}
