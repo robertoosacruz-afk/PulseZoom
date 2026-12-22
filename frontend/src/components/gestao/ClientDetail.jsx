@@ -7,6 +7,7 @@ import { ClientHistory } from "@/components/gestao/ClientHistory";
 import { ClientPanelBox } from "@/components/gestao/ClientPanelBox";
 import { UndoPayButton } from "@/components/gestao/UndoPayButton";
 import { ProofButton } from "@/components/gestao/ProofButton";
+import { ReferralBadge } from "@/components/gestao/ReferralBadge";
 import { Author, brl, fmtDate, payLabel } from "@/components/gestao/shared";
 
 const Row = ({ k, v }) => (v ? <p className="text-sm"><span className="text-slate-500">{k}: </span>{v}</p> : null);
@@ -35,6 +36,7 @@ export function ClientDetail({ clientId, onOpenChange }) {
         {c && !c.missing && (
           <div className="mt-4 space-y-5">
             <Author d={c} testId="gclient-detail-author" className="whitespace-normal" />
+            <ReferralBadge clientId={c.id} testId="gclient-referrals" />
             <div className="space-y-1">
               <Row k="Telefone" v={c.phone} /><Row k="Telefone 2" v={c.phone2} /><Row k="CPF/CNPJ" v={c.document} /><Row k="E-mail" v={c.email} />
               <Row k="Nascimento" v={fmtDate(c.birth_date)} /><Row k="Endereço" v={addr} /><Row k="Obs." v={c.notes} />

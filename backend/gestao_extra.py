@@ -519,6 +519,17 @@ def router(approved_user) -> APIRouter:
         await db.settings.update_one({"_id": "gestao"}, {"$set": {"referral": body.model_dump(), "updated_at": now_iso()}}, upsert=True)
         return body.model_dump()
 
+    @r.get("/clients/{cid}/referrals")
+    async def client_referrals(cid: str):
+        """Clients this one referred ("Indicado por" = their name, or the discount already credited to them)."""
+        c = await _get(db.gestao_clients, cid, "Cliente")
+        q = {"_id": {"$ne": cid}, "$or": [{"referral_credited.referrer_id": cid},
+                                           {"info.referred_by": {"$regex": f"^\\s*{re.escape(c['name'].strip())}\\s*$", "$options": "i"}}]}
+        docs = await db.gestao_clients.find(q, {"name": 1, "status": 1, "created_at": 1, "referral_credited": 1}).sort("created_at", -1).to_list(500)
+        items = [{"id": d["_id"], "name": d.get("name", ""), "status": d.get("status", "active"), "created_at": d.get("created_at"),
+                  "discount_cents": ((d.get("referral_credited") or {}).get("referrer_id") == cid and d["referral_credited"].get("cents")) or 0} for d in docs]
+        return {"count": len(items), "items": items}
+
     @r.get("/referral-bonuses")
     async def list_bonuses():
         docs = await db.gestao_referral_bonus.find({}).sort([("status", -1), ("created_at", -1)]).to_list(200)
