@@ -203,7 +203,7 @@ async def credit_referrer(cid: str, on_signup: bool = False) -> None:
     if (await db.gestao_clients.update_one({"_id": cid, "referral_credited": None}, {"$set": {"referral_credited": {"referrer_id": r["_id"], "cents": cfg["cents"], "at": now_iso()}}})).modified_count == 0:
         return
     cents = cfg["cents"]
-    if cfg.get("cents_multi") and ((r.get("plan") or {}).get("screens") or 1) >= 2:
+    if cfg.get("cents_multi") and await _screens(r.get("plan") or {}) >= 2:
         cents = cfg["cents_multi"]  # referrer with 2 or more screens gets the other value
     cfg = {**cfg, "cents": cents}
     await db.gestao_clients.update_one({"_id": cid}, {"$set": {"referral_credited.cents": cents}})
@@ -228,6 +228,14 @@ async def credit_referrer(cid: str, on_signup: bool = False) -> None:
                       [{"field": "Desconto", "old": "—", "new": fmt_val("x_cents", cfg["cents"])}])
     await notify_client_chats(r["_id"])
     await _bonus_check(r, cfg)
+
+
+async def _screens(p: dict) -> int:
+    """Screens of a plan; empty "Telas" falls back to the plan price table (value R$ 60 = 2 telas)."""
+    if p.get("screens"):
+        return p["screens"]
+    by = ((await db.settings.find_one({"_id": "gestao"}, {"plan_prices": 1}) or {}).get("plan_prices") or {}).get(p.get("plan") or "", {})
+    return next((int(k) for k, v in by.items() if v == p.get("value_cents")), 1)
 
 
 async def _bonus_check(r: dict, cfg: dict) -> None:

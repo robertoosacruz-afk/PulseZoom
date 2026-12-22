@@ -41,12 +41,13 @@ export function ReferralSettings() {
       </div>
       <p className="text-xs text-slate-400 mt-1">Ao cadastrar o cliente indicado, quem indicou ("Indicado por") ganha o desconto sozinho; se cobrir a mensalidade inteira, ela já recebe a baixa. O valor depende das telas do plano de quem indicou.</p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
-        {field("one", "Desconto · 1 tela", "gfin-referral-value", { placeholder: "R$ 35,00" })}
-        {field("multi", "Desconto · 2 ou mais telas", "gfin-referral-multi", { placeholder: "R$ 30,00" })}
+        {field("one", "Desconto · 1 tela", "gfin-referral-value", { placeholder: "ex.: 35,00" })}
+        {field("multi", "Desconto · 2 ou mais telas", "gfin-referral-multi", { placeholder: "ex.: 30,00" })}
         {field("every", "Bônus a cada (indicações)", "gfin-referral-every", { inputMode: "numeric" })}
         {field("bonus", "Pix de bônus", "gfin-referral-bonus")}
         <button type="button" data-testid="gfin-referral-save" onClick={() => save()} className="h-9 px-3 rounded-md bg-white/10 hover:bg-white/15 text-xs">Salvar</button>
       </div>
+      {!cfg.cents_multi && cfg.cents > 0 && <p data-testid="gfin-referral-multi-warn" className="mt-2 text-[11px] text-amber-300">"2 ou mais telas" está vazio: hoje todos ganham {brl(cfg.cents)}. Digite o valor e clique em Salvar.</p>}
       <div data-testid="gfin-referral-notify-box" className="mt-3 rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 space-y-2">
         <label className="flex items-center justify-between gap-3 text-xs text-slate-300">Avisar no WhatsApp quem indicou quando a indicação pagar a mensalidade dele
           <Switch data-testid="gfin-referral-notify" className="data-[state=unchecked]:bg-slate-600" checked={v.notify} onCheckedChange={(n) => setV({ ...v, notify: n })} /></label>
