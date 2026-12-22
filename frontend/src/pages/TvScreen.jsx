@@ -130,12 +130,57 @@ function Info({ cfg, company, title, onPaid, onClose }) {
   );
 }
 
+// The browser keeps one generated ID (no letter O) so the code is the same after closing; the Android app has its own.
+function deviceCode() {
+  let c = localStorage.getItem("pz_tv_code");
+  if (!c) {
+    const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+    c = Array.from(crypto.getRandomValues(new Uint8Array(9)), (n) => abc[n % abc.length]).join("");
+    localStorage.setItem("pz_tv_code", c);
+  }
+  return c;
+}
+
+// Blue activation screen: big device code + QR, shown also with no internet / panel down; gone only after activation.
+function BlueScreen({ code, brand, trial, offline, onRetry, company }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const test = async () => {
+    setBusy(true);
+    try { await axios.post(`${API}/launcher/${company}/device/${code}/trial`); setNote("Teste liberado! Abrindo a launcher…"); onRetry(); }
+    catch (e) { setNote(e.response?.data?.detail || "Não foi possível liberar o teste agora."); } finally { setBusy(false); }
+  };
+  return (
+    <div data-testid="tv-screen-unknown" className="relative h-screen overflow-hidden bg-[#0B3D91] text-white grid place-items-center text-center p-8">
+      <div className="absolute left-8 top-6 flex items-center gap-3">
+        {brand?.logo ? <img data-testid="tv-blue-logo" src={brand.logo} alt="" className="h-14 object-contain" /> : <span className="text-2xl font-extrabold">{brand?.name || "Pulse Zoom Launcher"}</span>}
+      </div>
+      <div className="space-y-5 max-w-4xl">
+        <p className="text-4xl font-extrabold leading-tight">Launcher bloqueada — seu dispositivo ainda não foi ativado.</p>
+        <p className="text-xl opacity-85">A launcher gerou o código abaixo. Informe esse código no painel para desbloquear este aparelho.</p>
+        <div className="inline-block rounded-3xl border-4 border-sky-300 bg-black/25 px-12 py-5">
+          <p className="text-sm font-bold tracking-[0.25em] opacity-80">CÓDIGO DO DISPOSITIVO</p>
+          <p data-testid="tv-code" className="text-7xl sm:text-8xl font-black tracking-[0.12em] text-sky-300 font-mono">{code}</p>
+        </div>
+        <div><div className="bg-white p-3 rounded-2xl inline-block"><QRCodeSVG value={code} size={190} /></div></div>
+        {offline && <p data-testid="tv-offline" className="inline-block rounded-xl bg-amber-400 px-5 py-2 text-lg font-bold text-amber-950">Sem conexão com o painel — verifique o Wi-Fi</p>}
+        {note && <p data-testid="tv-trial-note" className="text-xl font-semibold">{note}</p>}
+        <div className="flex flex-wrap justify-center gap-4">
+          {trial?.available && !offline && <Tile testId="tv-trial" autoFocus sel="#FACC15" onClick={busy ? undefined : test} className="px-8 py-3 bg-amber-400 text-amber-950 text-xl font-bold">Liberar teste ({trial.hours} h)</Tile>}
+          <Tile testId="tv-retry" autoFocus={!trial?.available || offline} sel="#7DD3FC" onClick={onRetry} className="px-8 py-3 bg-white text-[#0B3D91] text-xl font-bold">Tentar novamente</Tile>
+          {bridge() && <Tile testId="tv-blue-wifi" sel="#7DD3FC" onClick={() => bridge().openWifi?.()} className="px-8 py-3 bg-white/15 text-xl font-bold">Wi-Fi</Tile>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function TvScreen() {
   const { company } = useParams();
   const qs = new URLSearchParams(window.location.search);
-  const [code, setCode] = useState(() => bridge()?.getDeviceId?.() || qs.get("code") || localStorage.getItem("pz_tv_code") || "");
-  const [typed, setTyped] = useState("");
-  const [cfg, setCfg] = useState(null);
+  const [code] = useState(() => bridge()?.getDeviceId?.() || qs.get("code")?.toUpperCase() || deviceCode());
+  const [cfg, setCfg] = useState(() => { try { return JSON.parse(localStorage.getItem(`pz_tv_cfg_${code}`) || "null"); } catch { return null; } });
+  const [offline, setOffline] = useState(false);
   const [overlay, setOverlay] = useState(null);
   const [msg, setMsg] = useState("");
   const [bi, setBi] = useState(0);
@@ -146,13 +191,16 @@ export default function TvScreen() {
   const tried = useRef({});
   const load = useCallback(async () => {
     if (!code) return;
-    const r = await axios.get(`${API}/launcher/${company}/device/${code}`).catch(() => null);
+    const r = await axios.get(`${API}/launcher/${company}/device/${code}`, { timeout: 15000 }).catch(() => null);
+    setOffline(!r);
     if (!r) return;
+    if (r.data.status !== "unknown") localStorage.setItem(`pz_tv_cfg_${code}`, JSON.stringify(r.data)); else localStorage.removeItem(`pz_tv_cfg_${code}`);
     if (lastReload.current && r.data.reload_at && r.data.reload_at !== lastReload.current) { bridge()?.clearCache?.(); window.location.reload(); return; }
     lastReload.current = r.data.reload_at; setCfg(r.data);
   }, [code, company]);
-  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
-  useEffect(() => { const t = setInterval(() => setBi((x) => x + 1), 8000); return () => clearInterval(t); }, []);
+  const waiting = !cfg || cfg.status === "unknown";
+  useEffect(() => { load(); const t = setInterval(load, waiting ? 8000 : 60000); return () => clearInterval(t); }, [load, waiting]);
+  useEffect(() => { const t = setInterval(() => setBi((x) => x + 1), 5000); return () => clearInterval(t); }, []);
   useEffect(() => { window.__pzToast = setMsg; }, []);
   useEffect(() => {
     window.__pzInstallDone = (pkg, ok, why) => {
@@ -189,25 +237,7 @@ export default function TvScreen() {
   useEffect(() => { if (msg) { const t = setTimeout(() => setMsg(""), 4000); return () => clearTimeout(t); } }, [msg]);
   useSpatialNav(useCallback(() => setOverlay(null), []));
 
-  if (!code) return (
-    <div className="h-screen bg-[#05070B] text-white grid place-items-center">
-      <form onSubmit={(e) => { e.preventDefault(); localStorage.setItem("pz_tv_code", typed); setCode(typed); }} className="space-y-4 text-center">
-        <p className="text-3xl font-bold">Digite o ID do dispositivo</p>
-        <input data-tv data-testid="tv-code-input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase())} className="h-14 w-80 rounded-xl bg-white/10 px-4 text-2xl text-center outline-none focus:ring-4 ring-emerald-400" />
-        <div><button data-tv data-testid="tv-code-submit" className="h-12 px-8 rounded-xl bg-emerald-500 text-emerald-950 font-bold text-xl focus:ring-4 ring-white outline-none">Entrar</button></div>
-      </form>
-    </div>
-  );
-  if (!cfg) return <div className="h-screen bg-[#05070B] text-white grid place-items-center text-2xl">Carregando…</div>;
-  if (cfg.status === "unknown") return (
-    <div data-testid="tv-screen-unknown" className="h-screen bg-[#05070B] text-white grid place-items-center text-center p-10">
-      <div className="space-y-5"><p className="text-4xl font-extrabold">Dispositivo não registrado</p>
-        <div className="bg-white p-4 rounded-2xl inline-block"><QRCodeSVG value={cfg.code} size={200} /></div>
-        <p className="text-5xl font-black tracking-[0.3em]" data-testid="tv-code">{cfg.code}</p>
-        <p className="text-xl opacity-80">Informe este código ao seu revendedor para registrar a TV Box.</p>
-        <Tile testId="tv-retry" autoFocus sel="#10B981" onClick={load} className="px-8 py-3 bg-white/10 text-xl">Tentar de novo</Tile></div>
-    </div>
-  );
+  if (!cfg || cfg.status === "unknown") return <BlueScreen code={code} brand={cfg?.brand} trial={cfg?.trial} offline={offline || !cfg} onRetry={load} company={company} />;
   const L = cfg.layout || {}; const T = L.theme || {}; const sel = T.select || "#10B981";
   const cardBg = (alpha) => `${T.card || "#1F2937"}${Math.round(((alpha ?? T.opacity ?? 80) / 100) * 255).toString(16).padStart(2, "0")}`;
   const guard = async (what, fn) => {
@@ -274,8 +304,14 @@ export default function TvScreen() {
           <button data-tv data-testid="tv-install-all" onClick={installAll} className="w-full rounded-2xl px-6 py-3 text-xl font-semibold outline-none focus:ring-4 ring-white bg-sky-500/90 text-sky-950 inline-flex items-center gap-3">
             {canInstall ? <Download className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
             {canInstall ? `Instalar/atualizar todos (${pending.length} app${pending.length > 1 ? "s" : ""})` : "Permitir que a launcher instale apps"}</button>)}
+        {offline && <p data-testid="tv-offline-badge" className="inline-block rounded-lg bg-amber-400 px-3 py-1 text-sm font-bold text-amber-950">Sem conexão com o painel — usando os dados guardados</p>}
         {L.banner_pos === "top" && Banner}
-        <div className="flex flex-wrap gap-6">{(L.main || []).map((a, i) => icon(a, true, i))}</div>
+        {L.banner_pos === "right" && Banner && (L.main || []).length > 0 ? (
+          <div data-testid="tv-main-right" className="flex gap-6 items-stretch">
+            <div className="flex flex-col gap-4 shrink-0">{(L.main || []).map((a, i) => icon(a, true, i))}</div>
+            <div className="flex-1 min-w-0 h-80 [&_[data-testid=tv-banner]]:!h-80 [&_img]:!object-contain [&_img]:bg-black/40">{Banner}</div>
+          </div>
+        ) : <div className="flex flex-wrap gap-6">{(L.main || []).map((a, i) => icon(a, true, i))}</div>}
         {L.banner_pos === "middle" && Banner}
         <div className="flex flex-wrap gap-5">{(L.apps || []).map((a) => icon(a, false))}
           {bridge() && <Tile testId="tv-all-apps" sel={sel} onClick={() => setOverlay({ all: JSON.parse(bridge().listApps?.() || "[]") })} className={`${SZ.md} flex flex-col items-center justify-center gap-2 bg-white/10`}><Grid3x3 className="h-12 w-12" /><span>Todos os apps</span></Tile>}

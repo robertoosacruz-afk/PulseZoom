@@ -36,6 +36,24 @@ function DeviceLogs({ d, onClose }) {
   );
 }
 
+// TV Boxes showing the blue screen right now (last 24 h): one tap opens ADD DISPOSITIVO with the code filled in.
+function Waiting({ onPick }) {
+  const { client } = useLb();
+  const [rows, setRows] = useState([]);
+  useEffect(() => {
+    const get = () => client.get("/waiting-devices").then((r) => setRows(r.data)).catch(() => {});
+    get(); const t = setInterval(get, 15000); return () => clearInterval(t);
+  }, [client]);
+  if (!rows.length) return null;
+  return (
+    <div data-testid="lb-waiting" className="mb-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3">
+      <p className="text-sm font-semibold text-amber-300">Launcher bloqueada esperando ativação — toque no código para ativar (consome 1 crédito)</p>
+      <div className="mt-2 flex flex-wrap gap-2">{rows.map((w) => (
+        <button key={w.code} data-testid={`lb-waiting-${w.code}`} onClick={() => onPick(w.code)} className="rounded-lg bg-[var(--lb-accent,#22D3EE)] px-3 py-1.5 font-mono text-sm font-bold text-[#05202a]">{w.code}</button>))}</div>
+    </div>
+  );
+}
+
 // Moves the activation (license, plan, due date, layout) of a client to another TV Box ID, without spending a credit.
 function SwapDialog({ d, onClose, onDone }) {
   const { client } = useLb();
@@ -117,16 +135,18 @@ export function Devices({ layouts, plans, onChanged }) {
         <div className="relative"><Search className="h-4 w-4 absolute left-2.5 top-2.5 text-slate-500" />
           <input data-testid="lb-devices-search" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Buscar ID, nome ou WhatsApp" className={`${inputCls} pl-8 w-56`} /></div>
         {sel.length > 0 && <button data-testid="lb-devices-bulk-renew" className={btnGhost} onClick={bulk}><RefreshCw className="h-4 w-4" /> Renovar {sel.length}</button>}
-        <button data-testid="lb-device-add" className={btnMain} onClick={() => setEdit({ ...BASE })}><Plus className="h-4 w-4" /> Cadastrar</button>
+        <button data-testid="lb-device-add" className={btnMain} onClick={() => setEdit({ ...BASE })}><Plus className="h-4 w-4" /> ADD DISPOSITIVO</button>
       </div>
       <div className="divide-y divide-white/[0.05]">
         {res.items.length === 0 && <p className="text-xs text-slate-500 py-2">Nenhum dispositivo.</p>}
+        <Waiting onPick={(code) => setEdit({ ...BASE, code })} />
         {res.items.map((d) => { const [label, cls] = STATE[d.warn ? "warn" : d.state] || STATE.inactive; return (
           <div key={d.id} data-testid={`lb-device-${d.code}`} className="flex items-center gap-3 py-2">
             <input type="checkbox" data-testid={`lb-device-select-${d.code}`} checked={sel.includes(d.id)} onChange={(e) => setSel(e.target.checked ? [...sel, d.id] : sel.filter((x) => x !== d.id))} />
             <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${d.state === "active" ? (d.warn ? "bg-orange-400" : "bg-emerald-400") : d.state === "inactive" ? "bg-slate-500" : "bg-rose-500"}`} />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium truncate">{d.code} {d.name && <span className="text-slate-400 font-normal">· {d.name}</span>}</p>
+              {d.trial && <span data-testid={`lb-device-trial-${d.code}`} className="mr-1 rounded bg-amber-400 px-1.5 text-[10px] font-bold text-amber-950">TESTE</span>}
               <p className="text-[11px] text-slate-500 truncate">vence {fmtD(d.expires_at)} · licença {fmtD(d.license_until)} · {d.owner_name}</p>
               {d.box && <p data-testid={`lb-device-box-${d.code}`} className="text-[11px] text-sky-300/80 truncate">Launcher v{d.box.launcher_version} · Android {d.box.android} · {d.box.model} · {d.box.apps?.length || 0} app(s) · visto {new Date(d.box.at).toLocaleString("pt-BR")}</p>}
             </div>

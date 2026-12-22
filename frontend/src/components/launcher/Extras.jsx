@@ -102,6 +102,8 @@ export function AdminPanel({ me }) {
             <Field f={{ k: "adm-credit-days", label: "Validade dos créditos (dias)", t: "number" }} v={adm.credit_days} set={(v) => setA("credit_days", null, v)} />
             <label className="block text-xs text-slate-400">Validade do branding (opcional)
               <input data-testid="lb-f-adm-branding-until" type="date" value={adm.branding_until || ""} onChange={(e) => setA("branding_until", null, e.target.value)} className={`${inputCls} mt-1`} /></label>
+            <Field f={{ k: "adm-trial", label: "Botão Liberar teste na tela azul (1 vez por aparelho)", t: "switch" }} v={adm.trial_enabled} set={(v) => setA("trial_enabled", null, v)} />
+            <Field f={{ k: "adm-trial-hours", label: "Duração do teste (horas)", t: "number" }} v={adm.trial_hours} set={(v) => setA("trial_hours", null, v)} />
             <Field f={{ k: "adm-buy", label: "Revendas compram créditos pelo Mercado Pago", t: "switch" }} v={adm.buy_enabled} set={(v) => setA("buy_enabled", null, v)} />
             <Field f={{ k: "adm-buy-asaas", label: "Revendas compram créditos pelo Asaas (Pix ou boleto, com a sua chave Asaas)", t: "switch" }} v={adm.buy_asaas} set={(v) => setA("buy_asaas", null, v)} />
           </div>
@@ -113,6 +115,10 @@ export function AdminPanel({ me }) {
             set={(v) => setA("tutorials", null, v.split("\n").map((l) => l.split("|").map((x) => x.trim())).filter((p) => p[2]).map(([topic, title, url]) => ({ topic, title, url })))} />
           <div className="flex flex-wrap gap-2">
             <button data-testid="lb-admin-save" className={btnMain} onClick={saveAdm}>Salvar administração</button>
+            <button data-testid="lb-seed-default" className={btnGhost} onClick={async () => {
+              if (!window.confirm("Criar os dados padrão (6 apps + YouTube e PremiumTube, 4 banners, 4 planos e o layout Padrao)? O que já existe com o mesmo nome não é alterado.")) return;
+              try { const r = await client.post("/seed-default"); toast.success(r.data.created.length ? `Criados: ${r.data.created.join(", ")}` : "Tudo já estava criado"); } catch (e) { toast.error(errMsg(e)); }
+            }}>Instalar dados padrão</button>
             <button data-testid="lb-android-project" className={btnGhost} onClick={async () => {
               const r = await client.get("/android-project", { responseType: "blob" });
               const u = URL.createObjectURL(r.data); const el = document.createElement("a"); el.href = u; el.download = "PulseZoomLauncher-android.zip"; el.click(); URL.revokeObjectURL(u);

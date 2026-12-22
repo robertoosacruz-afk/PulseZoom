@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="qrcodegen.js"></script>
+<style>
+  html,body{margin:0;height:100%;background:#0B3D91;color:#fff;font-family:sans-serif}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:18px;padding:24px;box-sizing:border-box}
+  h1{font-size:34px;margin:0} p{margin:0;font-size:20px;opacity:.9}
+  .box{border:3px solid #7DD3FC;border-radius:22px;padding:14px 40px;background:rgba(0,0,0,.25)}
+  .lbl{font-size:14px;letter-spacing:.2em;opacity:.8} .code{font-size:84px;font-weight:900;letter-spacing:.12em;color:#7DD3FC}
+  canvas{background:#fff;border-radius:14px;padding:10px}
+  .warn{background:#F59E0B;color:#1F1300;border-radius:12px;padding:8px 18px;font-weight:700}
+  button{font-size:22px;font-weight:700;border:0;border-radius:14px;padding:12px 28px;margin:0 6px;background:#fff;color:#0B3D91;outline:none}
+  button:focus{box-shadow:0 0 0 5px #7DD3FC}
+</style></head>
+<body><div class="wrap">
+  <h1>Launcher bloqueada — dispositivo ainda não ativado</h1>
+  <div class="box"><div class="lbl">CÓDIGO DO DISPOSITIVO</div><div class="code" id="c"></div></div>
+  <canvas id="q" width="190" height="190"></canvas>
+  <div class="warn">Sem conexão com o painel — verifique o Wi-Fi</div>
+  <p>Informe este código ao seu revendedor para ativar este aparelho.</p>
+  <div><button id="r" autofocus onclick="PulseBox.retry()">Tentar novamente</button><button onclick="PulseBox.openWifi()">Wi-Fi</button></div>
+</div>
+<script>
+  var code = (window.PulseBox && PulseBox.getDeviceId()) || decodeURIComponent(location.hash.slice(1));
+  document.getElementById('c').textContent = code;
+  try {
+    var qr = qrcodegen.QrCode.encodeText(code, qrcodegen.QrCode.Ecc.MEDIUM), cv = document.getElementById('q'), g = cv.getContext('2d'), s = Math.floor(170 / qr.size);
+    for (var y = 0; y < qr.size; y++) for (var x = 0; x < qr.size; x++) if (qr.getModule(x, y)) g.fillRect(10 + x * s, 10 + y * s, s, s);
+  } catch (e) {}
+  document.getElementById('r').focus();
+  setInterval(function () { if (navigator.onLine && window.PulseBox) PulseBox.retry(); }, 30000);
+</script></body></html>

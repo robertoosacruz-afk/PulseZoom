@@ -58,14 +58,14 @@ export function Catalog({ data, onChanged, section }) {
   return (
     <div className="space-y-4">
       {show("layouts") && <CrudSection testId="lb-layouts" title="Layouts" path="/layouts" rows={data.layouts} onChanged={onChanged}
-        defaults={{ logo_pos: "left", icon_size: "md", clock_size: "md", banner_pos: "top", main_ids: [], app_ids: [], banner_ids: [], release_ids: [], required_ids: [] }}
+        defaults={{ logo_pos: "left", icon_size: "md", clock_size: "md", banner_pos: "right", main_ids: [], app_ids: [], banner_ids: [], release_ids: [], required_ids: [] }}
         steps={[{ title: "Dados", keys: ["name", "message", "theme_id", "logo_pos", "icon_size", "clock_size", "banner_pos"] }, { title: "Logomarca", keys: ["logo_file_id"] },
           { title: "Fundo", keys: ["background_id"] }, { title: "Apps", keys: ["main_ids", "app_ids", "banner_ids", "release_ids", "required_ids"] }]}
         fields={[{ k: "name", label: "Nome do layout" }, { k: "message", label: "Mensagem na tela (opcional)" },
           { k: "theme_id", label: "Tema", t: "select", opts: [["", "Tema padrão"], ...data.themes.map((t) => [t.id, t.name])] },
           { k: "logo_pos", label: "Posição do logo", t: "select", opts: [["left", "Esquerda"], ["center", "Centro"], ["right", "Direita"]] },
           { k: "icon_size", label: "Tamanho dos ícones", t: "select", opts: SIZES }, { k: "clock_size", label: "Tamanho da data/hora", t: "select", opts: SIZES },
-          { k: "banner_pos", label: "Posição dos banners", t: "select", opts: [["top", "Em cima"], ["middle", "No meio"], ["bottom", "Embaixo"], ["hidden", "Sem banners"]] },
+          { k: "banner_pos", label: "Posição dos banners", t: "select", opts: [["right", "À direita (ao lado dos apps principais)"], ["top", "Em cima"], ["middle", "No meio"], ["bottom", "Embaixo"], ["hidden", "Sem banners"]] },
           { k: "logo_file_id", label: "Logomarca", t: "image", wide: true }, { k: "background_id", label: "Plano de fundo", t: "select", opts: [["", "Sem fundo"], ...by("background").map((b) => [b.id, b.name])] },
           { k: "main_ids", label: "Apps principais (até 3, na ordem)", t: "multi", max: 3, opts: opt(["app", "drawer", "link"]) },
           { k: "app_ids", label: "Apps secundários (até 10)", t: "multi", max: 10, opts: opt(["app", "drawer", "link"]) },

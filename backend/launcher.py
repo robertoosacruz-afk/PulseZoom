@@ -25,7 +25,7 @@ log = logging.getLogger("launcher")
 PLAN_DAYS = {"annual": 365, "two_years": 730}
 PLAN_LABEL = {"annual": "anual", "two_years": "2 anos"}
 ROOT = "root"
-ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "branding_until": "", "buy_enabled": False, "buy_asaas": False,
+ADMIN_DEFAULTS = {"limits": {"layouts": 50, "apps": 50}, "prices": {"annual": 0, "two_years": 0}, "credit_days": 365, "branding_until": "", "trial_enabled": True, "trial_hours": 24, "buy_enabled": False, "buy_asaas": False,
                   "launcher": {"apk_file_id": None, "version": "", "version_code": 0, "notes": "", "updated_at": None},
                   "download": {"url": "", "downloader_code": "", "default_password_hint": ""}, "tutorials": []}
 SETTINGS_DEFAULTS = {"profile": {"store": "", "phone": "", "email": "", "pix": "", "pix_type": "", "hours": "", "city": ""},
@@ -153,7 +153,7 @@ class LayoutIn(BaseModel):
     logo_pos: Literal["left", "center", "right"] = "left"
     icon_size: Literal["sm", "md", "lg"] = "md"
     clock_size: Literal["sm", "md", "lg"] = "md"
-    banner_pos: Literal["top", "middle", "bottom", "hidden"] = "top"
+    banner_pos: Literal["right", "top", "middle", "bottom", "hidden"] = "right"
     main_ids: list[str] = Field(default_factory=list, max_length=3)
     app_ids: list[str] = Field(default_factory=list, max_length=10)
     banner_ids: list[str] = Field(default_factory=list, max_length=20)
@@ -395,6 +395,10 @@ async def _launcher_cfg(new, cur: dict) -> dict:
     return out
 
 
+SEED_BANNERS = [("PLANOS", "https://static.prod-images.emergentagent.com/jobs/9452e8a6-3a15-4237-ab65-cf7d003bf2f0/images/4c58d1968d1f5770beafc0f63b6256747da76430aab04019831251a4bd3fbb23.jpeg"),
+                ("INDIQUE E GANHE", "https://static.prod-images.emergentagent.com/jobs/9452e8a6-3a15-4237-ab65-cf7d003bf2f0/images/1a7ba55dcfdbc61acf1f327412629cbfe26412b84be6af649ca69db4027bebfa.jpeg"),
+                ("GANHE UM PIX", "https://static.prod-images.emergentagent.com/jobs/9452e8a6-3a15-4237-ab65-cf7d003bf2f0/images/92e2d9485c837b382d125565a9ac38725dc9146908dc185e58ae490497fc5ec5.jpeg"),
+                ("PROMOÇÃO", "https://static.prod-images.emergentagent.com/jobs/9452e8a6-3a15-4237-ab65-cf7d003bf2f0/images/1f11ab9f64b14ae5d3864d277366dcdaf2933d8307b4466da4a1c7a6dae46fea.jpeg")]
 APK_LINK_MAX = 500 * 1024 * 1024
 
 
@@ -713,7 +717,8 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
     @r.post("/devices")
     async def add_device(body: NewDeviceIn, a=Depends(A)):
         """Cadastro gasta 1 crédito: a licença vale 1 ou 2 anos e o vencimento do cliente segue o plano."""
-        code = await _check_code(body.code, None)
+        trial = await db.lb_devices.find_one({"code": _norm(body.code), "trial": True}, {"_id": 1})
+        code = await _check_code(body.code, trial and trial["_id"])
         await _check_refs(body, a)
         await spend(a["id"], body.credit)
         plan = await db.lb_plans.find_one({"_id": body.plan_id}) if body.plan_id else None
@@ -721,7 +726,12 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         d = {"_id": new_id(), **data, "code": code, "owner": a["id"], "blocked": False, "created_at": now_iso(),
              "license_until": _plus(_today(), PLAN_DAYS[body.credit]),
              "expires_at": body.expires_at or _plus(_today(), plan["days"] if plan else PLAN_DAYS[body.credit])}
-        await db.lb_devices.insert_one(d)
+        if trial:  # the free test becomes the real activation (same ID, same box)
+            d["_id"], d["trial"] = trial["_id"], False
+            await db.lb_devices.replace_one({"_id": trial["_id"]}, d)
+        else:
+            await db.lb_devices.insert_one(d)
+        await db.lb_waiting.update_one({"_id": code}, {"$set": {"used_at": now_iso()}})
         await _log(a, "Ativação", f"Cadastrou {code} {body.name} · 1 crédito {PLAN_LABEL[body.credit]}".strip(), kind="recharge", plan=body.credit, credits=-1, device=code, device_id=d["_id"])
         return _out(d)
 
@@ -808,6 +818,49 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
                   "no_cache": "Desativou o cache de", "expiry": f"Alterou o vencimento para {patch.get('expires_at', '')} de", "swap": f"Trocou para o ID {patch.get('code', '')} o"}
         await _log(a, "Dispositivo", f"{labels[act]} {d['code']}", device=d["code"], device_id=did)
         return {"ok": True}
+
+    @r.post("/seed-default")
+    async def seed_default(a=Depends(A)):
+        """Owner's real starting data (idempotent by name): 6 apps + YouTube/PremiumTube, 4 banners, 4 plans and the 'Padrao' layout."""
+        if a["kind"] != ROOT or not a.get("is_admin"):
+            raise HTTPException(403, "Só o administrador")
+        made = []
+
+        async def item(kind, name, **kw):
+            old = await db.lb_items.find_one({"kind": kind, "name": name, "owner": ROOT})
+            if old:
+                return old["_id"]
+            d = {"_id": new_id(), **ItemIn(kind=kind, name=name, **kw).model_dump(), "owner": ROOT, "created_at": now_iso()}
+            await db.lb_items.insert_one(d)
+            made.append(f"{kind} {name}")
+            return d["_id"]
+
+        apps = {n: await item("app", n, version=v, source="manual") for n, v in
+                [("BABUTV", "11.9.0"), ("BLADETV", "11.8.0"), ("IBO REVENDA", "5.0"), ("UNIPLAY", "11.9.0"), ("UNITV", "4.23.0"), ("WPLAY", "12.1.2")]}
+        apps["YouTube"] = await item("app", "YouTube", package="com.google.android.youtube.tv", source="package")
+        apps["PremiumTube"] = await item("app", "PremiumTube", source="package")
+        banners = []
+        async with httpx.AsyncClient(timeout=60) as c:
+            for name, url in SEED_BANNERS:
+                if not await db.lb_items.find_one({"kind": "banner", "name": name, "owner": ROOT}, {"_id": 1}):
+                    raw = (await c.get(url)).content
+                    att = await save_file(raw, f"{name}.jpg", "image/jpeg", uploaded_by=a["id"])
+                    await db.files.update_one({"_id": att["file_id"]}, {"$set": {"purpose": "launcher"}})
+                    banners.append(await item("banner", name, file_id=att["file_id"]))
+                else:
+                    banners.append((await db.lb_items.find_one({"kind": "banner", "name": name, "owner": ROOT}))["_id"])
+        for name, cents, days, period in [("Mensal", 3500, 30, "monthly"), ("Trimestral", 10500, 120, "quarterly"), ("Semestral", 17500, 180, "semiannual"), ("Anual", 30000, 365, "annual")]:
+            if not await db.lb_plans.find_one({"name": name, "owner": ROOT}, {"_id": 1}):
+                await db.lb_plans.insert_one({"_id": new_id(), **PlanIn(name=name, price_cents=cents, days=days, period=period, charge_mode="add_current").model_dump(), "owner": ROOT, "created_at": now_iso()})
+                made.append(f"plano {name}")
+        if not await db.lb_layouts.find_one({"name": "Padrao", "owner": ROOT}, {"_id": 1}):
+            lay = LayoutIn(name="Padrao", logo_pos="left", icon_size="md", clock_size="lg", banner_pos="right", main_ids=[apps["BLADETV"], apps["UNIPLAY"]],
+                           app_ids=[apps[n] for n in ("UNITV", "WPLAY", "BABUTV", "YouTube", "PremiumTube")], banner_ids=banners)
+            await db.lb_layouts.insert_one({"_id": new_id(), **lay.model_dump(), "owner": ROOT, "created_at": now_iso()})
+            made.append("layout Padrao")
+        await db.lb_admin.update_one({"_id": "cfg"}, {"$set": {"limits": {"layouts": 50, "apps": 50}}}, upsert=True)
+        await _log(a, "Launcher", f"Instalou os dados padrão ({len(made)} itens novos)")
+        return {"created": made}
 
     @r.get("/waiting-devices")
     async def waiting_devices(a=Depends(A)):
@@ -1105,6 +1158,7 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         new = {"limits": {k: max(1, min(500, _int((body.get("limits") or {}).get(k, cur["limits"][k])))) for k in ("layouts", "apps")},
                "prices": {k: max(0, _int((body.get("prices") or {}).get(k, cur["prices"][k]))) for k in PLAN_DAYS},
                "credit_days": max(1, min(3650, _int(body.get("credit_days", cur["credit_days"])))),
+               "trial_enabled": bool(body.get("trial_enabled", cur["trial_enabled"])), "trial_hours": max(1, min(720, _int(body.get("trial_hours", cur["trial_hours"])))),
                "branding_until": str(body.get("branding_until", cur["branding_until"]) or "")[:10] if re.fullmatch(r"(\d{4}-\d{2}-\d{2})?", str(body.get("branding_until", cur["branding_until"]) or "")[:10]) else cur["branding_until"], "buy_enabled": bool(body.get("buy_enabled", cur["buy_enabled"])),
                "buy_asaas": bool(body.get("buy_asaas", cur["buy_asaas"])), "launcher": await _launcher_cfg(body.get("launcher"), cur["launcher"]),
                "download": {k: str((body.get("download") or {}).get(k, cur["download"][k]))[:500] for k in ADMIN_DEFAULTS["download"]},
@@ -1190,7 +1244,12 @@ def router(approved_user) -> APIRouter:
         if not d:
             if 3 <= len(c) <= 40 and re.fullmatch(r"[A-Z0-9]+", c):  # new boxes waiting to be activated (offered in "Trocar dispositivo")
                 await db.lb_waiting.update_one({"_id": c}, {"$set": {"seen_at": now_iso()}}, upsert=True)
-            return {"status": "unknown", "code": c, "message": "Dispositivo não registrado. Informe este código ao seu revendedor."}
+            host = request.headers.get("x-forwarded-host") or request.url.netloc
+            br = (await owner_settings(ROOT))["branding"]
+            cfg = await admin_cfg()
+            return {"status": "unknown", "code": c, "message": "Dispositivo não registrado. Informe este código ao seu revendedor.",
+                    "brand": {"name": br["name"], "logo": f"https://{host}/api/launcher/{company}/img/{br['logo_file_id']}" if br["logo_file_id"] else None},
+                    "trial": {"available": cfg["trial_enabled"] and not await db.lb_trials.find_one({"_id": c}), "hours": cfg["trial_hours"]}}
         await db.lb_devices.update_one({"_id": d["_id"]}, {"$set": {"last_seen": now_iso()}})
         state = await device_state(d)
         host = request.headers.get("x-forwarded-host") or request.url.netloc
@@ -1248,6 +1307,31 @@ def router(approved_user) -> APIRouter:
             notes.insert(0, {"id": "expiring", "subject": "Seu plano está perto de vencer", "text": f"Faltam {days_left} dia(s) para o vencimento.", "at": now_iso()})
         out["notifications"] = notes
         return out
+
+    @main.post("/{company}/device/{code}/trial")
+    async def device_trial(company: str, code: str):
+        """'Liberar teste' on the blue screen: one free test per device ID, no credit, shows up in the panel as TESTE."""
+        await _public(company)
+        c = _norm(code)
+        cfg = await admin_cfg()
+        if not cfg["trial_enabled"]:
+            raise HTTPException(400, "Teste desativado. Fale com o seu revendedor.")
+        if len(c) < 3 or not re.fullmatch(r"[A-Z0-9]+", c):
+            raise HTTPException(400, "Código do dispositivo inválido")
+        if await db.lb_devices.find_one({"code": c}, {"_id": 1}):
+            raise HTTPException(400, "Este dispositivo já está cadastrado")
+        try:
+            await db.lb_trials.insert_one({"_id": c, "at": now_iso()})
+        except Exception:
+            raise HTTPException(400, "O teste deste dispositivo já foi usado. Fale com o seu revendedor para ativar.")
+        until = (datetime.now(timezone.utc) + timedelta(hours=cfg["trial_hours"])).date().isoformat()
+        lay = await db.lb_layouts.find_one({"name": {"$regex": "^padr[aã]o$", "$options": "i"}}) or await db.lb_layouts.find_one({}, sort=[("created_at", 1)])
+        d = {"_id": new_id(), "code": c, "name": f"Teste {c}", "whatsapp": "", "cpf": "", "layout_id": lay and lay["_id"], "plan_id": None, "owner": ROOT,
+             "blocked": False, "trial": True, "created_at": now_iso(), "license_until": until, "expires_at": until, "block_apps": True}
+        await db.lb_devices.insert_one(d)
+        await db.lb_waiting.update_one({"_id": c}, {"$set": {"used_at": now_iso()}})
+        await _log({"id": ROOT, "name": "Tela da TV"}, "Teste", f"Liberou teste de {cfg['trial_hours']} h para {c}", device=c, device_id=d["_id"])
+        return {"ok": True, "expires_at": until}
 
     @main.get("/{company}/launcher-update")
     async def launcher_update(company: str, request: Request):

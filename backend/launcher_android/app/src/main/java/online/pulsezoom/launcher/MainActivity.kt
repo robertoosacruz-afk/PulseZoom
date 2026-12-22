@@ -26,14 +26,22 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
         }
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            // Sem internet ou painel fora do ar: mostra a tela azul com o código guardada dentro do app.
+            override fun onReceivedError(v: WebView, req: android.webkit.WebResourceRequest, err: android.webkit.WebResourceError) {
+                if (req.isForMainFrame) v.loadUrl("file:///android_asset/offline.html#${bridge.getDeviceId()}")
+            }
+            override fun onReceivedHttpError(v: WebView, req: android.webkit.WebResourceRequest, res: android.webkit.WebResourceResponse) {
+                if (req.isForMainFrame && res.statusCode >= 500) v.loadUrl("file:///android_asset/offline.html#${bridge.getDeviceId()}")
+            }
+        }
         web.webChromeClient = WebChromeClient()
         web.addJavascriptInterface(bridge, "PulseBox")
         web.isFocusable = true
         web.isFocusableInTouchMode = true
         setContentView(web)
         hideBars()
-        web.loadUrl("${BuildConfig.PANEL_URL}/tv/${BuildConfig.COMPANY}?code=${bridge.getDeviceId()}")
+        web.loadUrl(panelUrl())
         bridge.checkSelfUpdate()
     }
 
@@ -67,5 +75,7 @@ class MainActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
+    fun panelUrl() = "${BuildConfig.PANEL_URL}/tv/${BuildConfig.COMPANY}?code=${bridge.getDeviceId()}"
+
     override fun onBackPressed() { /* tela inicial: não fecha */ }
 }

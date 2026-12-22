@@ -49,13 +49,20 @@ class Bridge(private val ctx: MainActivity, private val web: WebView) {
 
     fun release() { try { ctx.unregisterReceiver(receiver) } catch (_: Exception) {} }
 
+    // ID de 10 caracteres (sem a letra O): gerado uma vez e guardado, igual depois de desligar/religar; só muda se limpar os dados ou formatar.
     @JavascriptInterface
     fun getDeviceId(): String {
-        // ID estável de 10 caracteres (sem a letra O, para não confundir com zero)
-        val raw = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "pulsebox"
+        val prefs = ctx.getSharedPreferences("pulsezoom", Context.MODE_PRIVATE)
+        prefs.getString("device_id", null)?.let { return it }
+        val raw = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: java.util.UUID.randomUUID().toString()
         val hex = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02X".format(it) }
-        return hex.take(10).replace('O', '0')
+        val id = hex.take(10).replace('O', '0')
+        prefs.edit().putString("device_id", id).apply()
+        return id
     }
+
+    @JavascriptInterface
+    fun retry() { ctx.runOnUiThread { web.loadUrl(ctx.panelUrl()) } }
 
     @JavascriptInterface
     fun getInfo(): String = JSONObject().put("launcher_version", BuildConfig.VERSION_NAME).put("launcher_code", BuildConfig.VERSION_CODE)
