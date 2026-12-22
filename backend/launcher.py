@@ -388,6 +388,69 @@ async def _launcher_cfg(new, cur: dict) -> dict:
     return out
 
 
+APK_LINK_MAX = 500 * 1024 * 1024
+
+
+def _direct_link(url: str) -> str:
+    """Share links from Google Drive and Dropbox turned into direct downloads."""
+    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?.*id=)([\w-]+)", url)
+    if m:
+        return f"https://drive.usercontent.google.com/download?id={m.group(1)}&export=download&confirm=t"
+    if "dropbox.com" in url:
+        return re.sub(r"([?&])dl=0", r"\1dl=1", url) if "dl=0" in url else url + ("&" if "?" in url else "?") + "dl=1"
+    return url
+
+
+async def _public_host(host: str) -> None:
+    import ipaddress
+    import socket
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        raise HTTPException(400, "Não consegui acessar o link")
+    for inf in infos:
+        ip = ipaddress.ip_address(inf[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise HTTPException(400, "Link não permitido")
+
+
+async def _download_apk(url: str) -> tuple[bytes, str]:
+    from urllib.parse import urlparse, unquote
+    if not re.match(r"^https?://", url, re.I):
+        raise HTTPException(400, "Cole um link começando com http:// ou https://")
+    url = _direct_link(url)
+    buf = bytearray()
+    name = "app.apk"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=False, headers={"User-Agent": "Mozilla/5.0 PulseZoom"}) as c:
+            for _ in range(8):  # redirects followed by hand so each hop is checked
+                u = urlparse(url)
+                await _public_host(u.hostname or "")
+                async with c.stream("GET", url) as resp:
+                    if resp.is_redirect:
+                        url = str(resp.url.join(resp.headers.get("location", "")))
+                        continue
+                    if resp.is_error:
+                        raise HTTPException(400, f"O link respondeu com erro {resp.status_code}")
+                    if int(resp.headers.get("content-length") or 0) > APK_LINK_MAX:
+                        raise HTTPException(400, "APK maior que 500 MB")
+                    cd = resp.headers.get("content-disposition") or ""
+                    m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cd)
+                    name = unquote(m.group(1)) if m else (unquote(u.path.rsplit("/", 1)[-1]) or name)
+                    async for chunk in resp.aiter_bytes(1024 * 1024):
+                        buf.extend(chunk)
+                        if len(buf) > APK_LINK_MAX:
+                            raise HTTPException(400, "APK maior que 500 MB")
+                    break
+            else:
+                raise HTTPException(400, "O link redireciona demais")
+    except httpx.HTTPError:
+        raise HTTPException(400, "Não consegui baixar o APK desse link")
+    if bytes(buf[:2]) != b"PK":
+        raise HTTPException(400, "O link não leva direto a um arquivo APK (abra o link e copie o endereço do download)")
+    return bytes(buf), name[:200] if name.lower().endswith(".apk") else "app.apk"
+
+
 def _parse_apk(path: str) -> dict:
     from pyaxmlparser import APK
     apk = APK(path)
@@ -442,6 +505,17 @@ def _build(r: APIRouter, A) -> None:  # noqa: C901
         finally:
             fh.close()
             await finish_upload(upload_id)
+        return await _store_apk(raw, name, a)
+
+    @r.post("/apk-link")
+    async def apk_from_link(body: dict, a=Depends(A)):
+        """The panel downloads the APK from a pasted link and reads name, icon and version like an upload."""
+        raw, name = await _download_apk(str(body.get("url") or "").strip())
+        return await _store_apk(raw, name, a)
+
+    async def _store_apk(raw: bytes, name: str, a: dict) -> dict:
+        if raw[:2] != b"PK":
+            raise HTTPException(400, "O arquivo não é um APK válido")
         att = await save_file(raw, name or "app.apk", "application/vnd.android.package-archive", uploaded_by=a["id"])
         await db.files.update_one({"_id": att["file_id"]}, {"$set": {"purpose": "launcher"}})
         import tempfile

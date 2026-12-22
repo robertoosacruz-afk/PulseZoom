@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { Copy, Bell, Loader2, Upload } from "lucide-react";
+import { Copy, Bell, Loader2, Upload, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
 import { CrudSection, useLb, lbImg, brl, errMsg, btnMain, btnGhost } from "@/components/launcher/shared";
 import { ApkWizard } from "@/components/launcher/ApkWizard";
@@ -76,7 +76,7 @@ export function Catalog({ data, onChanged }) {
           <button data-testid={`lb-layout-copy-${l.id}`} title="Copiar" onClick={() => copy(l)} className="p-1.5 text-slate-400 hover:text-sky-300"><Copy className="h-4 w-4" /></button>
           <button data-testid={`lb-layout-notify-${l.id}`} title="Notificar clientes do layout" onClick={() => notifyLayout(l)} className="p-1.5 text-slate-400 hover:text-amber-300"><Bell className="h-4 w-4" /></button></>} />
 
-      {wizard && <ApkWizard onClose={() => setWizard(false)} onSaved={onChanged} />}
+      {wizard && <ApkWizard item={wizard === true ? null : wizard} onClose={() => setWizard(false)} onSaved={onChanged} />}
       <CrudSection testId="lb-apps" title="Aplicativos" path="/items" rows={by("app")} onChanged={onChanged} defaults={itemBase("app")}
         actions={(open) => <>
           <button data-testid="lb-apps-add-auto" className={btnMain} onClick={() => setWizard(true)}>ADD APK AUTOMÁTICO</button>
@@ -89,6 +89,7 @@ export function Catalog({ data, onChanged }) {
           { k: "link", label: "Link de download do APK (opcional)", when: (v) => v.source !== "package" }, { k: "file_id", label: "Ícone", t: "image" },
           { k: "active", label: "Ativo", t: "switch" }, { k: "uninstall_old", label: "Desinstalar a versão antiga antes de atualizar", t: "switch" }]}
         toBody={({ apk, layouts, id, owner, created_at, apk_updated_at, ...b }) => b}
+        extra={(a) => <button data-testid={`lb-app-replace-${a.id}`} title="Trocar APK (versão nova)" onClick={() => setWizard(a)} className="p-1.5 text-slate-400 hover:text-sky-300 inline-flex items-center gap-1 text-[11px]"><RefreshCw className="h-4 w-4" /> Trocar APK</button>}
         render={(a) => <div className="flex items-center gap-3"><Thumb src={img(a)} /><div className="min-w-0"><p className="text-sm font-medium truncate">{a.name}
           {a.active ? <span data-testid={`lb-app-active-${a.id}`} className="ml-2 text-[10px] rounded bg-emerald-500/15 text-emerald-300 px-1.5">ATIVO</span> : <span className="ml-2 text-[10px] rounded bg-white/10 text-slate-400 px-1.5">INATIVO</span>}</p>
           <p className="text-[11px] text-slate-500 truncate">{a.package || "sem pacote"} {a.version && `· v${a.version}`} · {a.layouts} layout(s){a.apk_file_id ? " · APK" : ""}</p></div></div>} />
