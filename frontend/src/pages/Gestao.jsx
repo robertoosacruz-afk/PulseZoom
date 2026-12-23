@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AppAlerts } from "@/components/gestao/AppAlerts";
 import { Link } from "react-router-dom";
 import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight, FileText, Landmark, Receipt, Upload } from "lucide-react";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { brl, monthLabel, MONTHS } from "@/components/gestao/shared";
@@ -32,19 +32,23 @@ const MonthTick = ({ x, y, payload }) => (
   </g>
 );
 
-const LEGEND = [["#10b981", "Vendas"], ["#38bdf8", "Mensalidades"], ["#f43f5e", "Cancelamentos"]];
+const LEGEND = [["#10b981", "Clientes novos"], ["#f43f5e", "Cancelamentos"], ["#38bdf8", "Mensalidades"]];
 
 function SalesChart({ data }) {
-  const rows = data.map((d) => ({ name: d.month, v: d.total_cents / 100, p: (d.plans_cents || 0) / 100, c: d.cancelled_cents / 100, n: d.cancelled_count }));
+  const rows = data.map((d) => ({ name: d.month, n: d.new_clients || 0, c: d.client_cancels || 0, p: (d.plans_cents || 0) / 100, lost: d.lost_cents || 0 }));
   const plans = data.reduce((t, d) => t + (d.plans_cents || 0), 0);
-  const sold = data.reduce((t, d) => t + d.total_cents, 0);
-  const lost = data.reduce((t, d) => t + d.cancelled_cents, 0);
+  const novos = data.reduce((t, d) => t + (d.new_clients || 0), 0);
+  const cancels = data.reduce((t, d) => t + (d.client_cancels || 0), 0);
+  const cur = rows[rows.length - 1] || {};
+  const fmt = (v, key, item) => (key === "p" ? [brl(Math.round(v * 100)), "Mensalidades recebidas"]
+    : key === "n" ? [v, "Clientes novos"] : [`${v}${item.payload.lost ? ` (${brl(item.payload.lost)}/mês)` : ""}`, "Cancelamentos"]);
   return (
     <div data-testid="gestao-chart" className="rounded-2xl border border-white/[0.07] bg-[#111622]/90 p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <p className="text-sm font-semibold">Vendas, mensalidades e cancelamentos · últimos 12 meses</p>
-          <p data-testid="gestao-chart-totals" className="text-[11px] text-slate-400 mt-0.5">Vendido {brl(sold)} · Mensalidades {brl(plans)} · Cancelado {brl(lost)}</p>
+          <p className="text-sm font-semibold">Clientes novos, cancelamentos e mensalidades · últimos 12 meses</p>
+          <p data-testid="gestao-chart-month" className="text-xs mt-1"><span className="text-emerald-300 font-semibold">Este mês: {cur.n} novo(s)</span> · <span className="text-rose-300 font-semibold">{cur.c} cancelamento(s)</span> · <span className={cur.n - cur.c >= 0 ? "text-emerald-300" : "text-rose-300"}>saldo {cur.n - cur.c >= 0 ? "+" : ""}{cur.n - cur.c}</span></p>
+          <p data-testid="gestao-chart-totals" className="text-[11px] text-slate-400 mt-0.5">12 meses: {novos} novos · {cancels} cancelados · Mensalidades {brl(plans)}</p>
         </div>
         <div className="flex gap-3">{LEGEND.map(([c, l]) => <span key={l} className="flex items-center gap-1.5 text-[11px] text-slate-400"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
       </div>
@@ -52,12 +56,13 @@ function SalesChart({ data }) {
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={rows} barGap={2}>
             <XAxis dataKey="name" tick={<MonthTick />} height={34} axisLine={false} tickLine={false} interval={0} />
-            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }} labelFormatter={(m) => monthLabel(m)}
-              formatter={(v, key, item) => (key === "c" ? [`${brl(Math.round(v * 100))} (${item.payload.n})`, "Cancelado"] : [brl(Math.round(v * 100)), key === "p" ? "Mensalidades recebidas" : "Vendido"])}
+            <YAxis yAxisId="q" hide allowDecimals={false} />
+            <YAxis yAxisId="r" hide orientation="right" />
+            <Tooltip cursor={{ fill: "rgba(255,255,255,0.03)" }} labelFormatter={(m) => monthLabel(m)} formatter={fmt}
               contentStyle={{ background: "#0A0D14", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12 }} />
-            <Bar dataKey="v" fill="#10b981" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="p" fill="#38bdf8" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="c" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+            <Bar yAxisId="q" dataKey="n" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar yAxisId="q" dataKey="c" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+            <Bar yAxisId="r" dataKey="p" fill="#38bdf8" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>

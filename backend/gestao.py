@@ -809,6 +809,9 @@ def router(approved_user) -> APIRouter:
         lost = {a["_id"]: (a["t"], a["n"]) for a in await db.gestao_clients.aggregate([
             {"$match": {"status": "cancelled", "cancelled_at": {"$gte": f"{months[0]}-01"}}},
             {"$group": {"_id": {"$substr": ["$cancelled_at", 0, 7]}, "t": {"$sum": {"$ifNull": ["$plan.value_cents", 0]}}, "n": {"$sum": 1}}}]).to_list(24)}
+        new_clients = {a["_id"]: a["n"] for a in await db.gestao_clients.aggregate([
+            {"$match": {"created_at": {"$gte": f"{months[0]}-01"}, "import_id": None}},  # imported backups are not new clients
+            {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "n": {"$sum": 1}}}]).to_list(24)}
         open_recs = await db.gestao_receivables.find({"status": "open"}, {"amount_cents": 1, "due_date": 1}).to_list(10000)
         paid = await db.gestao_receivables.aggregate([
             {"$match": {"status": "paid", "paid_date": {"$regex": f"^{month}"}}},
@@ -835,7 +838,9 @@ def router(approved_user) -> APIRouter:
             "month_plans_cents": plans.get(month, 0), "month_client_cancels": lost.get(month, (0, 0))[1],
             "chart": [{"month": m, "total_cents": by_month.get(m, 0), "plans_cents": plans.get(m, 0),
                        "cancelled_cents": cancelled.get(m, (0, 0))[0] + lost.get(m, (0, 0))[0],
-                       "cancelled_count": cancelled.get(m, (0, 0))[1] + lost.get(m, (0, 0))[1]} for m in months],
+                       "cancelled_count": cancelled.get(m, (0, 0))[1] + lost.get(m, (0, 0))[1],
+                       "new_clients": new_clients.get(m, 0), "client_cancels": lost.get(m, (0, 0))[1], "lost_cents": lost.get(m, (0, 0))[0]} for m in months],
+            "month_new_clients": new_clients.get(month, 0),
         }
 
     return r
