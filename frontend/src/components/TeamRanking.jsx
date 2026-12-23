@@ -21,7 +21,7 @@ export function TeamRanking() {
         <h3 className="font-semibold flex items-center gap-2 flex-1"><Trophy className="h-4 w-4 text-amber-300" /> Ranking da equipe</h3>
         <button type="button" data-testid="ranking-prev" onClick={() => setMonth(shift(d.month, -1))} className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.08] hover:bg-white/[0.05]"><ChevronLeft className="h-4 w-4" /></button>
         <span data-testid="ranking-month" className="text-sm w-32 text-center">{MONTHS[m - 1]} {y}</span>
-        <button type="button" data-testid="ranking-next" onClick={() => setMonth(shift(d.month, 1))} className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.08] hover:bg-white/[0.05]"><ChevronRight className="h-4 w-4" /></button>
+        <button type="button" data-testid="ranking-next" disabled={d.month >= d.current} onClick={() => setMonth(shift(d.month, 1))} className="h-8 w-8 grid place-items-center rounded-md border border-white/[0.08] hover:bg-white/[0.05] disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
         <span data-testid="ranking-total" className="text-xs font-semibold text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded-full px-2.5 py-0.5">{d.total} fechados</span>
       </div>
       {d.rows.length === 0 && <p className="text-xs text-slate-500">Nenhum atendente na equipe.</p>}

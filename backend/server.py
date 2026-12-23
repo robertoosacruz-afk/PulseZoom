@@ -2312,7 +2312,7 @@ async def metrics(user=Depends(approved_user)):
 
 
 @api.get("/metrics/ranking")
-async def metrics_ranking(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$"), user=Depends(approved_user)):
+async def metrics_ranking(month: str = Query("", pattern=r"^(\d{4}-(0[1-9]|1[0-2]))?$"), user=Depends(approved_user)):
     """Atendimentos fechados no mês por atendente (quem resolveu; antigos: o responsável), com foto."""
     s = await get_settings()
     tz = ZoneInfo(s["business_hours"].get("timezone") or "America/Sao_Paulo")
@@ -2329,7 +2329,7 @@ async def metrics_ranking(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$"), u
     users = await db.users.find(scoped({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}, **IN_ENV})).to_list(500)
     rows = [{**user_public(u).model_dump(include={"id", "name", "email", "picture"}), "closed": counts.get(str(u["_id"]), 0)} for u in users]
     rows.sort(key=lambda r: (-r["closed"], (r["name"] or r["email"]).lower()))
-    return {"month": f"{y:04d}-{m:02d}", "total": sum(r["closed"] for r in rows), "rows": rows}
+    return {"month": f"{y:04d}-{m:02d}", "current": f"{now.year:04d}-{now.month:02d}", "total": sum(r["closed"] for r in rows), "rows": rows}
 
 
 # --------------------------- Seed demo data ----------------------------------

@@ -1,0 +1,34 @@
+{
+  "summary": "Tested attendant photo features (chat bubbles, conversation list, Atribuir dropdown desktop + mobile submenu) and Team Ranking (backend /api/metrics/ranking + Metrics UI). All requested features work. Backend 6/7 pytest passed; only failure: month=2026-13 returns 500 instead of 4xx. Frontend: all flows passed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/metrics/ranking?month=2026-13 (or -00)", "issue": "Returns 500 (ValueError: month must be in 1..12). Regex ^(\\d{4}-\\d{2})?$ accepts invalid months. Use pattern ^(\\d{4}-(0[1-9]|1[0-2]))?$ or catch ValueError -> 422."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Metrics > Ranking da equipe", "issues": ["ranking-next lets users navigate to future months (e.g. Janeiro 2027) with empty data; consider disabling next at the current month"]},
+      {"screen": "Chat header assign button", "issues": ["Label 'Atribuído: QA' uses first word of name (QA Member -> 'QA'); pre-existing, cosmetic"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration49_team_photo_ranking.py", "/app/test_reports/pytest/pytest_iter49.xml"],
+  "action_items": [
+    "Validate month in /api/metrics/ranking so invalid months (13, 00) return 422 rather than 500",
+    "Optional: disable ranking-next when the current month is shown"
+  ],
+  "critical_code_review_comments": [
+    "set_status: resolving sets new_client=False and resolved_by/resolved_at; reopening doesn't clear resolved_by/resolved_at (harmless for ranking because it filters status=resolved, but leaves stale fields)",
+    "Ranking credits the latest resolver only; re-resolving moves the credit (verified). Legacy convs without resolved_by fall back to assigned_to, as intended",
+    "team.js cache never refreshes: a photo or name change made during the session won't appear until a full reload (acceptable)",
+    "TeamRanking swallows API errors (catch(() => {})), so on failure the section silently doesn't render and shows no error or loading state"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration49_team_photo_ranking.py"],
+  "success_rate": {"backend": "86% (6/7)", "frontend": "100%"},
+  "seed_data_creation": "None. Conversation 63f67801 (QA Out3) was temporarily assigned to QA Member and resolved/reopened, then reverted to status open, unassigned. Side effects: resolved_by/resolved_at stay set on it and new_client is False (could not confirm whether it was False before; the Novos clientes filter showed 0).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Verified: conv-agent-<id> rows show the avatar and name (8 assigned rows; Roberto's has an img); msg-agent-avatar-<id> is present on attendant messages (10 in conv 1c0d21e2, img for Roberto, initials 'QA' for QA Admin) and absent on customer and bot messages; assign-btn-avatar appears only when assigned; assign-to-*/more-assign-to-* items all have avatars; assigning via UI updates header and list, and 'Remover atribuição' reverts. Ranking: Dezembro 2026 total 0, Novembro 2026 total 1 (Roberto 1º, count 1); prev/next work; a member can access it. Resolving as admin credits admin, re-resolving as member moves the credit to member. Clerk tickets are single-use: rerun seed_test_session.py for each browser login."
+}
