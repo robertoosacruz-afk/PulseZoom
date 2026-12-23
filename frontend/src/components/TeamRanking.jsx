@@ -27,11 +27,12 @@ export function TeamRanking() {
       {d.rows.length === 0 && <p className="text-xs text-slate-500">Nenhum atendente na equipe.</p>}
       <ol className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {d.rows.map((r, i) => (
-          <li key={r.id} data-testid={`ranking-row-${r.id}`} className="flex items-center gap-3 rounded-lg border border-white/[0.06] bg-[#0A0D14]/60 px-4 py-3">
+          <li key={r.id} data-testid={`ranking-row-${r.id}`} className={`flex items-center gap-3 rounded-lg border px-4 py-3 ${i === 0 && r.closed > 0 ? "border-amber-400/40 bg-amber-400/[0.06]" : "border-white/[0.06] bg-[#0A0D14]/60"}`}>
             <span className={`w-5 text-sm font-bold ${r.closed ? MEDAL[i] || "text-slate-500" : "text-slate-600"}`}>{i + 1}º</span>
-            <AgentAvatar userId={r.id} name={r.name || r.email} picture={r.picture} className="h-11 w-11" />
+            <AgentAvatar userId={r.id} name={r.name || r.email} picture={r.picture} className="h-11 w-11" champion={i === 0 && r.closed > 0} testId={`ranking-avatar-${r.id}`} />
             <div className="min-w-0 flex-1">
               <p className="text-sm truncate">{r.name || r.email}</p>
+              {i === 0 && r.closed > 0 && <p data-testid="ranking-champion-label" className="text-[10px] font-semibold text-amber-300">{d.month < d.current ? "Atendente do mês" : "Liderando o mês"}</p>}
               <div className="h-1.5 mt-1.5 bg-white/[0.05] rounded-full overflow-hidden"><div className="h-full bg-gradient-to-r from-amber-400 to-emerald-400" style={{ width: `${(r.closed / max) * 100}%` }} /></div>
             </div>
             <span data-testid={`ranking-count-${r.id}`} className="font-mono font-bold text-emerald-300">{r.closed}</span>

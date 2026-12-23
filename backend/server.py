@@ -2332,6 +2332,17 @@ async def metrics_ranking(month: str = Query("", pattern=r"^(\d{4}-(0[1-9]|1[0-2
     return {"month": f"{y:04d}-{m:02d}", "current": f"{now.year:04d}-{now.month:02d}", "total": sum(r["closed"] for r in rows), "rows": rows}
 
 
+@api.get("/metrics/champion")
+async def metrics_champion(user=Depends(approved_user)):
+    """Atendente do mês: 1º lugar do mês passado (mês fechado)."""
+    s = await get_settings()
+    now = datetime.now(ZoneInfo(s["business_hours"].get("timezone") or "America/Sao_Paulo"))
+    prev = f"{now.year - (now.month == 1):04d}-{(now.month - 2) % 12 + 1:02d}"
+    rows = (await metrics_ranking(prev, user))["rows"]
+    top = rows[0] if rows and rows[0]["closed"] else None
+    return {"month": prev, "user_id": top and top["id"], "name": top and (top["name"] or top["email"]), "closed": top and top["closed"]}
+
+
 # --------------------------- Seed demo data ----------------------------------
 DEMO_CUSTOMERS = [
     ("Ana Oliveira", "+55 (11) 98765-1122", "https://api.dicebear.com/7.x/avataaars/svg?seed=Ana"),
