@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import dayjs from "dayjs";
 import { MessageAttachment } from "@/components/MessageAttachment";
+import { AgentAvatar } from "@/components/AgentAvatar";
 
 const Time = ({ at, className }) => <p className={`text-[10px] mt-1 whitespace-nowrap ${className}`}>{dayjs(at).format("DD/MM HH:mm")}</p>;
 
@@ -179,6 +180,7 @@ export const MessageBubble = ({ m, group, hl, active, onOpenContact, onReply, on
           {!m.deleted && <Ticks delivery={m.delivery} />}
         </div>
       </div>
+      {!bot && <AgentAvatar userId={m.author_id} name={m.author_name} className="h-7 w-7 mt-0.5" testId={`msg-agent-avatar-${m.id}`} />}
     </div>
   );
 };

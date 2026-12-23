@@ -6,6 +6,7 @@ import { useLiveEvents, playNewMessageSound } from "@/lib/realtime";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { avatarSrc } from "@/lib/avatar";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Search, Plus, MessageCircle, Bell, BellOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -170,7 +171,7 @@ export default function ConversationList({ activeId, onSelect, refreshKey, onSim
               <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
                 <Badge variant="outline" className={`text-[10px] py-0 px-1.5 h-4 rounded ${STATUS_STYLES[c.status]}`}>{STATUS_LABELS[c.status]}</Badge>
                 <DueDateBadge billing={c.billing} compact testId={`conv-due-${c.id}`} />
-                {c.assigned_to_name && <span className="text-[10px] text-slate-500">· {c.assigned_to_name}</span>}
+                {c.assigned_to_name && <span data-testid={`conv-agent-${c.id}`} className="inline-flex items-center gap-1 text-[10px] text-slate-500">· <AgentAvatar userId={c.assigned_to} name={c.assigned_to_name} className="h-4 w-4" />{c.assigned_to_name}</span>}
                 {late ? <span data-testid={`conv-late-${c.id}`} className="text-[10px] font-semibold text-rose-300 animate-pulse">· esperando há {lateMin(c)} min</span>
                   : c.status !== "resolved" && c.status !== "pending" && c.last_from === "customer" && <span data-testid={`conv-pending-${c.id}`} className="text-[10px] text-amber-300">· aguardando resposta</span>}
                 {c.unread > 0 && c.status !== "resolved" && <span className="ml-auto text-[10px] bg-emerald-500 text-emerald-950 font-bold rounded-full h-4 min-w-4 px-1 grid place-items-center">{c.unread}</span>}

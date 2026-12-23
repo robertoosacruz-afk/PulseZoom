@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { avatarSrc, waCallLink } from "@/lib/avatar";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { CompleteContactBanner } from "@/components/CompleteContactBanner";
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -378,7 +379,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button data-testid="assign-btn" variant="outline" className="hidden sm:inline-flex h-9 bg-transparent border-white/[0.08] text-xs">
-                <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+                {conv.assigned_to ? <AgentAvatar userId={conv.assigned_to} name={conv.assigned_to_name} className="h-5 w-5 mr-1.5" testId="assign-btn-avatar" /> : <UserPlus className="h-3.5 w-3.5 mr-1.5" />}
                 {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}
               </Button>
             </DropdownMenuTrigger>
@@ -386,8 +387,8 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
               <DropdownMenuLabel>Atribuir atendente</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {team.map((t) => (
-                <DropdownMenuItem key={t.id} data-testid={`assign-to-${t.email}`} onClick={() => assign(t.id)}>
-                  {t.name || t.email}
+                <DropdownMenuItem key={t.id} data-testid={`assign-to-${t.email}`} onClick={() => assign(t.id)} className="gap-2">
+                  <AgentAvatar userId={t.id} name={t.name || t.email} picture={t.picture} />{t.name || t.email}
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
@@ -411,7 +412,7 @@ export default function ChatWorkspace({ conversationId, onChange, onBack, onOpen
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger data-testid="more-assign"><UserPlus className="h-4 w-4 mr-2" /> {conv.assigned_to_name ? `Atribuído: ${conv.assigned_to_name.split(" ")[0]}` : "Atribuir"}</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="bg-[#111622] border-white/[0.08] text-slate-100">
-                    {team.map((t) => <DropdownMenuItem key={t.id} data-testid={`more-assign-to-${t.email}`} onClick={() => assign(t.id)}>{t.name || t.email}</DropdownMenuItem>)}
+                    {team.map((t) => <DropdownMenuItem key={t.id} data-testid={`more-assign-to-${t.email}`} onClick={() => assign(t.id)} className="gap-2"><AgentAvatar userId={t.id} name={t.name || t.email} picture={t.picture} />{t.name || t.email}</DropdownMenuItem>)}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => assign(null)}>Remover atribuição</DropdownMenuItem>
                   </DropdownMenuSubContent>

@@ -1833,7 +1833,7 @@ async def set_status(conv_id: str, body: StatusBody, user=Depends(approved_user)
     conv = await get_conv_or_404(conv_id)
     patch = {"status": body.status}
     if body.status == "resolved":
-        patch.update(resolved_at=now_iso(), new_client=False)
+        patch.update(resolved_at=now_iso(), new_client=False, resolved_by=str(user["_id"]))
     if body.status == "pending":
         note = (body.note or "").strip()
         if len(note) < 3:
@@ -2309,6 +2309,27 @@ async def metrics(user=Depends(approved_user)):
         "pending_by_agent": _pending_by_agent(convs),
         "peak_hours": _peak_hours(convs),
     }
+
+
+@api.get("/metrics/ranking")
+async def metrics_ranking(month: str = Query("", pattern=r"^(\d{4}-\d{2})?$"), user=Depends(approved_user)):
+    """Atendimentos fechados no mês por atendente (quem resolveu; antigos: o responsável), com foto."""
+    s = await get_settings()
+    tz = ZoneInfo(s["business_hours"].get("timezone") or "America/Sao_Paulo")
+    now = datetime.now(tz)
+    y, m = (int(x) for x in month.split("-")) if month else (now.year, now.month)
+    start = datetime(y, m, 1, tzinfo=tz)
+    end = datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=tz)
+    q = scoped({"status": "resolved", "is_group": {"$ne": True}, "merged_into": None,
+                "resolved_at": {"$gte": start.astimezone(timezone.utc).isoformat(), "$lt": end.astimezone(timezone.utc).isoformat()}})
+    counts = Counter()
+    async for c in db.conversations.find(q, {"resolved_by": 1, "assigned_to": 1}):
+        if c.get("resolved_by") or c.get("assigned_to"):
+            counts[c.get("resolved_by") or c["assigned_to"]] += 1
+    users = await db.users.find(scoped({"status": {"$nin": ["pending", "blocked"]}, "invited": {"$ne": True}, **IN_ENV})).to_list(500)
+    rows = [{**user_public(u).model_dump(include={"id", "name", "email", "picture"}), "closed": counts.get(str(u["_id"]), 0)} for u in users]
+    rows.sort(key=lambda r: (-r["closed"], (r["name"] or r["email"]).lower()))
+    return {"month": f"{y:04d}-{m:02d}", "total": sum(r["closed"] for r in rows), "rows": rows}
 
 
 # --------------------------- Seed demo data ----------------------------------
