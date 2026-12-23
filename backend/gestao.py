@@ -808,10 +808,10 @@ def router(approved_user) -> APIRouter:
         # clients cancelled in the month (their plan value is what is lost each month)
         lost = {a["_id"]: (a["t"], a["n"]) for a in await db.gestao_clients.aggregate([
             {"$match": {"status": "cancelled", "cancelled_at": {"$gte": f"{months[0]}-01"}}},
-            {"$group": {"_id": {"$substr": ["$cancelled_at", 0, 7]}, "t": {"$sum": {"$ifNull": ["$plan.value_cents", 0]}}, "n": {"$sum": 1}}}]).to_list(24)}
+            {"$group": {"_id": {"$dateToString": {"format": "%Y-%m", "date": {"$dateFromString": {"dateString": "$cancelled_at"}}, "timezone": "America/Sao_Paulo"}}, "t": {"$sum": {"$ifNull": ["$plan.value_cents", 0]}}, "n": {"$sum": 1}}}]).to_list(24)}
         new_clients = {a["_id"]: a["n"] for a in await db.gestao_clients.aggregate([
             {"$match": {"created_at": {"$gte": f"{months[0]}-01"}, "import_id": None}},  # imported backups are not new clients
-            {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "n": {"$sum": 1}}}]).to_list(24)}
+            {"$group": {"_id": {"$dateToString": {"format": "%Y-%m", "date": {"$dateFromString": {"dateString": "$created_at"}}, "timezone": "America/Sao_Paulo"}}, "n": {"$sum": 1}}}]).to_list(24)}
         open_recs = await db.gestao_receivables.find({"status": "open"}, {"amount_cents": 1, "due_date": 1}).to_list(10000)
         paid = await db.gestao_receivables.aggregate([
             {"$match": {"status": "paid", "paid_date": {"$regex": f"^{month}"}}},
