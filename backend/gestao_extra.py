@@ -98,6 +98,16 @@ REFERRAL_THANKS = ("Olá {nome}! 🎉 Obrigado por indicar *{indicado}*.\n\nSua 
                    "Seu próximo vencimento é {vencimento}.\n\nIndique mais amigos e ganhe outras mensalidades! 💚")
 
 
+REFERRAL_INVITE = ("Olá {nome}! 💚 Que tal indicar um amigo para a {empresa}?\n\n"
+                   "Cada amigo que assinar com a sua indicação vale *{desconto} de desconto* na sua mensalidade. "
+                   "É só pedir para ele mandar uma mensagem aqui dizendo que foi indicado por *{nome_completo}*.\n\nQuanto mais amigos, mais descontos! 🎁")
+
+
+async def referral_cfg() -> dict:
+    return {"enabled": False, "cents": 0, "cents_multi": 0, "bonus_every": 3, "bonus_cents": 5000, "notify": True, "notify_text": REFERRAL_THANKS,
+            "invite_text": REFERRAL_INVITE, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
+
+
 class ReferralIn(BaseModel):
     enabled: bool = False
     cents: int = Field(0, ge=0, le=10_000_000)  # discount for a referrer with 1 screen (or no screens set)
@@ -106,6 +116,7 @@ class ReferralIn(BaseModel):
     bonus_cents: int = Field(5000, ge=0, le=10_000_000)
     notify: bool = True  # WhatsApp to the referrer when the referral pays their monthly charge
     notify_text: str = Field(REFERRAL_THANKS, max_length=1500)
+    invite_text: str = Field(REFERRAL_INVITE, max_length=1500)
 
 
 class MediaLabelIn(BaseModel):
@@ -510,7 +521,7 @@ def router(approved_user) -> APIRouter:
 
     @r.get("/referral-settings")
     async def read_referral():
-        return {"enabled": False, "cents": 0, "cents_multi": 0, "bonus_every": 3, "bonus_cents": 5000, "notify": True, "notify_text": REFERRAL_THANKS, **((await db.settings.find_one({"_id": "gestao"}) or {}).get("referral") or {})}
+        return await referral_cfg()
 
     @r.put("/referral-settings")
     async def save_referral(body: ReferralIn):

@@ -190,6 +190,18 @@ async def due_by_client(kind: str, offset: int | None = None) -> dict[str, list[
     groups: dict[str, list[dict]] = {}
     for r in await db.gestao_receivables.find(q).sort("due_date", 1).to_list(10000):
         groups.setdefault(r["client_id"], []).append(r)
+    if isinstance(due, str):  # a chat reschedule moves the reminder days: the new date is the due date for them
+        base = {c["_id"]: add_days(c["info"]["mute_by_reschedule"], 1) for c in await db.gestao_clients.find(
+            {"info.mute_by_reschedule": {"$type": "string"}}, {"info.mute_by_reschedule": 1}).to_list(20000)}
+        for cid in [c for c in groups if c in base]:
+            groups[cid] = [r for r in groups[cid] if r["due_date"] >= base[cid]]
+            if not groups[cid]:
+                groups.pop(cid)
+        moved = [c for c, b in base.items() if b == due]
+        if moved:
+            for r in await db.gestao_receivables.find({"status": "open", "client_id": {"$in": moved}, "due_date": {"$lte": due}}).sort("due_date", 1).to_list(10000):
+                if r not in groups.get(r["client_id"], []):
+                    groups.setdefault(r["client_id"], []).append(r)
     muted = await db.gestao_clients.find({"_id": {"$in": list(groups)}, "$or": [{"info.no_messages": True}, {"info.no_messages_until": {"$gte": t}}]},
                                          {"info": 1}).to_list(10000)
     for c in muted:  # clients who asked not to receive messages (for good, or until a date and time)

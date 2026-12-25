@@ -70,17 +70,68 @@ async def run_backup(backup_id: str) -> None:
             size = tmp.tell()
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
             path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
-            await asyncio.to_thread(_put, path, tmp, "application/gzip")
+            parts = await asyncio.to_thread(_upload_parts, path, tmp, size)
         await db.backups.update_one({"_id": backup_id}, {"$set": {
-            "status": "done", "path": path, "size": size, "counts": counts, "finished_at": now_iso()}})
+            "status": "done", "path": path, "parts": parts, "size": size, "counts": counts, "finished_at": now_iso()}})
         log.info("conversation backup %s done: %s", backup_id, counts)
-        await _to_drive(backup_id, path, size)
+        await _to_drive(backup_id, await db.backups.find_one({"_id": backup_id}), size)
         old = await db.backups.find({"kind": "auto", "status": "done", "retired": {"$ne": True}}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
         if old:  # older automatic backups leave the list (soft-retired)
             await db.backups.update_many({"_id": {"$in": [o["_id"] for o in old]}}, {"$set": {"retired": True, "retired_at": now_iso()}})
     except Exception as e:
         log.exception("conversation backup failed")
         await db.backups.update_one({"_id": backup_id}, {"$set": {"status": "failed", "error": str(e)[:300], "finished_at": now_iso()}})
+
+
+UPLOAD_PART = 32 * 1024 * 1024  # big single uploads are cut by the storage gateway (SSL EOF / 500): sent in pieces
+
+
+def _part_path(path: str, i: int) -> str:
+    return f"{path}.part{i:04d}"
+
+
+def _upload_parts(path: str, tmp, size: int) -> int:
+    """Uploads the backup file in 32 MB pieces, each retried with a pause; returns how many pieces."""
+    import time
+    tmp.seek(0)
+    n = 0
+    while chunk := tmp.read(UPLOAD_PART):
+        for attempt in range(5):
+            try:
+                _put(_part_path(path, n), chunk, "application/octet-stream")
+                break
+            except Exception as e:
+                if attempt == 4:
+                    raise RuntimeError(f"Falha ao enviar a parte {n + 1} de {max(1, -(-size // UPLOAD_PART))}: {e}") from e
+                log.warning("backup part %s retry %s: %s", n, attempt + 1, e)
+                time.sleep(5 * (attempt + 1))
+        n += 1
+    return n
+
+
+class _Parts:
+    """Reads a backup saved in pieces as one stream (same surface as open_stream's response)."""
+
+    def __init__(self, doc: dict):
+        self.doc = doc
+
+    def iter_content(self, chunk_size: int = 1024 * 1024):
+        if not self.doc.get("parts"):  # older backups: one object
+            yield from open_stream(self.doc["path"]).iter_content(chunk_size)
+            return
+        for i in range(self.doc["parts"]):
+            yield from open_stream(_part_path(self.doc["path"], i)).iter_content(chunk_size)
+
+
+def open_backup(doc: dict) -> _Parts:
+    return _Parts(doc)
+
+
+async def _reap_stuck() -> None:
+    """Backups cut by a server restart stay 'running' forever: shown as failed after the timeout."""
+    since = (datetime.now(timezone.utc) - RUNNING_TIMEOUT).isoformat()
+    await db.backups.update_many({"status": "running", "created_at": {"$lte": since}},
+                                 {"$set": {"status": "failed", "error": "Interrompido (o servidor reiniciou durante o backup)", "finished_at": now_iso()}})
 
 
 async def _write_media(gz) -> dict:
@@ -110,13 +161,13 @@ async def _write_media(gz) -> dict:
     return counts
 
 
-async def _to_drive(backup_id: str, path: str, size: int) -> None:
+async def _to_drive(backup_id: str, doc: dict, size: int) -> None:
     """Platform owner only: a copy of the backup in the connected Google Drive."""
     import gdrive
     if not ((await get_settings())["drive"] and drive_available()):
         return
     try:
-        fid = await gdrive.upload(path.rsplit("/", 1)[-1], size, open_stream(path).iter_content(1024 * 1024))
+        fid = await gdrive.upload(doc["path"].rsplit("/", 1)[-1], size, open_backup(doc).iter_content(1024 * 1024))
         drive = {"status": "done", "file_id": fid, "at": now_iso()}
     except Exception as e:
         log.warning("backup %s to drive failed: %s", backup_id, e)
@@ -167,6 +218,7 @@ async def start_backup(kind: str) -> dict | None:
 
 
 async def _new_backup(kind: str) -> dict | None:
+    await _reap_stuck()
     since = (datetime.now(timezone.utc) - RUNNING_TIMEOUT).isoformat()
     if await db.backups.find_one({"status": "running", "created_at": {"$gt": since}}):
         return None
@@ -263,6 +315,7 @@ async def _restore_stream(resp) -> dict:
 
 @router.get("")
 async def list_backups():
+    await _reap_stuck()
     docs = await db.backups.find({"retired": {"$ne": True}}).sort("created_at", -1).to_list(100)
     return [backup_out(d) for d in docs]
 
@@ -280,7 +333,7 @@ async def download_backup(backup_id: str):
     doc = await db.backups.find_one({"_id": backup_id, "status": "done"})
     if not doc:
         raise HTTPException(404, "Backup não encontrado")
-    resp = await asyncio.to_thread(open_stream, doc["path"])
+    resp = open_backup(doc)
     name = doc["path"].rsplit("/", 1)[-1]
     return StreamingResponse(resp.iter_content(chunk_size=1024 * 256), media_type="application/gzip",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -310,7 +363,7 @@ async def restore_saved(backup_id: str):
     doc = await db.backups.find_one({"_id": backup_id, "status": "done"})
     if not doc:
         raise HTTPException(404, "Backup não encontrado")
-    return await _start_restore(lambda: _restore_stream(open_stream(doc["path"])))
+    return await _start_restore(lambda: _restore_stream(open_backup(doc)))
 
 
 @router.post("/restore-upload")

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Store, ChevronDown, UserRound, ShoppingCart } from "lucide-react";
+import { Store, ChevronDown, UserRound, ShoppingCart, Gift, Send } from "lucide-react";
+import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { useLiveEvents } from "@/lib/realtime";
@@ -17,7 +18,17 @@ export function GestaoChatCard({ phone, conversationId, name }) {
   const [switching, setSwitching] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState("");
   const navigate = useNavigate();
+  const send = async (kind) => {
+    setBusy(kind);
+    try {
+      const r = await api.post(`/gestao/clients/${d.client.id}/${kind}`, { conversation_id: conversationId });
+      if (r.data.delivery === "failed") toast.error("WhatsApp desconectado: a mensagem não saiu");
+      else toast.success(kind === "send-invoice" ? `Fatura enviada (${r.data.count} em aberto · ${brl(r.data.cents)})` : "Convite de indicação enviado");
+    } catch (e) { toast.error(e.response?.data?.detail || "Não foi possível enviar"); }
+    setBusy("");
+  };
   useEffect(() => {
     let live = true;
     if (phone) api.get("/gestao/by-phone", { params: { phone, client_id: pick } }).then((r) => { if (live) { setD(r.data); setSwitching(false); setLoaded(true); } }).catch(() => {});
@@ -75,6 +86,12 @@ export function GestaoChatCard({ phone, conversationId, name }) {
             className="h-9 rounded-lg border border-white/[0.1] text-xs flex items-center justify-center gap-1.5 hover:border-emerald-500/50 hover:text-emerald-300"><UserRound className="h-3.5 w-3.5" /> Abrir ficha</button>
           <button type="button" data-testid="chat-gestao-new-sale" disabled={d.client.status === "cancelled"} onClick={() => navigate(`/gestao/vendas?nova=1&cliente=${d.client.id}&chat=${conversationId}`)}
             className="h-9 rounded-lg bg-emerald-500 text-emerald-950 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-400 disabled:opacity-40"><ShoppingCart className="h-3.5 w-3.5" /> Lançar venda</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <button type="button" data-testid="chat-gestao-send-invoice" disabled={!!busy || !d.open_count} onClick={() => send("send-invoice")} title={d.open_count ? "Envia ao cliente todas as cobranças em aberto, com o Pix" : "Sem cobrança em aberto"}
+            className="h-9 rounded-lg border border-amber-400/40 text-amber-200 text-xs flex items-center justify-center gap-1.5 hover:bg-amber-400/10 disabled:opacity-40"><Send className="h-3.5 w-3.5" /> {busy === "send-invoice" ? "Enviando…" : "Enviar fatura"}</button>
+          <button type="button" data-testid="chat-gestao-referral-invite" disabled={!!busy || d.client.status === "cancelled"} onClick={() => send("referral-invite")}
+            className="h-9 rounded-lg border border-pink-400/40 text-pink-200 text-xs flex items-center justify-center gap-1.5 hover:bg-pink-400/10 disabled:opacity-40"><Gift className="h-3.5 w-3.5" /> {busy === "referral-invite" ? "Enviando…" : "Convidar p/ indicar"}</button>
         </div>
         {d.open.length > 0 && (
           <div className="mt-3">

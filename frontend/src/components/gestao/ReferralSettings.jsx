@@ -16,13 +16,13 @@ export function ReferralSettings() {
   useEffect(() => {
     api.get("/gestao/referral-settings").then((r) => {
       setCfg(r.data);
-      setV({ one: r.data.cents ? centsInput(r.data.cents) : "", multi: r.data.cents_multi ? centsInput(r.data.cents_multi) : "", every: String(r.data.bonus_every ?? 3), bonus: centsInput(r.data.bonus_cents ?? 5000), notify: r.data.notify ?? true, text: r.data.notify_text || "" });
+      setV({ one: r.data.cents ? centsInput(r.data.cents) : "", multi: r.data.cents_multi ? centsInput(r.data.cents_multi) : "", every: String(r.data.bonus_every ?? 3), bonus: centsInput(r.data.bonus_cents ?? 5000), notify: r.data.notify ?? true, text: r.data.notify_text || "", invite: r.data.invite_text || "" });
     }).catch(() => {});
     loadBonus();
   }, []);
   if (!cfg) return null;
   const save = async (enabled = cfg.enabled) => {
-    const body = { enabled, cents: toCents(v.one) || 0, cents_multi: toCents(v.multi) || 0, bonus_every: Number(v.every) || 0, bonus_cents: toCents(v.bonus) || 0, notify: v.notify, notify_text: v.text };
+    const body = { enabled, cents: toCents(v.one) || 0, cents_multi: toCents(v.multi) || 0, bonus_every: Number(v.every) || 0, bonus_cents: toCents(v.bonus) || 0, notify: v.notify, notify_text: v.text, invite_text: v.invite };
     try { setCfg((await api.put("/gestao/referral-settings", body)).data); toast.success("Indicação automática salva"); }
     catch (e) { toast.error(e.response?.data?.detail || "Não foi possível salvar"); }
   };
@@ -56,6 +56,12 @@ export function ReferralSettings() {
             className="w-full rounded-md bg-[#0B0E14] border border-white/[0.08] p-2 text-xs" />
           <p className="text-[10px] text-slate-500">Use {"{nome}"}, {"{indicado}"}, {"{vencimento}"} e {"{empresa}"}. Clique em Salvar acima para gravar.</p>
         </>}
+      </div>
+      <div data-testid="gfin-referral-invite-box" className="mt-3 rounded-lg border border-white/[0.06] bg-white/[0.02] p-3 space-y-2">
+        <p className="text-xs text-slate-300">Convite de indicação (botão "Convidar para indicar" no chat)</p>
+        <textarea data-testid="gfin-referral-invite-text" rows={5} value={v.invite || ""} onChange={(e) => setV({ ...v, invite: e.target.value })}
+          className="w-full rounded-md bg-[#0B0E14] border border-white/[0.08] p-2 text-xs" />
+        <p className="text-[10px] text-slate-500">Use {"{nome}"}, {"{nome_completo}"}, {"{desconto}"}, {"{bonus}"}, {"{a_cada}"} e {"{empresa}"}. Clique em Salvar acima para gravar.</p>
       </div>
       <p className="text-[11px] text-slate-500 mt-2">Ao chegar no número de indicações, aparece aqui o lembrete do Pix de bônus e vai um WhatsApp para o número do "Resumo diário".</p>
       {pending.length > 0 && (

@@ -809,8 +809,8 @@ async def list_conversations(
     user=Depends(approved_user),
 ):
     docs = await _listed(status, assigned, search, user)
-    if due:
-        docs = [d for d in docs if due in due_buckets(d["billing"])]
+    if due:  # oldest due date first
+        docs = sorted((d for d in docs if due in due_buckets(d["billing"])), key=lambda d: d["billing"]["shown_date"])
     return [conv_out(d) for d in docs]
 
 
@@ -3235,6 +3235,53 @@ async def gestao_remind_one(rid: str, user=Depends(approved_user)):
     msg = await _send_reminder(conv, user, cfg, client, [r], gs["pix_key"])
     await db.gestao_receivables.update_one({"_id": rid}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso(), "reminded_on": gestao.today()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+class ChatSendIn(BaseModel):
+    conversation_id: Optional[str] = None
+
+
+async def _gp_screens(p: dict) -> int:
+    from gestao_plan import _screens
+    return await _screens(p)
+
+
+async def _client_conv(cid: str, body: ChatSendIn, user: dict) -> tuple[dict, dict]:
+    client = await db.gestao_clients.find_one({"_id": cid})
+    if not client:
+        raise HTTPException(404, "Cliente não encontrado")
+    conv = await db.conversations.find_one(scoped({"_id": body.conversation_id})) if body.conversation_id else None
+    return client, conv or await _gestao_conv(client, user)
+
+
+@api.post("/gestao/clients/{cid}/referral-invite")
+async def gestao_referral_invite(cid: str, body: ChatSendIn, user=Depends(approved_user)):
+    """Chat button: ready-made invite asking the client to refer friends (text from Indicação automática)."""
+    client, conv = await _client_conv(cid, body, user)
+    cfg = await gestao_extra.referral_cfg()
+    one, multi = cfg.get("cents") or 0, cfg.get("cents_multi") or 0
+    desc = gestao_extra._brl(multi if multi and await _gp_screens(client.get("plan") or {}) >= 2 else one) if one else "um desconto"
+    text = (cfg.get("invite_text") or gestao_extra.REFERRAL_INVITE)
+    for k, v in {"{nome_completo}": client.get("name", ""), "{nome}": (client.get("name") or "").split(" ")[0], "{desconto}": desc,
+                 "{empresa}": _company(), "{bonus}": gestao_extra._brl(cfg.get("bonus_cents") or 0), "{a_cada}": str(cfg.get("bonus_every") or "")}.items():
+        text = text.replace(k, v)
+    msg = await _deliver_text(conv, user, text, {}, {})
+    await _glog("Convite de indicação", client, conv, msg, "" if msg["delivery"] != "failed" else "WhatsApp desconectado")
+    return {"conversation_id": conv["_id"], "delivery": msg["delivery"]}
+
+
+@api.post("/gestao/clients/{cid}/send-invoice")
+async def gestao_send_invoice(cid: str, body: ChatSendIn, user=Depends(approved_user)):
+    """Chat button: manual invoice with every open charge of the client (oldest first), using the reminder text and Pix."""
+    client, conv = await _client_conv(cid, body, user)
+    recs = await db.gestao_receivables.find({"client_id": cid, "status": "open"}).sort("due_date", 1).to_list(50)
+    if not recs:
+        raise HTTPException(400, "Este cliente não tem cobrança em aberto")
+    gs = await get_gsettings()
+    k = kind_of(recs[0]["due_date"]) if recs[0]["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"
+    msg = await _send_reminder(conv, user, {"kind": k, **gs["reminders"][k], "name": "Fatura manual"}, client, recs, gs["pix_key"])
+    await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in recs]}}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
+    return {"conversation_id": conv["_id"], "delivery": msg["delivery"], "count": len(recs), "cents": sum(r["amount_cents"] for r in recs)}
 
 
 @api.get("/gestao/reminders/preview")

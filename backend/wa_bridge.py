@@ -64,7 +64,7 @@ def _snapshot_sqlite(path: str) -> str:
     if os.path.exists(dest):
         os.remove(dest)
     try:
-        src, dst = sqlite3.connect(f"file:{path}?mode=ro", uri=True), sqlite3.connect(dest)
+        src, dst = sqlite3.connect(path), sqlite3.connect(dest)
         try:
             src.backup(dst)
         finally:

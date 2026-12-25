@@ -841,6 +841,15 @@ def router(approved_user) -> APIRouter:
                        "cancelled_count": cancelled.get(m, (0, 0))[1] + lost.get(m, (0, 0))[1],
                        "new_clients": new_clients.get(m, 0), "client_cancels": lost.get(m, (0, 0))[1], "lost_cents": lost.get(m, (0, 0))[0]} for m in months],
             "month_new_clients": new_clients.get(month, 0),
+            "new_clients_goal": (await db.settings.find_one({"_id": "gestao"}, {"new_clients_goal": 1}) or {}).get("new_clients_goal") or 0,
         }
+
+    class NewGoalIn(BaseModel):
+        goal: int = Field(0, ge=0, le=100000)
+
+    @r.put("/new-clients-goal")
+    async def save_new_goal(body: NewGoalIn):
+        await db.settings.update_one({"_id": "gestao"}, {"$set": {"new_clients_goal": body.goal, "updated_at": now_iso()}}, upsert=True)
+        return {"goal": body.goal}
 
     return r

@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Eye, EyeOff, ShoppingCart, Users, Package, Wallet, ChevronRight, FileText, Landmark, Receipt, Upload } from "lucide-react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "@/lib/api";
+import { NewClientsGoal } from "@/components/gestao/NewClientsGoal";
 import { useAuth } from "@/context/AuthContext";
 import { brl, monthLabel, MONTHS } from "@/components/gestao/shared";
 
@@ -107,6 +108,7 @@ export default function Gestao() {
           <Tile to="/gestao/caixa" icon={Landmark} label="Caixa" hint={s ? (s.cash_open ? "Aberto" : "Fechado") : ""} testId="gestao-tile-caixa" delay={300} />
           <Tile to="/gestao/despesas" icon={Receipt} label="Despesas e lucro" hint={s ? (hide ? "Lucro •••" : `Lucro ${brl(s.profit_month_cents)}`) : ""} testId="gestao-tile-despesas" delay={360} />
         </div>
+        {s && <NewClientsGoal count={s.month_new_clients || 0} goal={s.new_clients_goal || 0} />}
         <AppAlerts />
         <div className="mt-5">{s && <SalesChart data={s.chart} />}</div>
       </div>
