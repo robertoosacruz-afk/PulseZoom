@@ -1,0 +1,35 @@
+{
+  "summary": "Tested this round's features through the backend API (pytest, 11 tests, 10 passed) and in the UI with Playwright as an admin signed in with a ticket. Chat Gestão popover buttons 'Enviar fatura' and 'Convidar p/ indicar' work: each calls its endpoint and gets 200, the toast 'WhatsApp desconectado: a mensagem não saiu' appears, and the message shows in the chat as 'Não entregue'. The invoice lists all 19 open charges oldest first, with the total R$ 610,00. The editable invite_text in Indicação automática is saved and survives a reload, and was put back to the original. The new-clients goal works: 3/10 shows 'faltam 7 · 30%' with a 30% bar, goal=3 shows 'Meta batida! 🎉' with a 100% bar, saving with Enter works, the value survives a reload, -1 is rejected with 422, and the goal was set back to 10. The 'Atrasados' filter (GET /conversations?due=late) returns 200 and is sorted ascending, but only 1 conversation is late in preview, so the oldest-first order was checked in code only. A backup row stuck in 'running' for 45 minutes, inserted by the test, is shown as failed with error 'Interrompido...' and was then deleted. One defect: the referral invite reads '*um desconto de desconto*' when no referral discount is configured.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/gestao/clients/{cid}/referral-invite", "issue": "When referral cents=0 (the current preview config), desc falls back to 'um desconto', and the default REFERRAL_INVITE '...vale *{desconto} de desconto*...' becomes '*um desconto de desconto*'. Fix: fall back to a value that reads correctly (e.g. make the template '*{desconto}*' with default desc 'desconto'/'R$ X de desconto'), or block the invite / warn when no discount is set."},
+      {"endpoint": "POST /api/gestao/clients/{cid}/send-invoice", "issue": "Adds 1 to receivables.reminders and sets last_reminder_at even when delivery == 'failed' (WhatsApp disconnected). Reminder counts are inflated by sends that never left."},
+      {"endpoint": "POST /api/gestao/clients/{cid}/send-invoice|referral-invite", "issue": "_client_conv does not check that conversation_id belongs to the client's phone. A wrong or stale conversation_id would send one client's invoice into another customer's chat. Consider checking that conv.phone_key matches the client phone, or ignoring a mismatching conv."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "NewClientsGoal", "issues": ["Goal state is initialised once from props (useState(initial)). Fine today because Gestao renders it only after the summary loads, but it will not update if the summary refreshes with a different goal."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration50_invoice_referral_goal.py", "/app/test_reports/pytest/pytest_iteration50.xml"],
+  "action_items": [
+    "Fix the referral invite wording when no discount is configured ('um desconto de desconto').",
+    "Only add to reminders / set last_reminder_at in send-invoice when delivery != 'failed'.",
+    "Validate that conversation_id matches the client in _client_conv."
+  ],
+  "critical_code_review_comments": [
+    "gestao_send_invoice: kind chosen from recs[0] only; with 19 open charges the 'late' template is used, which is correct.",
+    "list_conversations due sort: sorted by billing.shown_date string (ISO), correct ascending.",
+    "_reap_stuck runs on the list and on new-backup calls, and the 30 min RUNNING_TIMEOUT is used the same way in both places. Verified by test."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration50_invoice_referral_goal.py"],
+  "success_rate": {"backend": "91% (10/11; only failure is the wording bug)", "frontend": "100%"},
+  "seed_data_creation": "None kept. A temporary TEST_ backup doc was inserted and deleted by id. Side effects that cannot be removed via the API: about 8 new 'failed' outbound messages in conv 21b478bf (invoice and invite texts, plus 'TEST_ convite Maria'), and the reminders counter of Maria QA's 19 receivables went up by 2.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: ADMIN_TOKEN/MEMBER_TOKEN from seed_test_session.py, pytest -n 0 tests/test_iteration50_invoice_referral_goal.py. Tickets are single-use: get a new one for each browser session. Goal restored to 10, invite_text restored to default (282 chars). Only 1 conversation is in due=late in preview, so the sort test there is trivial."
+}

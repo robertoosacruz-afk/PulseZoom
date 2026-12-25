@@ -99,7 +99,7 @@ REFERRAL_THANKS = ("Olá {nome}! 🎉 Obrigado por indicar *{indicado}*.\n\nSua 
 
 
 REFERRAL_INVITE = ("Olá {nome}! 💚 Que tal indicar um amigo para a {empresa}?\n\n"
-                   "Cada amigo que assinar com a sua indicação vale *{desconto} de desconto* na sua mensalidade. "
+                   "Cada amigo que assinar com a sua indicação vale *{desconto}* na sua mensalidade. "
                    "É só pedir para ele mandar uma mensagem aqui dizendo que foi indicado por *{nome_completo}*.\n\nQuanto mais amigos, mais descontos! 🎁")
 
 

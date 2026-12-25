@@ -3251,6 +3251,11 @@ async def _client_conv(cid: str, body: ChatSendIn, user: dict) -> tuple[dict, di
     if not client:
         raise HTTPException(404, "Cliente não encontrado")
     conv = await db.conversations.find_one(scoped({"_id": body.conversation_id})) if body.conversation_id else None
+    if conv:  # only this client's own chat (main or second phone); otherwise their usual chat
+        from gestao_import import client_keys
+        mine = {client.get("phone_key"), client.get("phone2_key")} - {None, ""}
+        if client_keys("", conv.get("customer_phone") or "")["phone_key"] not in mine:
+            conv = None
     return client, conv or await _gestao_conv(client, user)
 
 
@@ -3260,7 +3265,7 @@ async def gestao_referral_invite(cid: str, body: ChatSendIn, user=Depends(approv
     client, conv = await _client_conv(cid, body, user)
     cfg = await gestao_extra.referral_cfg()
     one, multi = cfg.get("cents") or 0, cfg.get("cents_multi") or 0
-    desc = gestao_extra._brl(multi if multi and await _gp_screens(client.get("plan") or {}) >= 2 else one) if one else "um desconto"
+    desc = gestao_extra._brl(multi if multi and await _gp_screens(client.get("plan") or {}) >= 2 else one) + " de desconto" if one else "um desconto"
     text = (cfg.get("invite_text") or gestao_extra.REFERRAL_INVITE)
     for k, v in {"{nome_completo}": client.get("name", ""), "{nome}": (client.get("name") or "").split(" ")[0], "{desconto}": desc,
                  "{empresa}": _company(), "{bonus}": gestao_extra._brl(cfg.get("bonus_cents") or 0), "{a_cada}": str(cfg.get("bonus_every") or "")}.items():
@@ -3280,7 +3285,8 @@ async def gestao_send_invoice(cid: str, body: ChatSendIn, user=Depends(approved_
     gs = await get_gsettings()
     k = kind_of(recs[0]["due_date"]) if recs[0]["due_date"] <= gestao.add_days(gestao.today(), 3) else "before"
     msg = await _send_reminder(conv, user, {"kind": k, **gs["reminders"][k], "name": "Fatura manual"}, client, recs, gs["pix_key"])
-    await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in recs]}}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
+    if msg["delivery"] != "failed":
+        await db.gestao_receivables.update_many({"_id": {"$in": [r["_id"] for r in recs]}}, {"$inc": {"reminders": 1}, "$set": {"last_reminder_at": now_iso()}})
     return {"conversation_id": conv["_id"], "delivery": msg["delivery"], "count": len(recs), "cents": sum(r["amount_cents"] for r in recs)}
 
 

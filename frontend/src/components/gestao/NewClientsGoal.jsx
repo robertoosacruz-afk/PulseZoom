@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Target, Pencil, Check } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -8,6 +8,7 @@ export function NewClientsGoal({ count = 0, goal: initial = 0 }) {
   const [goal, setGoal] = useState(initial);
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState(String(initial || ""));
+  useEffect(() => { setGoal(initial); }, [initial]);
   const save = async () => {
     try {
       const r = await api.put("/gestao/new-clients-goal", { goal: Number(v) || 0 });
