@@ -458,6 +458,52 @@ async def save_backup_settings(body: BackupSettings):
     return {**data, "drive_available": drive_available()}
 
 
+class DriveStoreIn(BaseModel):
+    on: bool
+    folder_name: str = Field("", max_length=100)
+
+
+def _drive_store_out(doc: dict) -> dict:
+    import drive_store
+    fid = doc.get("folder_id") or ""
+    return {"available": drive_available(), "on": bool(doc.get("on")), "folder_name": doc.get("folder_name") or drive_store.DEFAULT_FOLDER,
+            "folder_url": f"https://drive.google.com/drive/folders/{fid}" if fid else ""}
+
+
+@router.get("/drive-store")
+async def get_drive_store():
+    """Platform owner: chat photos/audios/files saved in a Google Drive folder."""
+    doc = await raw_db.settings.find_one({"_id": "drive_store"}) or {}
+    return {**_drive_store_out(doc), "files": await raw_db.drive_objects.count_documents({"file_id": {"$type": "string"}})}
+
+
+@router.put("/drive-store")
+async def save_drive_store(body: DriveStoreIn):
+    import drive_store
+    import gdrive
+    if not drive_available():
+        raise HTTPException(403, "O Google Drive não está disponível nesta conta")
+    name = body.folder_name.strip() or drive_store.DEFAULT_FOLDER
+    doc = await raw_db.settings.find_one({"_id": "drive_store"}) or {}
+    fid = doc.get("folder_id")
+    try:
+        if fid and name != doc.get("folder_name"):  # same folder, new name
+            r = await gdrive._call("PATCH", f"https://www.googleapis.com/drive/v3/files/{fid}", json={"name": name})
+            if r.is_error:
+                fid = None
+        if not fid and body.on:
+            r = await gdrive._call("POST", "https://www.googleapis.com/drive/v3/files", params={"fields": "id"},
+                                   json={"name": name, "mimeType": "application/vnd.google-apps.folder"})
+            if r.is_error:
+                raise HTTPException(502, f"Não consegui criar a pasta no Drive ({r.status_code})")
+            fid = r.json()["id"]
+    except gdrive.DriveError as e:
+        raise HTTPException(502, str(e))
+    await raw_db.settings.update_one({"_id": "drive_store"}, {"$set": {"on": body.on, "folder_name": name, "folder_id": fid, "updated_at": now_iso()}}, upsert=True)
+    drive_store.reset_cache()
+    return await get_drive_store()
+
+
 @cron_router.post("/daily-backup")
 async def cron_daily_backup(request: Request, background: BackgroundTasks):
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.

@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { DatabaseBackup, Download, Upload, RotateCcw, Loader2, CheckCircle2, AlertTriangle, Cloud } from "lucide-react";
 import { toast } from "sonner";
 import dayjs from "dayjs";
+import { DriveStoreCard } from "@/components/DriveStoreCard";
 
 const fmtSize = (b) => (b > 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const n = (v) => v ?? 0;
@@ -83,6 +84,7 @@ function BackupOptions() {
         <label className={row}><span className="flex items-center gap-1.5"><Cloud className="h-3.5 w-3.5 text-sky-300" /> Enviar uma cópia para o Google Drive (pasta "Pulse Zoom - Backups")</span>
           <Switch className="data-[state=unchecked]:bg-slate-600" data-testid="backup-drive-toggle" checked={s.drive} onCheckedChange={(v) => save({ drive: v }, v ? "Cópia no Google Drive ligada" : "Cópia no Google Drive desligada")} /></label>
       )}
+      <DriveStoreCard />
       <div className="space-y-1">
         <p className="text-xs text-slate-300">Aviso no WhatsApp quando o backup diário terminar ou falhar</p>
         <div className="flex gap-2 max-w-md">

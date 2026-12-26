@@ -1,6 +1,8 @@
 import asyncio
 import os
 
+import logging
+
 import requests
 
 from core import db, new_id, now_iso
@@ -8,6 +10,7 @@ from core import db, new_id, now_iso
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
 STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
 APP_NAME = "zapflow"
+log = logging.getLogger("zapflow.storage")
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # WhatsApp's own limit for documents
 
 _storage_key = None
@@ -74,6 +77,9 @@ def init_storage(force: bool = False) -> str:
 def _put(path: str, data, content_type: str) -> dict:
     if LOCAL_DIR:
         return _put_local(path, data)
+    import drive_store
+    if drive_store.enabled():
+        return drive_store.put(path, data, content_type)
     for attempt in range(3):
         if hasattr(data, "seek"):
             data.seek(0)
@@ -85,6 +91,9 @@ def _put(path: str, data, content_type: str) -> dict:
         )
         if resp.status_code != 404 and resp.status_code < 500:
             break
+    if resp.status_code in (402, 439) and drive_store.available():  # site storage full / no balance: the Drive folder takes it
+        log.warning("file storage refused %s (%s): saved in Google Drive", path, resp.status_code)
+        return drive_store.put(path, data, content_type)
     resp.raise_for_status()
     return resp.json()
 
@@ -97,12 +106,20 @@ def erase_object(path: str) -> None:
         except FileNotFoundError:
             pass
         return
+    import drive_store
+    if drive_store.available() and drive_store.file_id(path):
+        drive_store.delete(path)
+        return
     _put(path, b"", "application/octet-stream")
 
 
 def open_stream(path: str) -> requests.Response:
     if LOCAL_DIR:
         return _LocalStream(_local_path(path))
+    import drive_store
+    fid = drive_store.available() and drive_store.file_id(path)
+    if fid:
+        return drive_store.open_stream(fid)
     for attempt in range(2):
         resp = requests.get(
             f"{STORAGE_URL}/objects/{path}",
