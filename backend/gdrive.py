@@ -93,3 +93,17 @@ async def upload(name: str, size: int, chunks) -> str:
                 return r.json().get("id", "")
         if nxt is None and not buf:
             raise DriveError("O Drive não confirmou o arquivo")
+
+
+def download_sync(file_id: str, chunk_size: int = 1024 * 1024):
+    """Sync stream of a Drive file (backups saved only in the Drive), for restore and download."""
+    import requests
+    tok = requests.post(CONNECTORS_BASE.rstrip("/") + "/connectors/v2/access-token", timeout=15,
+                        headers={"Authorization": f"Bearer {os.environ['EMERGENT_LLM_KEY']}"}, json={"connection_id": connection_id()})
+    if tok.status_code != 200:
+        raise DriveError("Reconecte o Google Drive para baixar este backup")
+    r = requests.get(f"https://www.googleapis.com/drive/v3/files/{file_id}", params={"alt": "media"}, stream=True, timeout=120,
+                     headers={"Authorization": f"Bearer {tok.json()['access_token']}"})
+    if r.status_code != 200:
+        raise DriveError(f"O Google Drive não entregou o backup ({r.status_code})")
+    yield from r.iter_content(chunk_size)

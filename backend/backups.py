@@ -16,7 +16,7 @@ from pymongo import UpdateOne
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from core import CURRENT_COMPANY, DEFAULT_COMPANY, db, new_id, now_iso, raw_db
-from storage import APP_NAME, _put, open_stream
+from storage import APP_NAME, _put, erase_object, open_stream
 
 log = logging.getLogger("zapflow.backup")
 router = APIRouter(prefix="/admin/backups")
@@ -43,8 +43,9 @@ def _kind(ct: str, name: str = "") -> str:
 
 
 async def get_settings() -> dict:
-    return {"include_av": False, "drive": False, "alert_phone": "", **{k: v for k, v in (await db.settings.find_one({"_id": "backup"}) or {}).items() if k in ("include_av", "drive", "alert_phone")}}
+    return {"include_av": True, "drive": False, "alert_phone": "", **{k: v for k, v in (await db.settings.find_one({"_id": "backup"}) or {}).items() if k in ("include_av", "drive", "alert_phone")}}
 KEEP_AUTO = 30
+KEEP_STORED = 3  # backups kept in the site's file storage (its quota is shared with chat photos); Drive copies are unlimited
 MAX_BACKUP_BYTES = 50 * 1024 ** 3
 RUNNING_TIMEOUT = timedelta(minutes=30)
 
@@ -70,11 +71,17 @@ async def run_backup(backup_id: str) -> None:
             size = tmp.tell()
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M%S")
             path = f"{APP_NAME}/backups/conversas-{stamp}-{backup_id[:6]}.jsonl.gz"
-            parts = await asyncio.to_thread(_upload_parts, path, tmp, size)
-        await db.backups.update_one({"_id": backup_id}, {"$set": {
-            "status": "done", "path": path, "parts": parts, "size": size, "counts": counts, "finished_at": now_iso()}})
-        log.info("conversation backup %s done: %s", backup_id, counts)
-        await _to_drive(backup_id, await db.backups.find_one({"_id": backup_id}), size)
+            fields = {"status": "done", "path": path, "parts": 0, "size": size, "counts": counts, "finished_at": now_iso()}
+            drive = await _drive_upload(backup_id, path, tmp, size)  # Drive on: the file goes only to the Drive
+            if drive and drive["status"] == "done":
+                fields.update(storage="drive", drive=drive)
+            else:
+                fields["parts"] = await asyncio.to_thread(_upload_parts, path, tmp, size)
+                if drive:
+                    fields["drive"] = drive
+        await db.backups.update_one({"_id": backup_id}, {"$set": fields})
+        log.info("conversation backup %s done (%s): %s", backup_id, fields.get("storage", "storage"), counts)
+        await prune_stored()
         old = await db.backups.find({"kind": "auto", "status": "done", "retired": {"$ne": True}}).sort("created_at", -1).skip(KEEP_AUTO).to_list(100)
         if old:  # older automatic backups leave the list (soft-retired)
             await db.backups.update_many({"_id": {"$in": [o["_id"] for o in old]}}, {"$set": {"retired": True, "retired_at": now_iso()}})
@@ -102,6 +109,11 @@ def _upload_parts(path: str, tmp, size: int) -> int:
                 break
             except Exception as e:
                 if attempt == 4:
+                    for i in range(n):  # a half-sent backup would only waste space
+                        try:
+                            erase_object(_part_path(path, i))
+                        except Exception:
+                            pass
                     raise RuntimeError(f"Falha ao enviar a parte {n + 1} de {max(1, -(-size // UPLOAD_PART))}: {e}") from e
                 log.warning("backup part %s retry %s: %s", n, attempt + 1, e)
                 time.sleep(5 * (attempt + 1))
@@ -116,6 +128,10 @@ class _Parts:
         self.doc = doc
 
     def iter_content(self, chunk_size: int = 1024 * 1024):
+        if self.doc.get("storage") == "drive":
+            import gdrive
+            yield from gdrive.download_sync(self.doc["drive"]["file_id"], chunk_size)
+            return
         if not self.doc.get("parts"):  # older backups: one object
             yield from open_stream(self.doc["path"]).iter_content(chunk_size)
             return
@@ -125,6 +141,52 @@ class _Parts:
 
 def open_backup(doc: dict) -> _Parts:
     return _Parts(doc)
+
+
+def _erase_backup(doc: dict) -> None:
+    for p in ([_part_path(doc["path"], i) for i in range(doc["parts"])] if doc.get("parts") else [doc["path"]]):
+        erase_object(p)
+
+
+_pruning = False
+
+
+async def prune_stored() -> None:
+    """Keeps only the newest KEEP_STORED backups in the file storage; older ones are emptied (Drive copies stay)."""
+    global _pruning
+    if _pruning:
+        return
+    _pruning = True
+    try:
+        q = {"path": {"$type": "string"}, "storage": {"$ne": "drive"}, "erased": {"$ne": True}}
+        done = await db.backups.find({**q, "status": "done", "retired": {"$ne": True}}, {"_id": 1}).sort("created_at", -1).to_list(KEEP_STORED)
+        old = await db.backups.find({**q, "_id": {"$nin": [d["_id"] for d in done]}}).to_list(500)
+        for d in old:
+            try:
+                await asyncio.to_thread(_erase_backup, d)
+            except Exception as e:
+                log.warning("could not empty old backup %s: %s", d["_id"], e)
+                break
+            gone = d.get("storage") != "drive" and (d.get("drive") or {}).get("status") != "done"
+            await db.backups.update_one({"_id": d["_id"]}, {"$set": {"erased": True, "erased_at": now_iso(), **({"retired": True} if gone else {"storage": "drive"})}})
+    finally:
+        _pruning = False
+
+
+async def _drive_upload(backup_id: str, path: str, tmp, size: int) -> dict | None:
+    import gdrive
+    if not ((await get_settings())["drive"] and drive_available()):
+        return None
+
+    def chunks():
+        tmp.seek(0)
+        while c := tmp.read(1024 * 1024):
+            yield c
+    try:
+        return {"status": "done", "file_id": await gdrive.upload(path.rsplit("/", 1)[-1], size, chunks()), "at": now_iso()}
+    except Exception as e:
+        log.warning("backup %s to drive failed: %s", backup_id, e)
+        return {"status": "failed", "error": str(e)[:200], "at": now_iso()}
 
 
 async def _reap_stuck() -> None:
@@ -159,20 +221,6 @@ async def _write_media(gz) -> dict:
         except Exception:
             log.warning("backup: file %s unreadable", f["_id"])
     return counts
-
-
-async def _to_drive(backup_id: str, doc: dict, size: int) -> None:
-    """Platform owner only: a copy of the backup in the connected Google Drive."""
-    import gdrive
-    if not ((await get_settings())["drive"] and drive_available()):
-        return
-    try:
-        fid = await gdrive.upload(doc["path"].rsplit("/", 1)[-1], size, open_backup(doc).iter_content(1024 * 1024))
-        drive = {"status": "done", "file_id": fid, "at": now_iso()}
-    except Exception as e:
-        log.warning("backup %s to drive failed: %s", backup_id, e)
-        drive = {"status": "failed", "error": str(e)[:200], "at": now_iso()}
-    await db.backups.update_one({"_id": backup_id}, {"$set": {"drive": drive}})
 
 
 def drive_available() -> bool:
@@ -316,6 +364,7 @@ async def _restore_stream(resp) -> dict:
 @router.get("")
 async def list_backups():
     await _reap_stuck()
+    asyncio.create_task(prune_stored())
     docs = await db.backups.find({"retired": {"$ne": True}}).sort("created_at", -1).to_list(100)
     return [backup_out(d) for d in docs]
 
